@@ -215,6 +215,37 @@ func listGitHubRepositories(ctx context.Context, page int) ([]githubRepository, 
 	return repos, len(repos) == 50, nil
 }
 
+type repositorySearchResult struct {
+	Connection   githubConnection   `json:"connection"`
+	Repositories []githubRepository `json:"repositories"`
+	NextPage     int                `json:"nextPage,omitempty"`
+}
+
+func (result *repositorySearchResult) search(ctx context.Context, query string, page int) error {
+	// Batch sparse pages, and return a cursor to bound the latency and size of a tool call.
+	for range 4 {
+		repos, more, err := listGitHubRepositories(ctx, page)
+		if err != nil {
+			return err
+		}
+		for _, repo := range repos {
+			_, name, ok := strings.Cut(repo.Name, "/")
+			if ok && strings.Contains(strings.ToLower(name), query) {
+				result.Repositories = append(result.Repositories, repo)
+			}
+		}
+		if !more {
+			return nil
+		}
+		page++
+		if len(result.Repositories) != 0 {
+			break
+		}
+	}
+	result.NextPage = page
+	return nil
+}
+
 func (h *HTTPServer) workspaceGitHub(w http.ResponseWriter, r *http.Request, p Principal, workspace string, parts []string) {
 	if p.Account == nil || p.Installation != nil {
 		writeStoreError(w, ErrForbidden)
