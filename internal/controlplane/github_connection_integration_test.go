@@ -140,6 +140,16 @@ func TestGitHubConnectionOAuthRepositoryAccessAndIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	o := OperatorRuntime{Server: h}
+	find := operatorTestCall("canter_find_repositories", `{"query":"PRIVATE-SITE"}`)
+	find.ID = "find-private"
+	found, err := o.executeTool(ctx, run, c, p, find)
+	if err != nil || !strings.Contains(string(found), "octocat/private-site") || strings.Contains(string(found), "private-repository-token") {
+		t.Fatalf("connected discovery: %s %v", found, err)
+	}
+	var views int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM operator_events WHERE run_id=$1 AND kind='surface'`, run.ID).Scan(&views); err != nil || views != 0 {
+		t.Fatalf("discovery opened %d views: %v", views, err)
+	}
 	result, err := o.executeTool(ctx, run, c, p, operatorTestCall("canter_show_repositories", "{}"))
 	if err != nil || !strings.Contains(string(result), "private-site") || strings.Contains(string(result), "private-repository-token") {
 		t.Fatalf("picker tool: %s %v", result, err)
@@ -357,5 +367,42 @@ func TestGitHubAppOAuthRepositoryAccessAndIsolation(t *testing.T) {
 	var count int
 	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM oauth_identities`).Scan(&count); err != nil || count != 0 {
 		t.Fatal("repository connection changed sign-in identity")
+	}
+}
+
+func TestConnectedRepositoryDiscoveryPages(t *testing.T) {
+	old := githubHTTPClient
+	t.Cleanup(func() { githubHTTPClient = old })
+	githubHTTPClient = &http.Client{Transport: githubRoundTrip(func(r *http.Request) (*http.Response, error) {
+		page := r.URL.Query().Get("page")
+		body := []githubRepository{{Name: "other/OpenClaw"}}
+		if page != "6" {
+			body = make([]githubRepository, 50)
+			for i := range body {
+				body[i].Name = "openclaw/unrelated"
+			}
+			if page == "5" {
+				body[49].Name = "mine/openclaw-fork"
+			}
+		}
+		raw, err := json.Marshal(body)
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(bytes.NewReader(raw)), Request: r}, err
+	})}
+	for _, tc := range []struct {
+		page, next int
+		want       string
+	}{{1, 5, ""}, {5, 6, "mine/openclaw-fork"}, {6, 0, "other/OpenClaw"}} {
+		var result repositorySearchResult
+		err := result.search(context.Background(), "openclaw", tc.page)
+		if err != nil || result.NextPage != tc.next {
+			t.Fatalf("page %d: %+v %v", tc.page, result, err)
+		}
+		var names []string
+		for _, repo := range result.Repositories {
+			names = append(names, repo.Name)
+		}
+		if strings.Join(names, ",") != tc.want {
+			t.Errorf("page %d matched %v", tc.page, names)
+		}
 	}
 }
