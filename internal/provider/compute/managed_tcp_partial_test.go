@@ -43,6 +43,7 @@ func TestManagedTCPPartialLookup(t *testing.T) {
 		{name: "duplicate rules", groups: []securityGroup{duplicateRules}, duplicate: true, wantError: true},
 		{name: "different ownership", groups: []securityGroup{foreign}},
 		{name: "unrelated name", groups: []securityGroup{unrelated}},
+		{name: "removed policy and port", unknownPort: true},
 		{name: "unknown port", groups: []securityGroup{owned}, unknownPort: true, wantError: true},
 		{name: "failed group lookup", failedLookup: true, wantError: true},
 	} {
@@ -102,11 +103,11 @@ func TestManagedTCPPartialLookup(t *testing.T) {
 			if tc.duplicate && !IsDuplicateManagedResource(err) {
 				t.Fatalf("expected duplicate error, got %v", err)
 			}
-			wantGroupGets := int32(1)
-			if tc.unknownPort {
-				wantGroupGets = 0
+			wantPortGets := int32(0)
+			if len(tc.groups) == 1 && tc.groups[0].Name == name && tc.groups[0].Description == owned.Description && !tc.duplicate {
+				wantPortGets = 1
 			}
-			if mutations.Load() != 0 || portGets.Load() != 1 || groupGets.Load() != wantGroupGets {
+			if mutations.Load() != 0 || portGets.Load() != wantPortGets || groupGets.Load() != 1 {
 				t.Fatalf("requests: mutations=%d port GETs=%d group GETs=%d", mutations.Load(), portGets.Load(), groupGets.Load())
 			}
 		})
