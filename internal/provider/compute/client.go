@@ -745,10 +745,6 @@ func (c *Client) FindManagedTCPExposure(ctx context.Context, input ManagedTCPExp
 	if err != nil {
 		return SecurityPolicy{}, false, err
 	}
-	port, err := c.findServerPort(ctx, s, input.ServerID)
-	if err != nil {
-		return SecurityPolicy{}, false, err
-	}
 	description := managedPolicyDescription(input.Ownership)
 	groups, err := c.findSecurityGroups(ctx, s, input.Name, description)
 	if err != nil {
@@ -764,6 +760,11 @@ func (c *Client) FindManagedTCPExposure(ctx context.Context, input ManagedTCPExp
 	rules := matchingTCPRules(groups[0], input.Port)
 	if len(rules) > 1 {
 		return SecurityPolicy{}, false, &DuplicateManagedResourceError{Kind: "network policy rule", Identity: fmt.Sprintf("%s:tcp/%d", input.Name, input.Port), Count: len(rules)}
+	}
+	// A removed VM has no port. Only an existing owned policy needs an attachment check.
+	port, err := c.findServerPort(ctx, s, input.ServerID)
+	if err != nil {
+		return SecurityPolicy{}, false, err
 	}
 	if len(rules) == 0 {
 		return SecurityPolicy{}, false, &AmbiguousManagedResourceError{Kind: "network policy", Identity: input.Name, Cause: fmt.Errorf("owned policy exists without the intended rule"), OwnedPolicy: &SecurityPolicy{ID: groups[0].ID, PortID: port.ID, Port: input.Port}}
