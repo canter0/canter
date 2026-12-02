@@ -279,6 +279,9 @@ var superSandboxReliabilityMigration string
 //go:embed migrations/101_personal_api_keys.sql
 var personalAPIKeysMigration string
 
+//go:embed migrations/102_checkout_recovery.sql
+var checkoutRecoveryMigration string
+
 //go:embed migrations/091_sandbox_job_history.sql
 var sandboxJobHistoryMigration string
 
@@ -1044,6 +1047,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		{"095_agent_customizations", agentCustomizationsMigration},
 		{"096_super_sandbox_reliability", superSandboxReliabilityMigration},
 		{"101_personal_api_keys", personalAPIKeysMigration},
+		{"102_checkout_recovery", checkoutRecoveryMigration},
 	} {
 		var inserted string
 		err := tx.QueryRow(ctx, `INSERT INTO schema_migrations(version) VALUES($1) ON CONFLICT DO NOTHING RETURNING version`, migration.version).Scan(&inserted)

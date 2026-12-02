@@ -18,23 +18,25 @@ import (
 )
 
 type BillingState struct {
-	MeteringIssue        string                `json:"meteringIssue,omitempty"`
-	MeteredAt            *time.Time            `json:"meteredAt,omitempty"`
-	PendingPlanID        string                `json:"pendingPlanId,omitempty"`
-	PendingPlanAt        *time.Time            `json:"pendingPlanAt,omitempty"`
-	PaymentMethod        *BillingPaymentMethod `json:"paymentMethod"`
-	PaymentReady         bool                  `json:"paymentReady"`
-	Usage                BillingUsage          `json:"usage"`
-	HasBillingAccount    bool                  `json:"hasBillingAccount"`
-	PlanID               string                `json:"planId"`
-	Status               string                `json:"status"`
-	CheckoutEnabled      bool                  `json:"checkoutEnabled"`
-	PeriodStart          *time.Time            `json:"periodStart"`
-	PeriodEnd            *time.Time            `json:"periodEnd"`
-	CancelAtPeriodEnd    bool                  `json:"cancelAtPeriodEnd"`
-	Bill                 pricing.Bill          `json:"bill"`
-	PendingEvents        int                   `json:"pendingEvents"`
-	ReconciliationEvents int                   `json:"reconciliationEvents"`
+	Checkout             *billingCheckoutSummary `json:"checkout,omitempty"`
+	ProviderUnavailable  bool                    `json:"providerUnavailable,omitempty"`
+	MeteringIssue        string                  `json:"meteringIssue,omitempty"`
+	MeteredAt            *time.Time              `json:"meteredAt,omitempty"`
+	PendingPlanID        string                  `json:"pendingPlanId,omitempty"`
+	PendingPlanAt        *time.Time              `json:"pendingPlanAt,omitempty"`
+	PaymentMethod        *BillingPaymentMethod   `json:"paymentMethod"`
+	PaymentReady         bool                    `json:"paymentReady"`
+	Usage                BillingUsage            `json:"usage"`
+	HasBillingAccount    bool                    `json:"hasBillingAccount"`
+	PlanID               string                  `json:"planId"`
+	Status               string                  `json:"status"`
+	CheckoutEnabled      bool                    `json:"checkoutEnabled"`
+	PeriodStart          *time.Time              `json:"periodStart"`
+	PeriodEnd            *time.Time              `json:"periodEnd"`
+	CancelAtPeriodEnd    bool                    `json:"cancelAtPeriodEnd"`
+	Bill                 pricing.Bill            `json:"bill"`
+	PendingEvents        int                     `json:"pendingEvents"`
+	ReconciliationEvents int                     `json:"reconciliationEvents"`
 }
 
 func (s *Store) billingState(ctx context.Context, workspace string) (BillingState, error) {
@@ -64,6 +66,10 @@ func (s *Store) billingState(ctx context.Context, workspace string) (BillingStat
 }
 
 func (h *HTTPServer) billingPublic(w http.ResponseWriter, r *http.Request, parts []string) {
+	if len(parts) == 2 && parts[0] == "checkout-return" && r.Method == http.MethodGet {
+		h.billingCheckoutReturn(w, r, parts[1])
+		return
+	}
 	if len(parts) == 1 && parts[0] == "plans" && r.Method == http.MethodGet {
 		catalog := pricing.Current()
 		writeJSON(w, http.StatusOK, map[string]any{"catalog": catalog, "checkoutEnabled": h.config.Billing.Ready()})
@@ -100,24 +106,40 @@ func (h *HTTPServer) billingPublic(w http.ResponseWriter, r *http.Request, parts
 
 func (h *HTTPServer) workspaceBilling(w http.ResponseWriter, r *http.Request, p Principal, workspace string, parts []string) {
 	if len(parts) == 0 && r.Method == http.MethodGet {
+		w.Header().Set("Cache-Control", "no-store")
+		enabled := h.config.Billing.Ready()
+		var checkout *billingCheckoutSummary
+		if enabled && p.Account != nil && p.Installation == nil && r.Header.Get("Authorization") == "" {
+			role, err := h.service.Store.Membership(r.Context(), p.Account.ID, workspace)
+			if err != nil {
+				writeStoreError(w, err)
+				return
+			}
+			if role == "owner" {
+				checkout, err = h.readBillingCheckout(r.Context(), workspace)
+				if err != nil {
+					writeStoreError(w, err)
+					return
+				}
+			}
+		}
 		state, err := h.service.Store.billingState(r.Context(), workspace)
 		if err != nil {
 			writeStoreError(w, err)
 			return
 		}
-		state.CheckoutEnabled = h.config.Billing.Ready()
+		state.CheckoutEnabled = enabled
+		state.Checkout = checkout
 		if state.CheckoutEnabled && state.HasBillingAccount {
 			state.PaymentMethod, state.PaymentReady, err = h.service.Store.billingPaymentReadiness(r.Context(), workspace, h.config.Billing)
 			if err != nil {
-				writeStoreError(w, err)
-				return
+				state.ProviderUnavailable = true
 			}
 		}
-		if state.CheckoutEnabled && state.Status == "active" {
+		if state.CheckoutEnabled && state.Status == "active" && !state.ProviderUnavailable {
 			state.PendingPlanID, state.PendingPlanAt, err = h.pendingBillingPlan(r.Context(), workspace)
 			if err != nil {
-				writeStoreError(w, err)
-				return
+				state.ProviderUnavailable = true
 			}
 		}
 		writeJSON(w, http.StatusOK, state)
@@ -143,9 +165,7 @@ func (h *HTTPServer) workspaceBilling(w http.ResponseWriter, r *http.Request, p 
 		return
 	}
 	if len(parts) == 1 && parts[0] == "checkout" {
-		var request struct {
-			PlanID string `json:"planId"`
-		}
+		var request billingCheckoutRequest
 		if !decodeLimit(w, r, &request, 4096) {
 			return
 		}
@@ -156,11 +176,12 @@ func (h *HTTPServer) workspaceBilling(w http.ResponseWriter, r *http.Request, p 
 			writeError(w, http.StatusBadRequest, fmt.Errorf("unknown billing plan"))
 			return
 		}
-		address, err := h.startBillingCheckout(r.Context(), workspace, p.Account.Email, request.PlanID)
+		address, err := h.startBillingCheckout(r.Context(), workspace, p.Account.Email, request)
 		if err != nil {
 			writeStoreError(w, err)
 			return
 		}
+		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, http.StatusOK, map[string]string{"url": address})
 		return
 	}
@@ -202,120 +223,6 @@ func (h *HTTPServer) workspaceBilling(w http.ResponseWriter, r *http.Request, p 
 		return
 	}
 	writeError(w, http.StatusNotFound, ErrNotFound)
-}
-
-func (h *HTTPServer) startBillingCheckout(ctx context.Context, workspace, email, plan string) (string, error) {
-	b := h.config.Billing
-	if err := b.ValidatePrices(ctx); err != nil {
-		return "", err
-	}
-	tx, err := h.service.Store.pool.Begin(ctx)
-	if err != nil {
-		return "", err
-	}
-	defer tx.Rollback(ctx)
-	if _, err = tx.Exec(ctx, `INSERT INTO workspace_billing(workspace_id) VALUES($1) ON CONFLICT DO NOTHING`, workspace); err != nil {
-		return "", err
-	}
-	var customer, checkoutID, checkoutURL, checkoutPlan string
-	var expires *time.Time
-	var attempt int64
-	err = tx.QueryRow(ctx, `SELECT COALESCE(customer_id,''),checkout_id,checkout_url,checkout_plan,checkout_expires_at,checkout_attempt FROM workspace_billing WHERE workspace_id=$1 FOR UPDATE`, workspace).Scan(&customer, &checkoutID, &checkoutURL, &checkoutPlan, &expires, &attempt)
-	if err != nil {
-		return "", err
-	}
-	// Confirm against Stripe too: a completed Checkout can precede its webhook.
-	if customer != "" {
-		var list struct {
-			Data    []stripeSubscription `json:"data"`
-			HasMore bool                 `json:"has_more"`
-		}
-		if err = b.request(ctx, http.MethodGet, "/v1/subscriptions", url.Values{"customer": {customer}, "status": {"all"}, "limit": {"100"}}, "", &list); err != nil {
-			return "", err
-		}
-		if list.HasMore {
-			return "", fmt.Errorf("%w: billing history needs reconciliation", ErrConflict)
-		}
-		for _, sub := range list.Data {
-			if sub.Status != "canceled" && sub.Status != "incomplete_expired" {
-				return "", fmt.Errorf("%w: this workspace already has billing; use Manage billing", ErrConflict)
-			}
-		}
-	}
-	if checkoutURL != "" && expires != nil && expires.After(time.Now()) {
-		var session struct {
-			Status   string `json:"status"`
-			Customer string `json:"customer"`
-		}
-		if err = b.request(ctx, http.MethodGet, "/v1/checkout/sessions/"+url.PathEscape(checkoutID), nil, "", &session); err != nil {
-			return "", err
-		}
-		if session.Customer != customer {
-			return "", fmt.Errorf("%w: checkout customer mismatch", ErrConflict)
-		}
-		switch session.Status {
-		case "open":
-			if checkoutPlan == plan {
-				return checkoutURL, tx.Commit(ctx)
-			}
-			if err = b.request(ctx, http.MethodPost, "/v1/checkout/sessions/"+url.PathEscape(checkoutID)+"/expire", nil, "", nil); err != nil {
-				return "", err
-			}
-		case "expired": // Start a fresh attempt even when the cached expiry is later.
-		default:
-			return "", fmt.Errorf("%w: checkout is completing; refresh billing before trying again", ErrConflict)
-		}
-	}
-
-	if customer == "" {
-		var result struct {
-			ID string `json:"id"`
-		}
-		err = b.request(ctx, http.MethodPost, "/v1/customers", url.Values{"email": {email}, "metadata[canter_workspace_id]": {workspace}}, "canter-customer-"+workspace, &result)
-		if err != nil {
-			return "", err
-		}
-		customer = result.ID
-		if customer == "" {
-			return "", fmt.Errorf("payment provider returned an incomplete customer")
-		}
-		// Link the customer durably before creating anything that can take a
-		// payment. A Checkout timeout must not roll this association back.
-		if _, err = tx.Exec(ctx, `UPDATE workspace_billing SET customer_id=$2,updated_at=now() WHERE workspace_id=$1`, workspace, customer); err != nil {
-			return "", err
-		}
-		if err = tx.Commit(ctx); err != nil {
-			return "", err
-		}
-		return h.startBillingCheckout(ctx, workspace, email, plan)
-	}
-	attempt++
-	// Keep provider parameters identical when retrying after an uncertain result.
-	// In particular, a wall-clock expires_at would break Stripe idempotency.
-	values := url.Values{"mode": {"subscription"}, "customer": {customer}, "client_reference_id": {workspace}, "payment_method_collection": {"always"}, "payment_method_types[]": {"card"}, "success_url": {strings.TrimRight(h.config.PublicURL, "/") + "/app/billing?checkout=complete"}, "cancel_url": {strings.TrimRight(h.config.PublicURL, "/") + "/app/billing?checkout=canceled"}, "subscription_data[metadata][canter_workspace_id]": {workspace}, "subscription_data[metadata][canter_plan]": {plan}}
-	if plan == "pro" {
-		values.Set("line_items[0][price]", b.Config.ProPriceID)
-		values.Set("line_items[0][quantity]", "1")
-		values.Set("line_items[1][price]", b.Config.ProUsagePriceID)
-	} else {
-		values.Set("line_items[0][price]", b.Config.PaygPriceID)
-	}
-	var result struct {
-		ID      string `json:"id"`
-		URL     string `json:"url"`
-		Expires int64  `json:"expires_at"`
-	}
-	if err = b.request(ctx, http.MethodPost, "/v1/checkout/sessions", values, "canter-checkout-"+workspace+"-"+plan+"-"+strconv.FormatInt(attempt, 10), &result); err != nil {
-		return "", err
-	}
-	if result.ID == "" || result.URL == "" || result.Expires == 0 {
-		return "", fmt.Errorf("payment provider returned an incomplete checkout")
-	}
-	_, err = tx.Exec(ctx, `UPDATE workspace_billing SET customer_id=$2,checkout_id=$3,checkout_url=$4,checkout_plan=$5,checkout_expires_at=$6,checkout_attempt=$7,updated_at=now() WHERE workspace_id=$1`, workspace, customer, result.ID, result.URL, plan, time.Unix(result.Expires, 0), attempt)
-	if err != nil {
-		return "", err
-	}
-	return result.URL, tx.Commit(ctx)
 }
 
 func (h *HTTPServer) billingWebhook(w http.ResponseWriter, r *http.Request) {
@@ -404,61 +311,10 @@ func (h *HTTPServer) billingWebhook(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	// Fetch the current provider state under the workspace lock. Replayed or
-	// out-of-order webhook payloads cannot resurrect a canceled subscription.
-	var list struct {
-		Data    []stripeSubscription `json:"data"`
-		HasMore bool                 `json:"has_more"`
-	}
-	err = b.request(r.Context(), http.MethodGet, "/v1/subscriptions", url.Values{"customer": {event.Data.Object.Customer}, "status": {"all"}, "limit": {"100"}, "expand[]": {"data.latest_invoice"}}, "", &list)
-	if err != nil {
-		writeStoreError(w, err)
-		return
-	}
-	if list.HasMore {
-		writeStoreError(w, fmt.Errorf("%w: billing history needs reconciliation", ErrConflict))
-		return
-	}
-	var current *stripeSubscription
-	for i := range list.Data {
-		if list.Data[i].Status != "canceled" && list.Data[i].Status != "incomplete_expired" {
-			if current != nil {
-				writeStoreError(w, ErrConflict)
-				return
-			}
-			current = &list.Data[i]
-		}
-	}
-	if current == nil {
-		_, err = tx.Exec(r.Context(), `UPDATE workspace_billing SET status='canceled',cancel_at_period_end=false,checkout_url='',checkout_expires_at=NULL,updated_at=now() WHERE workspace_id=$1`, workspace)
-	} else {
-		plan, planErr := b.subscriptionPlan(*current)
-		if planErr != nil {
-			writeStoreError(w, planErr)
-			return
-		}
-		start, end := current.PeriodStart, current.PeriodEnd
-		if len(current.Items.Data) > 0 && start == 0 {
-			start, end = current.Items.Data[0].PeriodStart, current.Items.Data[0].PeriodEnd
-		}
-		if start == 0 || end <= start {
-			writeError(w, http.StatusConflict, fmt.Errorf("invalid subscription period"))
-			return
-		}
-		status := current.Status
-		if plan == "pro" && status == "active" {
-			var invoice struct {
-				Status string `json:"status"`
-			}
-			// Basil removed invoice.paid; the invoice status confirms settlement.
-			if json.Unmarshal(current.LatestInvoice, &invoice) != nil || invoice.Status != "paid" {
-				status = "payment_pending"
-			}
-		}
-		_, err = tx.Exec(r.Context(), `UPDATE workspace_billing SET subscription_id=$2,plan_id=$3,status=$4,period_start=$5,period_end=$6,cancel_at_period_end=$7,checkout_url='',checkout_expires_at=NULL,updated_at=now() WHERE workspace_id=$1`, workspace, current.ID, plan, status, time.Unix(start, 0), time.Unix(end, 0), current.CancelAtPeriodEnd)
-	}
+	// Replayed or out-of-order events always apply current provider state.
+	current, _, err := b.currentBillingSubscription(r.Context(), event.Data.Object.Customer, "")
 	if err == nil {
-		_, err = tx.Exec(r.Context(), `DELETE FROM billing_resource_samples WHERE workspace_id=$1 AND EXISTS(SELECT 1 FROM workspace_billing WHERE workspace_id=$1 AND status<>'active')`, workspace)
+		err = b.applyBillingSubscription(r.Context(), tx, workspace, current)
 	}
 	if err == nil {
 		err = tx.Commit(r.Context())
