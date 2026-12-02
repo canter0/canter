@@ -69,7 +69,13 @@ func TestBillingSignatureRejectsTamperingAndStaleEvents(t *testing.T) {
 }
 
 type billingFixture struct {
+	checkoutSession        stripeCheckoutSession
 	checkoutStatus         string
+	checkoutForm           url.Values
+	acceptThenFail         bool
+	hideCheckout           bool
+	completeOnExpire       bool
+	failCheckoutStatus     bool
 	expectedMeterValue     string
 	mu                     sync.Mutex
 	active                 bool
@@ -137,24 +143,76 @@ func billingTestGateway(t *testing.T) (*BillingGateway, *billingFixture) {
 				data = append(data, map[string]any{"id": "sub_test", "customer": "cus_test", "status": status, "latest_invoice": map[string]string{"status": invoiceStatus}, "items": map[string]any{"data": []any{map[string]any{"quantity": 1, "price": map[string]string{"id": "price_pro"}, "current_period_start": f.periodStart, "current_period_end": f.periodEnd}, map[string]any{"price": map[string]string{"id": "price_overage"}, "current_period_start": f.periodStart, "current_period_end": f.periodEnd}}}})
 			}
 			respond(map[string]any{"data": data})
-		case r.URL.Path == "/v1/checkout/sessions/cs_test":
-			status := f.checkoutStatus
-			if status == "" {
-				status = "open"
+		case r.URL.Path == "/v1/subscriptions/sub_test":
+			invoiceStatus := "open"
+			if f.paid {
+				invoiceStatus = "paid"
 			}
-			respond(map[string]string{"status": status, "customer": "cus_test"})
+			respond(map[string]any{"id": "sub_test", "customer": "cus_test", "status": "active", "collection_method": "charge_automatically",
+				"latest_invoice":         map[string]string{"status": invoiceStatus},
+				"items":                  map[string]any{"data": []any{map[string]any{"quantity": 1, "price": map[string]string{"id": "price_pro"}}, map[string]any{"price": map[string]string{"id": "price_overage"}}}},
+				"default_payment_method": map[string]any{"id": "pm_test", "customer": "cus_test", "type": "card", "card": map[string]any{"brand": "visa", "last4": "4242", "exp_year": 2099, "exp_month": 12}}})
+		case r.URL.Path == "/v1/checkout/sessions" && r.Method == http.MethodGet:
+			data := []stripeCheckoutSession{}
+			session := f.checkoutSession
+			if f.checkoutStatus != "" {
+				session.Status = f.checkoutStatus
+			}
+			if !f.hideCheckout && session.ID != "" && (r.URL.Query().Get("status") == "" || r.URL.Query().Get("status") == session.Status) {
+				data = append(data, session)
+			}
+			respond(map[string]any{"data": data})
+		case strings.HasSuffix(r.URL.Path, "/expire"):
+			if f.completeOnExpire {
+				f.checkoutStatus = "complete"
+				http.Error(w, "checkout already completed", 400)
+				return
+			}
+			f.checkoutStatus = "expired"
+			respond(map[string]string{"status": "expired"})
+		case strings.HasPrefix(r.URL.Path, "/v1/checkout/sessions/"):
+			if f.failCheckoutStatus {
+				http.Error(w, "provider read interrupted", 503)
+				return
+			}
+			session := f.checkoutSession
+			if f.checkoutStatus != "" {
+				session.Status = f.checkoutStatus
+			}
+			respond(session)
 		case r.URL.Path == "/v1/checkout/sessions":
-			r.ParseForm()
+			if err := r.ParseForm(); err != nil {
+				t.Error(err)
+			}
+			f.checkoutForm = r.Form
 			f.checkoutKeys = append(f.checkoutKeys, r.Header.Get("Idempotency-Key"))
-			if r.Form.Get("line_items[0][price]") != "price_payg" || r.Form.Get("line_items[1][price]") != "" || r.Form.Get("line_items[1][quantity]") != "" {
+			if r.Form.Get("metadata[canter_plan]") == "payg" &&
+				(r.Form.Get("line_items[0][price]") != "price_payg" || r.Form.Get("line_items[1][price]") != "" || r.Form.Get("line_items[1][quantity]") != "") {
 				t.Error("incorrect pay-as-you-go checkout setup")
 			}
-			if f.failCheckout {
+			if f.failCheckout && !f.acceptThenFail {
 				http.Error(w, "uncertain checkout result", 500)
 				return
 			}
 			f.sessions++
-			respond(map[string]any{"id": "cs_test", "url": "https://checkout.stripe.com/c/pay/test", "expires_at": time.Now().Add(time.Hour).Unix()})
+			id := fmt.Sprintf("cs_test_%d", f.sessions)
+			f.checkoutStatus = ""
+			f.checkoutSession = stripeCheckoutSession{
+				ID: id, URL: "https://checkout.stripe.com/c/pay/" + id, Status: "open", Customer: "cus_test",
+				Reference: r.Form.Get("client_reference_id"), Expires: time.Now().Add(time.Hour).Unix(), Subscription: "sub_test",
+				Metadata: map[string]string{"canter_checkout_intent": r.Form.Get("metadata[canter_checkout_intent]"), "canter_plan": r.Form.Get("metadata[canter_plan]")},
+			}
+			if f.acceptThenFail {
+				if f.failCheckout {
+					http.Error(w, "provider cached the first response", 500)
+					return
+				}
+				// A successful provider response with a truncated body.
+				w.WriteHeader(http.StatusOK)
+				fmt.Fprint(w, "{")
+				return
+			}
+			respond(f.checkoutSession)
 		case r.URL.Path == "/v1/billing/meter_events":
 			r.ParseForm()
 			f.meterCalls++
@@ -424,18 +482,18 @@ func TestBillingCheckoutReplacesExpiredSessionAndBlocksCompletion(t *testing.T) 
 	}
 	gateway, f := billingTestGateway(t)
 	h := &HTTPServer{service: &Service{Store: s}, config: HTTPConfig{Billing: gateway, PublicURL: "https://canter.dev"}}
-	if _, err = h.startBillingCheckout(ctx, w.ID, "checkout-expiry@example.com", "payg"); err != nil {
+	if _, err = h.startBillingCheckout(ctx, w.ID, "checkout-expiry@example.com", billingCheckoutRequest{PlanID: "payg"}); err != nil {
 		t.Fatal(err)
 	}
 	f.checkoutStatus = "expired"
-	if _, err = h.startBillingCheckout(ctx, w.ID, "checkout-expiry@example.com", "payg"); err != nil {
+	if _, err = h.startBillingCheckout(ctx, w.ID, "checkout-expiry@example.com", billingCheckoutRequest{PlanID: "payg"}); err != nil {
 		t.Fatal(err)
 	}
 	if f.sessions != 2 || f.checkoutKeys[0] == f.checkoutKeys[1] {
 		t.Fatal("expired checkout did not start a fresh idempotent attempt")
 	}
 	f.checkoutStatus = "complete"
-	if _, err = h.startBillingCheckout(ctx, w.ID, "checkout-expiry@example.com", "payg"); err == nil {
+	if _, err = h.startBillingCheckout(ctx, w.ID, "checkout-expiry@example.com", billingCheckoutRequest{PlanID: "payg"}); err == nil {
 		t.Fatal("completed checkout accepted duplicate attempt")
 	}
 	if f.sessions != 2 {
