@@ -55,7 +55,7 @@ func RenderSandbox() (sdk.Spec, error) {
 				Bootstrap: bootstrap,
 			},
 			M1:     sdk.M1Spec{Prefix: m1Prefix},
-			Policy: sdk.Policy{MaxReplicas: hostCount},
+			Policy: sdk.Policy{MaxReplicas: hostCount, OnBootFailure: sdk.OnBootFailureDestroy},
 		},
 	}
 	if err := spec.Validate(); err != nil {

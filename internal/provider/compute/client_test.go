@@ -448,3 +448,145 @@ func TestWithRegionPinsOnlyTheRegion(t *testing.T) {
 		t.Fatalf("WithRegion changed more than the region: %+v %+v", base.config, pinned.config)
 	}
 }
+
+func TestValidateUserDataBoundsEncodedSize(t *testing.T) {
+	if err := ValidateUserData(strings.Repeat("a", 49149)); err != nil {
+		t.Fatalf("49149 raw bytes must fit the encoded limit: %v", err)
+	}
+	if err := ValidateUserData(strings.Repeat("a", 49150)); err == nil {
+		t.Fatal("49150 raw bytes must exceed the encoded provider limit")
+	}
+}
+
+func TestCreateManagedRejectsOversizedUserDataBeforeAnyRequest(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+	}))
+	defer server.Close()
+	client := &Client{http: server.Client(), session: session{Token: "test", ComputeURL: server.URL, Expires: time.Now().Add(time.Hour)}}
+	_, err := client.CreateManaged(context.Background(), ManagedServerRequest{Name: "vm", Sandbox: "demo", FlavorID: "f", ImageID: "i", NetworkID: "n", UserData: strings.Repeat("a", 49150)})
+	if err == nil || !strings.Contains(err.Error(), "user-data") {
+		t.Fatalf("err=%v", err)
+	}
+	if requests.Load() != 0 {
+		t.Fatalf("provider received %d requests for an impossible create", requests.Load())
+	}
+}
+
+func catalogTestServer(t *testing.T, flavors, images, networks string, imageDetails map[string]string) *httptest.Server {
+	t.Helper()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/flavors/detail":
+			_, _ = w.Write([]byte(flavors))
+		case r.URL.Path == "/v2/images":
+			_, _ = w.Write([]byte(images))
+		case strings.HasPrefix(r.URL.Path, "/v2/images/"):
+			body, ok := imageDetails[strings.TrimPrefix(r.URL.Path, "/v2/images/")]
+			if !ok {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			_, _ = w.Write([]byte(body))
+		case r.URL.Path == "/v2.0/networks":
+			_, _ = w.Write([]byte(networks))
+		default:
+			t.Fatalf("unexpected request %s %s", r.Method, r.URL.Path)
+		}
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+const catalogFlavors = `{"flavors":[{"id":"big","name":"big","vcpus":4,"ram":16384,"disk":160},{"id":"small","name":"small","vcpus":2,"ram":4096,"disk":40}]}`
+const catalogNetworks = `{"networks":[{"id":"network","name":"public","status":"ACTIVE","router:external":true}]}`
+
+func catalogClient(server *httptest.Server) *Client {
+	return &Client{http: server.Client(), session: session{Token: "test", ComputeURL: server.URL, ImageURL: server.URL, NetworkURL: server.URL, Expires: time.Now().Add(time.Hour)}}
+}
+
+func TestResolvePinnedUsesExactIDsUnaffectedByOrdering(t *testing.T) {
+	server := catalogTestServer(t,
+		catalogFlavors,
+		`{"images":[{"id":"misleading","name":"Ubuntu-24.04-amd64-extended","status":"active"}]}`,
+		catalogNetworks,
+		map[string]string{"pinned-image": `{"id":"pinned-image","name":"Ubuntu 24.04","status":"active"}`},
+	)
+	shape, imageID, networks, err := catalogClient(server).ResolvePinned(context.Background(), "big", "pinned-image")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shape.ID != "big" || imageID != "pinned-image" || len(networks) != 1 || networks[0] != "network" {
+		t.Fatalf("shape=%+v image=%s networks=%v", shape, imageID, networks)
+	}
+}
+
+func TestResolvePinnedFailsClosedWithoutAliasFallback(t *testing.T) {
+	server := catalogTestServer(t,
+		catalogFlavors,
+		`{"images":[{"id":"misleading","name":"Ubuntu-24.04-amd64","status":"active"}]}`,
+		catalogNetworks,
+		map[string]string{
+			"pinned-image":   `{"id":"pinned-image","name":"Ubuntu 24.04","status":"active"}`,
+			"inactive-image": `{"id":"inactive-image","name":"Ubuntu 24.04","status":"queued"}`,
+			"other-image":    `{"id":"different","name":"Ubuntu 24.04","status":"active"}`,
+		},
+	)
+	client := catalogClient(server)
+	if _, _, _, err := client.ResolvePinned(context.Background(), "missing-flavor", "pinned-image"); err == nil {
+		t.Fatal("unavailable pinned flavor fell back to catalog selection")
+	}
+	if _, _, _, err := client.ResolvePinned(context.Background(), "big", "missing-image"); err == nil {
+		t.Fatal("missing pinned image fell back to alias selection")
+	}
+	if _, _, _, err := client.ResolvePinned(context.Background(), "big", "inactive-image"); err == nil {
+		t.Fatal("inactive pinned image was accepted")
+	}
+	if _, _, _, err := client.ResolvePinned(context.Background(), "big", "other-image"); err == nil {
+		t.Fatal("a different image id was substituted for the pin")
+	}
+	if _, _, _, err := client.ResolvePinned(context.Background(), "bad/id", "pinned-image"); err == nil {
+		t.Fatal("unsafe pinned id reached the provider path")
+	}
+}
+
+func TestResolveAliasPrefersExactNameOverMisleadingOrder(t *testing.T) {
+	server := catalogTestServer(t,
+		catalogFlavors,
+		`{"images":[{"id":"listed-first","name":"Ubuntu-24.04-amd64-extended","status":"active"},{"id":"exact","name":"Ubuntu-24.04-amd64","status":"active"},{"id":"old","name":"old_ubuntu-24.04","status":"active"},{"id":"queued","name":"Ubuntu-24.04-beta","status":"queued"}]}`,
+		catalogNetworks,
+		nil,
+	)
+	shape, imageID, _, err := catalogClient(server).Resolve(context.Background(), "c1", "ubuntu-24.04")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shape.ID != "small" || imageID != "exact" {
+		t.Fatalf("shape=%+v image=%s", shape, imageID)
+	}
+}
+
+func TestResolveAliasRejectsAmbiguousMatches(t *testing.T) {
+	ambiguous := catalogTestServer(t,
+		catalogFlavors,
+		`{"images":[{"id":"one","name":"Ubuntu-24.04-amd64","status":"active"},{"id":"two","name":"ubuntu_24.04_amd64","status":"active"}]}`,
+		catalogNetworks,
+		nil,
+	)
+	if _, _, _, err := catalogClient(ambiguous).Resolve(context.Background(), "c1", "ubuntu-24.04"); err == nil {
+		t.Fatal("ambiguous exact image matches picked an arbitrary candidate")
+	}
+	ambiguousPartial := catalogTestServer(t,
+		catalogFlavors,
+		`{"images":[{"id":"one","name":"Ubuntu-24.04-amd64-2024","status":"active"},{"id":"two","name":"Ubuntu-24.04-amd64-2025","status":"active"}]}`,
+		catalogNetworks,
+		nil,
+	)
+	if _, _, _, err := catalogClient(ambiguousPartial).Resolve(context.Background(), "c1", "ubuntu-24.04"); err == nil {
+		t.Fatal("ambiguous substring image matches picked an arbitrary candidate")
+	}
+	if _, _, _, err := catalogClient(ambiguousPartial).Resolve(context.Background(), "c1", "-"); err == nil {
+		t.Fatal("an empty normalized alias matched everything")
+	}
+}

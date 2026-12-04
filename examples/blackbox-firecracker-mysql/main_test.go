@@ -125,13 +125,47 @@ func TestBootstrapFailsClosedOnKVMBeforeArtifacts(t *testing.T) {
 	bootstrap := mustBootstrap(t)
 	gate := `if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then`
 	gateAt := strings.Index(bootstrap, gate)
+	ioctlAt := strings.Index(bootstrap, "KVM_GET_API_VERSION")
+	aptAt := strings.Index(bootstrap, "apt-get update")
 	downloadAt := strings.Index(bootstrap, "curl --fail --location")
 	if gateAt < 0 || downloadAt < 0 || gateAt > downloadAt {
 		t.Fatalf("read/write KVM gate must precede artifact downloads (gate=%d download=%d)", gateAt, downloadAt)
 	}
-	for _, fragment := range []string{"nested KVM unavailable", "kvm-ok", "SHA-256 mismatch", "expected exactly two live Firecracker processes"} {
+	if ioctlAt < 0 || aptAt < 0 || ioctlAt < gateAt || ioctlAt > aptAt {
+		t.Fatalf("real KVM ioctl check must sit between the readability gate and apt (gate=%d ioctl=%d apt=%d)", gateAt, ioctlAt, aptAt)
+	}
+	for _, fragment := range []string{"KVM_CREATE_VM", "cannot create a KVM VM on this host", "nested KVM unavailable", "kvm-ok", "SHA-256 mismatch", "expected exactly two live Firecracker processes"} {
 		if !strings.Contains(bootstrap, fragment) {
 			t.Errorf("bootstrap is missing fail-closed check %q", fragment)
+		}
+	}
+}
+
+func TestBootstrapSerializesGuestBootWithMemoryGates(t *testing.T) {
+	bootstrap := mustBootstrap(t)
+	if strings.Contains(bootstrap, "systemctl start canter-mysql-firecracker@1.service canter-mysql-firecracker@2.service") {
+		t.Fatal("guests are still started concurrently")
+	}
+	order := []string{
+		"check_boot_memory\nsystemctl start canter-mysql-firecracker@1.service",
+		"mysql_1_result=$(sql_ready mysql-1 10.200.1.2)",
+		"check_boot_memory\nsystemctl start canter-mysql-firecracker@2.service",
+		"mysql_2_result=$(sql_ready mysql-2 10.200.2.2)",
+	}
+	pos := -1
+	for _, fragment := range order {
+		at := strings.Index(bootstrap, fragment)
+		if at < 0 || at <= pos {
+			t.Fatalf("bootstrap boot ordering broken at %q", fragment)
+		}
+		pos = at
+	}
+	if !strings.Contains(bootstrap, "MemAvailable:") || !strings.Contains(bootstrap, "boot_headroom_mib=$((HOST_MEMORY_MIB - HOST_RESERVE_MIB - GUEST_COUNT * GUEST_MEMORY_MIB))") || !strings.Contains(bootstrap, "boot_headroom_mib + GUEST_MEMORY_MIB") || !strings.Contains(bootstrap, "required headroom") {
+		t.Fatal("boot memory gate does not check the contract headroom")
+	}
+	for _, unit := range []string{"canter-mysql-firecracker@1.service", "canter-mysql-firecracker@2.service"} {
+		if !strings.Contains(bootstrap, "systemctl is-active --quiet "+unit+" || fail") {
+			t.Fatalf("missing per-unit active check for %s", unit)
 		}
 	}
 }

@@ -1,6 +1,8 @@
 package main
 
 import (
+	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +24,39 @@ func TestGroupHelpDoesNotRequireCredentials(t *testing.T) {
 		if err := run([]string{command, "--help"}); err != nil {
 			t.Fatalf("%s --help: %v", command, err)
 		}
+	}
+}
+
+func TestPlanDoesNotRequireProviderCredentials(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CANTER_ENV_FILE", filepath.Join(dir, "missing.env"))
+	specPath := filepath.Join(dir, "canter.yaml")
+	if err := os.WriteFile(specPath, []byte(sdk.StarterYAML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stdout
+	read, write, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer read.Close()
+	os.Stdout = write
+	runErr := run([]string{"plan", "--file", specPath})
+	_ = write.Close()
+	os.Stdout = old
+	var out strings.Builder
+	if _, err := io.Copy(&out, read); err != nil {
+		t.Fatalf("read plan output: %v", err)
+	}
+	if runErr != nil {
+		t.Fatalf("plan with a nonexistent CANTER_ENV_FILE: %v", runErr)
+	}
+	var plan sdk.Plan
+	if err := json.Unmarshal([]byte(out.String()), &plan); err != nil {
+		t.Fatalf("plan output is not JSON: %v", err)
+	}
+	if len(plan.Operations) != 2 || plan.Operations[0].Kind != "m1.ensure" || plan.Operations[1].Kind != "compute.ensure" {
+		t.Fatalf("plan=%+v", plan)
 	}
 }
 

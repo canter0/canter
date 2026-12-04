@@ -39,6 +39,9 @@ type fakeStore struct {
 	objects            map[string][]byte
 	versions           map[string]int
 	autoProof          bool
+	proofURL           string
+	presignLifetime    time.Duration
+	blockProofReads    bool
 	versionReadBarrier chan struct{}
 	versionReadTarget  int
 	versionReadCount   int
@@ -139,15 +142,27 @@ func (f *fakeStore) GetJSONVersion(ctx context.Context, key string, target any) 
 func (f *fakeStore) GetOptional(ctx context.Context, key string, target any) (bool, error) {
 	f.mu.Lock()
 	_, found := f.objects[key]
+	block := f.blockProofReads && strings.Contains(key, "/proofs/")
 	f.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
 	if !found {
 		return false, nil
 	}
 	return true, f.Get(ctx, key, target)
 }
-func (f *fakeStore) PresignPut(ctx context.Context, key string, _ time.Duration) (string, error) {
+func (f *fakeStore) PresignPut(ctx context.Context, key string, lifetime time.Duration) (string, error) {
+	f.mu.Lock()
+	f.presignLifetime = lifetime
+	proofURL := f.proofURL
+	f.mu.Unlock()
 	if f.autoProof {
 		_ = f.PutJSON(ctx, key, BootProof{Sandbox: "demo", Status: "booted", ExitCode: 0, Hostname: "fake"})
+	}
+	if proofURL != "" {
+		return proofURL, nil
 	}
 	return "https://signed.invalid/" + key, nil
 }
@@ -201,6 +216,12 @@ func (f *fakeCompute) Resolve(context.Context, string, string) (compute.Shape, s
 	defer f.mu.Unlock()
 	f.resolveCalls++
 	return compute.Shape{ID: "shape-1", Name: "shape"}, "image-1", []string{"network-a", "network-b"}, nil
+}
+func (f *fakeCompute) ResolvePinned(_ context.Context, flavorID, imageID string) (compute.Shape, string, []string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resolveCalls++
+	return compute.Shape{ID: flavorID, Name: "shape"}, imageID, []string{"network-a", "network-b"}, nil
 }
 func (f *fakeCompute) CreateManaged(ctx context.Context, request compute.ManagedServerRequest) (compute.Server, error) {
 	f.mu.Lock()
@@ -558,7 +579,7 @@ func TestApplyReclaimsInFlightCreateWithLookupOnlyGrace(t *testing.T) {
 	if err := store.PutJSON(context.Background(), stateKey(spec), state); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PutJSON(context.Background(), state.ProofKeys[0], BootProof{Status: "booted", ExitCode: 0}); err != nil {
+	if err := store.PutJSON(context.Background(), state.ProofKeys[0], BootProof{Sandbox: "demo", Status: "booted", ExitCode: 0}); err != nil {
 		t.Fatal(err)
 	}
 	provider.servers["canter-demo-1"] = []compute.Server{{ID: "eventually-visible", Name: "canter-demo-1", Status: "BUILD", Metadata: map[string]string{"canter.managed": "true", "canter.sandbox": "demo", "canter.operation": "op-in-flight", "canter.resource": "canter-demo-1"}}}
@@ -637,7 +658,7 @@ func TestApplyResumesCreatingStateByLookupWithoutCreate(t *testing.T) {
 	if err := store.PutJSON(context.Background(), stateKey(spec), state); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PutJSON(context.Background(), state.ProofKeys[0], BootProof{Status: "booted", ExitCode: 0}); err != nil {
+	if err := store.PutJSON(context.Background(), state.ProofKeys[0], BootProof{Sandbox: "demo", Status: "booted", ExitCode: 0}); err != nil {
 		t.Fatal(err)
 	}
 	provider.servers["canter-demo-1"] = []compute.Server{{ID: "existing-1", Name: "canter-demo-1", Status: "BUILD", Metadata: map[string]string{"canter.managed": "true", "canter.sandbox": "demo", "canter.operation": "op-resume", "canter.resource": "canter-demo-1"}}}
@@ -660,7 +681,7 @@ func TestApplyResumesPersistedResourceIDWithoutRecreatingDuringListLag(t *testin
 	if err := store.PutJSON(context.Background(), stateKey(spec), state); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PutJSON(context.Background(), state.ProofKeys[0], BootProof{Status: "booted", ExitCode: 0}); err != nil {
+	if err := store.PutJSON(context.Background(), state.ProofKeys[0], BootProof{Sandbox: "demo", Status: "booted", ExitCode: 0}); err != nil {
 		t.Fatal(err)
 	}
 	provider.servers["canter-demo-1"] = []compute.Server{{ID: "existing-1", Name: "canter-demo-1", Status: "BUILD", Metadata: map[string]string{"canter.managed": "true", "canter.sandbox": "demo", "canter.operation": "op-attached", "canter.resource": "canter-demo-1"}}}
@@ -1264,7 +1285,7 @@ func TestLateWaitActiveCannotDeleteOrOverwriteReplacement(t *testing.T) {
 	if err := store.PutJSON(context.Background(), stateKey(spec), state); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.PutJSON(context.Background(), state.ProofKeys[0], BootProof{Status: "booted", ExitCode: 0}); err != nil {
+	if err := store.PutJSON(context.Background(), state.ProofKeys[0], BootProof{Sandbox: "demo", Status: "booted", ExitCode: 0}); err != nil {
 		t.Fatal(err)
 	}
 	provider.servers["canter-demo-1"] = []compute.Server{managedTestServer("old-attached", "old-server")}
@@ -1465,5 +1486,345 @@ func TestExplicitExposureRecoveryAdoptsVisibleExactPolicyWithoutMutation(t *test
 	}
 	if provider.findExposureCalls != 1 || provider.exposeCalls != 1 {
 		t.Fatalf("find=%d expose=%d", provider.findExposureCalls, provider.exposeCalls)
+	}
+}
+
+func activeIntentState(spec Spec, operationID string) State {
+	state := creatingState(spec, operationID)
+	attempted := time.Now().UTC()
+	until := attempted.Add(time.Minute)
+	resource := &state.CreationIntent.Resources[0]
+	resource.ResourceID = "server-1"
+	resource.Phase = "active"
+	resource.AttemptID = "attempt-" + operationID
+	resource.CreateAttemptedAt = &attempted
+	resource.ReconcileUntil = &until
+	state.Resources = []Resource{{ID: "server-1", Name: resource.Name, Status: "ACTIVE", Address: "192.0.2.10"}}
+	return state
+}
+
+func seedActiveBootSpec(t *testing.T, store *fakeStore, provider *fakeCompute, spec Spec, operationID string) {
+	t.Helper()
+	state := activeIntentState(spec, operationID)
+	if err := store.PutJSON(context.Background(), stateKey(spec), state); err != nil {
+		t.Fatal(err)
+	}
+	provider.servers["canter-demo-1"] = []compute.Server{managedTestServer(operationID, "server-1")}
+}
+
+func TestApplyRejectsOversizedBootstrapBeforeResolveOrCreate(t *testing.T) {
+	spec := testSpec()
+	spec.Spec.Compute.Bootstrap = "printf '" + strings.Repeat("x", 50000) + "'"
+	client, _, provider, _ := testClient(spec)
+	_, err := client.Apply(context.Background(), spec)
+	if err == nil || !strings.Contains(err.Error(), "user-data") {
+		t.Fatalf("err=%v", err)
+	}
+	if provider.resolveCalls != 0 || provider.createCalls != 0 {
+		t.Fatalf("resolve=%d create=%d", provider.resolveCalls, provider.createCalls)
+	}
+}
+
+func TestApplyLeavesAttemptPendingWhenRenderedUserDataExceedsLimit(t *testing.T) {
+	spec := testSpec()
+	spec.Spec.Compute.Bootstrap = ""
+	spec.Spec.Compute.Bootstrap = strings.Repeat("x", 49149-len(bootScript(spec, "")))
+	client, store, provider, _ := testClient(spec)
+	store.autoProof = false
+	store.proofURL = "https://signed.invalid/" + strings.Repeat("p", 100)
+	_, err := client.Apply(context.Background(), spec)
+	if err == nil || !strings.Contains(err.Error(), "user-data") {
+		t.Fatalf("err=%v", err)
+	}
+	var persisted State
+	if getErr := store.Get(context.Background(), stateKey(spec), &persisted); getErr != nil {
+		t.Fatal(getErr)
+	}
+	resource := persisted.CreationIntent.Resources[0]
+	if resource.Phase != "pending" || resource.AttemptID != "" || provider.createCalls != 0 {
+		t.Fatalf("resource=%+v create=%d", resource, provider.createCalls)
+	}
+}
+
+func TestApplyPersistsProofExpiryFromApplyDeadline(t *testing.T) {
+	spec := testSpec()
+	client, store, provider, _ := testClient(spec)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	result, err := client.Apply(ctx, spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resource := result.State.CreationIntent.Resources[0]
+	if resource.ProofExpiresAt == nil {
+		t.Fatal("no persisted proof expiry")
+	}
+	if until := time.Until(*resource.ProofExpiresAt); until <= 15*time.Minute || until > 32*time.Minute {
+		t.Fatalf("proof expiry %v from a 30m apply deadline", until)
+	}
+	if store.presignLifetime <= 15*time.Minute || store.presignLifetime > 32*time.Minute {
+		t.Fatalf("presigned lifetime %v", store.presignLifetime)
+	}
+	if provider.createCalls != 1 {
+		t.Fatalf("create=%d", provider.createCalls)
+	}
+}
+
+func TestBootProofLifetimeTracksApplyDeadline(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	lifetime, err := bootProofLifetime(ctx)
+	if err != nil || lifetime <= 30*time.Minute || lifetime > 32*time.Minute {
+		t.Fatalf("lifetime=%v err=%v", lifetime, err)
+	}
+	if lifetime, err = bootProofLifetime(context.Background()); err != nil || lifetime != time.Hour {
+		t.Fatalf("default lifetime=%v err=%v", lifetime, err)
+	}
+	long, cancelLong := context.WithTimeout(context.Background(), 25*time.Hour)
+	defer cancelLong()
+	if _, err := bootProofLifetime(long); err == nil {
+		t.Fatal("an apply deadline beyond the proof URL bound was accepted")
+	}
+	dead, cancelDead := context.WithCancel(context.Background())
+	cancelDead()
+	if _, err := bootProofLifetime(dead); err == nil {
+		t.Fatal("an already dead apply context was accepted")
+	}
+}
+
+func TestApplyUsesPinnedAllocationIDs(t *testing.T) {
+	spec := testSpec()
+	spec.Spec.Compute.FlavorID = "flavor-pinned"
+	spec.Spec.Compute.ImageID = "image-pinned"
+	client, _, provider, _ := testClient(spec)
+	result, err := client.Apply(context.Background(), spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent := result.State.CreationIntent
+	if intent.ShapeID != "flavor-pinned" || intent.ImageID != "image-pinned" || provider.createCalls != 1 {
+		t.Fatalf("intent=%+v create=%d", intent, provider.createCalls)
+	}
+}
+
+func TestApplyRefusesResumeWhenPinnedIntentDrifted(t *testing.T) {
+	spec := testSpec()
+	spec.Spec.Compute.FlavorID = "flavor-pinned"
+	spec.Spec.Compute.ImageID = "image-pinned"
+	client, store, provider, _ := testClient(spec)
+	if err := store.PutJSON(context.Background(), stateKey(spec), creatingState(spec, "op-pinned")); err != nil {
+		t.Fatal(err)
+	}
+	_, err := client.Apply(context.Background(), spec)
+	if err == nil || !strings.Contains(err.Error(), "pinned compute allocation") {
+		t.Fatalf("err=%v", err)
+	}
+	if provider.resolveCalls != 0 || provider.createCalls != 0 {
+		t.Fatalf("resolve=%d create=%d", provider.resolveCalls, provider.createCalls)
+	}
+}
+
+// A presigned proof URL belongs to the network snapshot the caller resolved.
+// If the durable intent rotated to another network and proof key before the
+// attempt was claimed, acquisition must fail closed and leave the rotated
+// pending intent untouched.
+func TestAcquireAttemptRefusesRotatedProofKey(t *testing.T) {
+	spec := testSpec()
+	client, store, _, _ := testClient(spec)
+	key := stateKey(spec)
+	expected := creatingState(spec, "op-acquire")
+	if err := store.PutJSON(context.Background(), key, expected); err != nil {
+		t.Fatal(err)
+	}
+	stored := creatingState(spec, "op-acquire")
+	stored.CreationIntent.NetworkIDs = []string{"network-a", "network-b"}
+	stored.CreationIntent.Resources[0].NetworkIndex = 1
+	stored.CreationIntent.Resources[0].ProofKey = spec.Spec.M1.Prefix + "/proofs/op-acquire-1-retry-1.json"
+	stored.ProofKeys[0] = stored.CreationIntent.Resources[0].ProofKey
+	if err := store.PutJSON(context.Background(), key, stored); err != nil {
+		t.Fatal(err)
+	}
+	acquired, err := client.acquireResourceCreateAttempt(context.Background(), key, &expected, 0, time.Now().UTC())
+	if !isLifecycleFenceError(err) {
+		t.Fatalf("err=%v acquired=%+v", err, acquired)
+	}
+	var persisted State
+	if getErr := store.Get(context.Background(), key, &persisted); getErr != nil {
+		t.Fatal(getErr)
+	}
+	rotated := persisted.CreationIntent.Resources[0]
+	if rotated.Phase != "pending" || rotated.AttemptID != "" || rotated.NetworkIndex != 1 || rotated.ProofKey != stored.ProofKeys[0] {
+		t.Fatalf("rotated intent was rewritten: %+v", rotated)
+	}
+}
+
+func TestBootFailureRetainsActiveComputeByDefault(t *testing.T) {
+	spec := testSpec()
+	client, store, provider, _ := testClient(spec)
+	seedActiveBootSpec(t, store, provider, spec, "op-boot-fail")
+	state := activeIntentState(spec, "op-boot-fail")
+	if err := store.PutJSON(context.Background(), state.ProofKeys[0], BootProof{Sandbox: "demo", Status: "failed", ExitCode: 1, Hostname: "vm1"}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.Apply(context.Background(), spec)
+	var failure *bootstrapFailure
+	if !errors.As(err, &failure) || !strings.Contains(err.Error(), "billable") {
+		t.Fatalf("err=%v", err)
+	}
+	if result.State.Phase != "failed" || len(provider.deletedServers) != 0 {
+		t.Fatalf("state=%+v deleted=%v", result.State, provider.deletedServers)
+	}
+	var persisted State
+	if getErr := store.Get(context.Background(), stateKey(spec), &persisted); getErr != nil {
+		t.Fatal(getErr)
+	}
+	if persisted.Phase != "failed" || len(persisted.Resources) != 1 || persisted.Resources[0].Status != "ACTIVE" || persisted.Resources[0].ID != "server-1" {
+		t.Fatalf("persisted=%+v", persisted)
+	}
+}
+
+func TestBootFailureDestroyRemovesOwnedComputeWhenConfigured(t *testing.T) {
+	spec := testSpec()
+	spec.Spec.Policy.OnBootFailure = OnBootFailureDestroy
+	client, store, provider, _ := testClient(spec)
+	seedActiveBootSpec(t, store, provider, spec, "op-boot-fail")
+	state := activeIntentState(spec, "op-boot-fail")
+	if err := store.PutJSON(context.Background(), state.ProofKeys[0], BootProof{Sandbox: "demo", Status: "failed", ExitCode: 1, Hostname: "vm1"}); err != nil {
+		t.Fatal(err)
+	}
+	result, err := client.Apply(context.Background(), spec)
+	var failure *bootstrapFailure
+	if !errors.As(err, &failure) || !strings.Contains(err.Error(), "owned compute was destroyed") {
+		t.Fatalf("err=%v", err)
+	}
+	if len(provider.deletedServers) != 1 || provider.deletedServers[0] != "server-1" {
+		t.Fatalf("deleted=%v", provider.deletedServers)
+	}
+	if result.State.Phase != "destroyed" {
+		t.Fatalf("state=%+v", result.State)
+	}
+	var persisted State
+	if getErr := store.Get(context.Background(), stateKey(spec), &persisted); getErr != nil {
+		t.Fatal(getErr)
+	}
+	if persisted.Phase != "destroyed" || persisted.DestroyedAt == nil {
+		t.Fatalf("persisted=%+v", persisted)
+	}
+}
+
+func TestBootProofDeadlineDestroysComputeWhenConfigured(t *testing.T) {
+	spec := testSpec()
+	spec.Spec.Policy.OnBootFailure = OnBootFailureDestroy
+	client, store, provider, _ := testClient(spec)
+	state := activeIntentState(spec, "op-deadline")
+	state.CreationIntent.Resources[0].Phase = "attached"
+	if err := store.PutJSON(context.Background(), stateKey(spec), state); err != nil {
+		t.Fatal(err)
+	}
+	provider.servers["canter-demo-1"] = []compute.Server{managedTestServer("op-deadline", "server-1")}
+	store.autoProof = false
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	_, err := client.Apply(ctx, spec)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "owned compute was destroyed") {
+		t.Fatalf("err=%v", err)
+	}
+	if len(provider.deletedServers) != 1 || provider.deletedServers[0] != "server-1" {
+		t.Fatalf("deleted=%v", provider.deletedServers)
+	}
+	var persisted State
+	if getErr := store.Get(context.Background(), stateKey(spec), &persisted); getErr != nil {
+		t.Fatal(getErr)
+	}
+	if persisted.Phase != "destroyed" {
+		t.Fatalf("persisted=%+v", persisted)
+	}
+}
+
+// A deadline that lands while the proof store is unreadable is not absence
+// evidence: even under the destroy policy the operation must stay resumable
+// and nothing may be deleted.
+func TestBootProofDeadlineDuringUnreadableStoreNeverDeletes(t *testing.T) {
+	spec := testSpec()
+	spec.Spec.Policy.OnBootFailure = OnBootFailureDestroy
+	client, store, provider, _ := testClient(spec)
+	state := activeIntentState(spec, "op-outage")
+	state.CreationIntent.Resources[0].Phase = "attached"
+	if err := store.PutJSON(context.Background(), stateKey(spec), state); err != nil {
+		t.Fatal(err)
+	}
+	provider.servers["canter-demo-1"] = []compute.Server{managedTestServer("op-outage", "server-1")}
+	store.autoProof = false
+	store.blockProofReads = true
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	_, err := client.Apply(ctx, spec)
+	if !errors.Is(err, context.DeadlineExceeded) || !strings.Contains(err.Error(), "billable") {
+		t.Fatalf("err=%v", err)
+	}
+	if len(provider.deletedServers) != 0 {
+		t.Fatalf("deleted=%v", provider.deletedServers)
+	}
+	var persisted State
+	if getErr := store.Get(context.Background(), stateKey(spec), &persisted); getErr != nil {
+		t.Fatal(getErr)
+	}
+	if persisted.Phase != "creating" {
+		t.Fatalf("persisted=%+v", persisted)
+	}
+}
+
+func TestStaleBootCleanupCannotDeleteReplacementOperation(t *testing.T) {
+	spec := testSpec()
+	client, store, provider, _ := testClient(spec)
+	state := activeIntentState(spec, "replacement-op")
+	state.Phase = "failed"
+	state.CreationIntent.Phase = "failed"
+	if err := store.PutJSON(context.Background(), stateKey(spec), state); err != nil {
+		t.Fatal(err)
+	}
+	provider.servers["canter-demo-1"] = []compute.Server{managedTestServer("replacement-op", "server-1")}
+	if _, err := client.destroy(context.Background(), spec, "stale-op"); !isLifecycleFenceError(err) {
+		t.Fatalf("err=%v", err)
+	}
+	if len(provider.deletedServers) != 0 {
+		t.Fatalf("deleted=%v", provider.deletedServers)
+	}
+}
+
+func TestBootProofCancelNeverDeletesCompute(t *testing.T) {
+	spec := testSpec()
+	spec.Spec.Policy.OnBootFailure = OnBootFailureDestroy
+	client, store, provider, _ := testClient(spec)
+	state := activeIntentState(spec, "op-cancel")
+	state.CreationIntent.Resources[0].Phase = "attached"
+	if err := store.PutJSON(context.Background(), stateKey(spec), state); err != nil {
+		t.Fatal(err)
+	}
+	provider.servers["canter-demo-1"] = []compute.Server{managedTestServer("op-cancel", "server-1")}
+	store.autoProof = false
+	store.blockProofReads = true
+	provider.waitActiveAccepted = make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := client.Apply(ctx, spec)
+		done <- err
+	}()
+	<-provider.waitActiveAccepted
+	cancel()
+	err := <-done
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err=%v", err)
+	}
+	if len(provider.deletedServers) != 0 {
+		t.Fatalf("deleted=%v", provider.deletedServers)
+	}
+	var persisted State
+	if getErr := store.Get(context.Background(), stateKey(spec), &persisted); getErr != nil {
+		t.Fatal(getErr)
+	}
+	if persisted.Phase != "creating" || len(persisted.Resources) != 1 || persisted.Resources[0].Status != "ACTIVE" {
+		t.Fatalf("persisted=%+v", persisted)
 	}
 }

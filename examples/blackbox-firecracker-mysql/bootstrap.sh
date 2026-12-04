@@ -51,6 +51,20 @@ if [ ! -r /dev/kvm ] || [ ! -w /dev/kvm ]; then
   fail "nested KVM unavailable: Firecracker requires read/write /dev/kvm"
 fi
 
+# Readable /dev/kvm is not proof the host can actually create a VM. Exercise the
+# real ioctl contract (API version, then VM creation) before apt or downloads.
+if ! python3 - <<'PY_KVM' >>"$LOG_FILE" 2>&1
+import fcntl
+import os
+with open('/dev/kvm', 'r+b', buffering=0) as kvm:
+    if fcntl.ioctl(kvm, 0xae00, 0) != 12:  # KVM_GET_API_VERSION
+        raise RuntimeError('unsupported KVM API version')
+    os.close(fcntl.ioctl(kvm, 0xae01, 0))  # KVM_CREATE_VM
+PY_KVM
+then
+  fail "nested KVM unavailable: cannot create a KVM VM on this host"
+fi
+
 memtotal_kib=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
 # A nominal 1024 MiB flavor reports slightly less to Linux after firmware/kernel reservations.
 [ "$memtotal_kib" -ge 900000 ] && [ "$memtotal_kib" -le 1100000 ] || fail "c1 host is not in the required 1024 MiB memory envelope"
@@ -295,7 +309,6 @@ EOF_FIRECRACKER_UNIT
 
 systemctl daemon-reload
 systemctl enable canter-mysql-firecracker@1.service canter-mysql-firecracker@2.service
-systemctl start canter-mysql-firecracker@1.service canter-mysql-firecracker@2.service
 
 sql_ready() {
   guest_name=$1
@@ -317,9 +330,29 @@ sql_ready() {
   fail "$guest_name did not return 1 for SELECT 1"
 }
 
-# These are deliberately two explicit host-side SQL acceptance checks.
+check_boot_memory() {
+  # MemAvailable already excludes unreclaimable host pages, so the contract's
+  # 384 MiB host reserve is only needed once: each launch requires the
+  # validated spare headroom plus one guest, not a second full reserve.
+  boot_headroom_mib=$((HOST_MEMORY_MIB - HOST_RESERVE_MIB - GUEST_COUNT * GUEST_MEMORY_MIB))
+  available_kib=$(awk '/^MemAvailable:/ {print $2; exit}' /proc/meminfo)
+  [ -n "$available_kib" ] && [ "$available_kib" -ge $(((boot_headroom_mib + GUEST_MEMORY_MIB) * 1024)) ] || fail "insufficient available host memory to start a Firecracker guest with the required headroom"
+}
+
+# Guests start one at a time: each launch re-checks the real memory reserve
+# instead of racing the other guest for it. This serializes initial bootstrap
+# only; it is not a fleet scheduler.
+check_boot_memory
+systemctl start canter-mysql-firecracker@1.service
 mysql_1_result=$(sql_ready mysql-1 10.200.1.2)
+check_boot_memory
+systemctl start canter-mysql-firecracker@2.service
 mysql_2_result=$(sql_ready mysql-2 10.200.2.2)
+
+# `systemctl is-active` with multiple units is OR over their states, so each
+# guest gets its own check before acceptance.
+systemctl is-active --quiet canter-mysql-firecracker@1.service || fail "mysql-1 Firecracker service is not active"
+systemctl is-active --quiet canter-mysql-firecracker@2.service || fail "mysql-2 Firecracker service is not active"
 
 firecracker_count=$(pgrep -fc '^/usr/local/bin/firecracker --api-sock /run/canter-mysql/mysql-[12]\.sock ' || true)
 [ "$firecracker_count" -eq 2 ] || fail "expected exactly two live Firecracker processes, found $firecracker_count"
