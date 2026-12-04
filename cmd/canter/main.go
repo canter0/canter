@@ -67,6 +67,8 @@ func run(args []string) error {
 		return initCommand(args[1:])
 	case "compile":
 		return compileCommand(args[1:])
+	case "plan":
+		return planCommand(args[1:])
 	case "agent":
 		return agentCommand(args[1:])
 	case "sandbox":
@@ -75,7 +77,7 @@ func run(args []string) error {
 		return ciCommand(args[1:])
 	case "auth":
 		return authCommand(args[1:])
-	case "probe", "plan", "checkpoint", "apply", "status", "destroy", "inspect", "host", "release", "change":
+	case "probe", "checkpoint", "apply", "status", "destroy", "inspect", "host", "release", "change":
 		if _, err := envfile.Load(); err != nil {
 			return err
 		}
@@ -90,8 +92,6 @@ func run(args []string) error {
 	switch args[0] {
 	case "probe":
 		return probeCommand(client, args[1:])
-	case "plan":
-		return planCommand(client, args[1:])
 	case "checkpoint":
 		return checkpointCommand(client, args[1:])
 	case "apply":
@@ -191,7 +191,9 @@ func probeCommand(client *sdk.Client, args []string) error {
 	return nil
 }
 
-func planCommand(client *sdk.Client, args []string) error {
+// planCommand is deterministic and offline: it dispatches before provider
+// envfile loading so no credentials are needed to compile a spec.
+func planCommand(args []string) error {
 	fs := flag.NewFlagSet("plan", flag.ContinueOnError)
 	file := fs.String("file", "canter.yaml", "spec path")
 	if err := fs.Parse(args); err != nil {
@@ -201,9 +203,7 @@ func planCommand(client *sdk.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	p, err := client.Plan(ctx, s)
+	p, err := sdk.CompileSandboxPlan(s)
 	if err != nil {
 		return err
 	}

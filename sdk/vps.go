@@ -224,7 +224,7 @@ func (c *Client) VPSHostFingerprint(ctx context.Context, plan VPSPlan) (string, 
 		return "", err
 	}
 	value, err := base64.StdEncoding.DecodeString(proof.MessageBase64)
-	if err != nil || proof.Status != "booted" || proof.ExitCode != 0 || !strings.HasPrefix(strings.TrimSpace(string(value)), "SHA256:") {
+	if err != nil || proof.Sandbox != plan.Spec.Metadata.Name || proof.Status != "booted" || proof.ExitCode != 0 || !strings.HasPrefix(strings.TrimSpace(string(value)), "SHA256:") {
 		return "", fmt.Errorf("VM has no verified SSH host fingerprint")
 	}
 	return strings.TrimSpace(string(value)), nil
