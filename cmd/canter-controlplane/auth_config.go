@@ -9,14 +9,22 @@ import (
 
 // Check before migrations: activating strict verification without delivery
 // configuration would lock existing password users out during a release.
+func loopbackPublicURL(publicURL string) bool {
+	origin, err := url.Parse(publicURL)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(origin.Hostname())
+	ip := net.ParseIP(host)
+	return host == "localhost" || (ip != nil && ip.IsLoopback())
+}
+
 func requireProductionAuth(publicURL string, getenv func(string) string) error {
 	origin, err := url.Parse(publicURL)
 	if err != nil || origin.Hostname() == "" {
 		return fmt.Errorf("invalid authentication public URL")
 	}
-	host := strings.ToLower(origin.Hostname())
-	ip := net.ParseIP(host)
-	if host == "localhost" || (ip != nil && ip.IsLoopback()) {
+	if loopbackPublicURL(publicURL) {
 		return nil
 	}
 	missing := []string{}
