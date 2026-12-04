@@ -1,14 +1,15 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import { AuthShell, AuthTitle } from "@/components/auth-shell";
-import { AgentConnection } from "@/components/agent-connection";
+import { AgentOnboarding } from "@/components/agent-onboarding";
 
-export const metadata: Metadata = { title: "Bring an agent" };
+export const metadata: Metadata = { title: "Connect an agent" };
 
-export default function BringAgentPage() {
+export default function ConnectAgentPage() {
   return (
     <AuthShell>
-      <AuthTitle title="Bring an agent." description="Ask the agent you already use to connect to Canter." />
-      <AgentConnection />
+      <AuthTitle title="Connect your agent." description="Choose the agent you already use — or start directly in Canter chat." />
+      <Suspense><AgentOnboarding /></Suspense>
     </AuthShell>
   );
 }

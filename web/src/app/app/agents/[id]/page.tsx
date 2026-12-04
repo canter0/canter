@@ -105,6 +105,7 @@ export default function AgentInstallationPage() {
               <div><dt>Agent client</dt><dd>{installation.harness || "Not specified"}</dd></div>
               <div><dt>Added on</dt><dd><time dateTime={installation.createdAt} title={new Date(installation.createdAt).toLocaleString()}>{dateLabel(installation.createdAt)}</time></dd></div>
               <div><dt>Last seen</dt><dd>{installation.lastSeenAt ? <time dateTime={installation.lastSeenAt} title={new Date(installation.lastSeenAt).toLocaleString()}>{seenLabel(installation.lastSeenAt)}</time> : "Not seen yet"}</dd></div>
+              {installation.presence ? <div><dt>Presence</dt><dd>{installation.presence.state === "active" ? "Active now" : installation.presence.state === "idle" ? "Idle" : installation.presence.state === "not-seen" ? "Not seen yet" : "Ended"}{installation.presence.mode === "live" ? " — live session; Canter can’t wake it" : ""}</dd></div> : null}
               <div><dt>Active sessions</dt><dd>{installation.activeSessions ?? 0}</dd></div>
               <div><dt>Access</dt><dd>{!authorized ? installation.revokedAt ? "Revoked" : "Expired" : installation.expiresAt ? "Temporary" : "Until revoked"}</dd></div>
               {installation.expiresAt ? <div><dt>Expires</dt><dd><time dateTime={installation.expiresAt}>{new Date(installation.expiresAt).toLocaleString()}</time></dd></div> : null}

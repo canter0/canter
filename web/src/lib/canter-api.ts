@@ -54,8 +54,15 @@ export type Workspace = {
   role?: "owner" | "operator" | "viewer";
 };
 
+export type AgentPresence = {
+  mode: "live" | "standby" | "none" | string;
+  state: "active" | "idle" | "not-seen" | "ended" | string;
+  nextAction?: string;
+};
+
 export type Installation = {
   useWorkspaceAuthority?: boolean;
+  presence?: AgentPresence;
   id: string;
   workspaceId: string;
   name: string;
@@ -76,6 +83,8 @@ export type DeviceAuthorization = {
   authority: Authority;
   status: string;
   expiresAt: string;
+  exchangedAt?: string;
+  installationId?: string;
 };
 
 export type Me = {

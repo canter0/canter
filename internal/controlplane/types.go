@@ -32,6 +32,7 @@ type Installation struct {
 	ActiveSessions        int            `json:"activeSessions,omitempty"`
 	ExpiresAt             *time.Time     `json:"expiresAt,omitempty"`
 	Workers               []AgentSession `json:"workers,omitempty"`
+	Presence              *AgentPresence `json:"presence,omitempty"`
 	ID                    string         `json:"id"`
 	WorkspaceID           string         `json:"workspaceId"`
 	Name                  string         `json:"name"`
