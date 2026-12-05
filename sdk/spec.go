@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/canter0/canter/internal/fileinput"
+	"github.com/canter0/canter/internal/provider/compute"
 	"gopkg.in/yaml.v3"
 )
 
@@ -54,9 +55,13 @@ type Desired struct {
 }
 
 type ComputeSpec struct {
-	Class     string `yaml:"class" json:"class"`
-	Image     string `yaml:"image" json:"image"`
-	Replicas  int    `yaml:"replicas" json:"replicas"`
+	Class    string `yaml:"class" json:"class"`
+	Image    string `yaml:"image" json:"image"`
+	Replicas int    `yaml:"replicas" json:"replicas"`
+	// FlavorID and ImageID pin an exact provider allocation. They must be set
+	// together and override catalog selection when present.
+	FlavorID  string `yaml:"flavorId,omitempty" json:"flavorId,omitempty"`
+	ImageID   string `yaml:"imageId,omitempty" json:"imageId,omitempty"`
 	Bootstrap string `yaml:"bootstrap,omitempty" json:"bootstrap,omitempty"`
 }
 
@@ -64,8 +69,17 @@ type M1Spec struct {
 	Prefix string `yaml:"prefix" json:"prefix"`
 }
 
+// OnBootFailure policy values decide whether compute owned by a failed
+// operation is destroyed automatically once the failure is durable. The empty
+// default retains the compute so it can be inspected before removal.
+const (
+	OnBootFailureRetain  = "retain"
+	OnBootFailureDestroy = "destroy"
+)
+
 type Policy struct {
-	MaxReplicas int `yaml:"maxReplicas" json:"maxReplicas"`
+	MaxReplicas   int    `yaml:"maxReplicas" json:"maxReplicas"`
+	OnBootFailure string `yaml:"onBootFailure,omitempty" json:"onBootFailure,omitempty"`
 }
 
 func LoadSpec(path string) (Spec, error) {
@@ -135,6 +149,17 @@ func (s Spec) Validate() error {
 	}
 	if s.Spec.Compute.Replicas > s.Spec.Policy.MaxReplicas {
 		problems = append(problems, "requested replicas exceed policy.maxReplicas")
+	}
+	if (s.Spec.Compute.FlavorID == "") != (s.Spec.Compute.ImageID == "") {
+		problems = append(problems, "spec.compute.flavorId and spec.compute.imageId must be pinned together")
+	}
+	if s.Spec.Compute.FlavorID != "" && (!compute.ValidAllocationID(s.Spec.Compute.FlavorID) || !compute.ValidAllocationID(s.Spec.Compute.ImageID)) {
+		problems = append(problems, "spec.compute.flavorId and spec.compute.imageId must be valid provider allocation IDs")
+	}
+	switch s.Spec.Policy.OnBootFailure {
+	case "", OnBootFailureRetain, OnBootFailureDestroy:
+	default:
+		problems = append(problems, "spec.policy.onBootFailure must be retain or destroy")
 	}
 	if err := ValidateM1Prefix(s.Spec.M1.Prefix); err != nil {
 		problems = append(problems, "spec.m1.prefix must be a safe relative prefix")

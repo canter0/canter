@@ -28,12 +28,12 @@ type Client struct {
 
 type modelProvider interface {
 	Probe(context.Context) model.ProbeResult
-	Compile(context.Context, string, any) (string, int64, error)
 }
 
 type computeProvider interface {
 	Probe(context.Context) compute.ProbeResult
 	Resolve(context.Context, string, string) (compute.Shape, string, []string, error)
+	ResolvePinned(context.Context, string, string) (compute.Shape, string, []string, error)
 	CreateManaged(context.Context, compute.ManagedServerRequest) (compute.Server, error)
 	FindManagedServers(context.Context, string, string, string) ([]compute.Server, error)
 	Server(context.Context, string) (compute.Server, error)
@@ -84,6 +84,25 @@ type BootProof struct {
 	MessageBase64 string `json:"messageBase64,omitempty"`
 }
 
+// UnmarshalJSON rejects proofs without an explicit exit code: a missing or
+// null field would silently decode to success (0), so absence is an error.
+func (p *BootProof) UnmarshalJSON(data []byte) error {
+	type bootProofAlias BootProof
+	var shadow struct {
+		bootProofAlias
+		ExitCode *int `json:"exitCode"`
+	}
+	if err := json.Unmarshal(data, &shadow); err != nil {
+		return err
+	}
+	if shadow.ExitCode == nil {
+		return fmt.Errorf("boot proof requires an exit code")
+	}
+	*p = BootProof(shadow.bootProofAlias)
+	p.ExitCode = *shadow.ExitCode
+	return nil
+}
+
 type State struct {
 	Sandbox         string          `json:"sandbox"`
 	Phase           string          `json:"phase"`
@@ -122,6 +141,7 @@ type ComputeResourceIntent struct {
 	AttemptID         string     `json:"attemptId,omitempty"`
 	CreateAttemptedAt *time.Time `json:"createAttemptedAt,omitempty"`
 	ReconcileUntil    *time.Time `json:"reconcileUntil,omitempty"`
+	ProofExpiresAt    *time.Time `json:"proofExpiresAt,omitempty"`
 }
 
 type ExposureIntent struct {
@@ -206,47 +226,33 @@ type Operation struct {
 	Name     string `json:"name"`
 	Class    string `json:"class,omitempty"`
 	Image    string `json:"image,omitempty"`
+	FlavorID string `json:"flavorId,omitempty"`
+	ImageID  string `json:"imageId,omitempty"`
 	Replicas int    `json:"replicas,omitempty"`
 	Prefix   string `json:"prefix,omitempty"`
 }
 
 func (c *Client) Plan(ctx context.Context, spec Spec) (Plan, error) {
+	if err := ctx.Err(); err != nil {
+		return Plan{}, err
+	}
+	return CompileSandboxPlan(spec)
+}
+
+// CompileSandboxPlan lowers a validated spec into its deterministic operation
+// list. No model and no credentialled provider are consulted, so `canter plan`
+// works offline and cannot drift from the validated spec.
+func CompileSandboxPlan(spec Spec) (Plan, error) {
 	if err := spec.Validate(); err != nil {
 		return Plan{}, err
 	}
-	b, _ := json.Marshal(spec)
-	prompt := `You are Canter's intent compiler. Convert the supplied validated sandbox spec into JSON only.
-The exact schema is {"schemaVersion":"v1","summary":"...","operations":[...]}. Emit exactly two operations in this order:
-1. {"kind":"m1.ensure","name":metadata.name,"prefix":spec.m1.prefix}
-2. {"kind":"compute.ensure","name":metadata.name,"class":spec.compute.class,"image":spec.compute.image,"replicas":spec.compute.replicas}
-Do not add provider names, credentials, IDs, commands, fields, or markdown. Spec: ` + string(b)
-	var plan Plan
-	modelName, latency, err := c.model.Compile(ctx, prompt, &plan)
-	if err != nil {
+	if err := compute.ValidateUserData(bootScript(spec, "")); err != nil {
 		return Plan{}, err
 	}
-	plan.Model = modelName
-	plan.LatencyMS = latency
-	if err := validatePlan(spec, plan); err != nil {
-		return Plan{}, fmt.Errorf("model plan rejected: %w", err)
-	}
-	return plan, nil
-}
-
-func validatePlan(spec Spec, plan Plan) error {
-	if plan.SchemaVersion != "v1" || len(plan.Operations) != 2 {
-		return fmt.Errorf("unexpected plan shape")
-	}
-	want := []Operation{
+	return Plan{SchemaVersion: "v1", Summary: spec.Spec.Intent, Operations: []Operation{
 		{Kind: "m1.ensure", Name: spec.Metadata.Name, Prefix: spec.Spec.M1.Prefix},
-		{Kind: "compute.ensure", Name: spec.Metadata.Name, Class: spec.Spec.Compute.Class, Image: spec.Spec.Compute.Image, Replicas: spec.Spec.Compute.Replicas},
-	}
-	for i := range want {
-		if plan.Operations[i] != want[i] {
-			return fmt.Errorf("operation %d differs from the validated spec", i+1)
-		}
-	}
-	return nil
+		{Kind: "compute.ensure", Name: spec.Metadata.Name, Class: spec.Spec.Compute.Class, Image: spec.Spec.Compute.Image, FlavorID: spec.Spec.Compute.FlavorID, ImageID: spec.Spec.Compute.ImageID, Replicas: spec.Spec.Compute.Replicas},
+	}}, nil
 }
 
 func (c *Client) Checkpoint(ctx context.Context, sandbox, prefix, message string) (Checkpoint, error) {
@@ -315,7 +321,18 @@ func (c *Client) Apply(ctx context.Context, spec Spec) (ApplyResult, error) {
 }
 
 func (c *Client) createIntent(ctx context.Context, spec Spec, key string, replacing bool, etag string) (State, error) {
-	shape, imageID, networkIDs, err := c.compute.Resolve(ctx, spec.Spec.Compute.Class, spec.Spec.Compute.Image)
+	var shape compute.Shape
+	var imageID string
+	var networkIDs []string
+	var err error
+	if spec.Spec.Compute.FlavorID != "" || spec.Spec.Compute.ImageID != "" {
+		shape, imageID, networkIDs, err = c.compute.ResolvePinned(ctx, spec.Spec.Compute.FlavorID, spec.Spec.Compute.ImageID)
+		if err == nil && (shape.ID != spec.Spec.Compute.FlavorID || imageID != spec.Spec.Compute.ImageID) {
+			err = fmt.Errorf("resolved compute allocation does not match the pinned flavor and image")
+		}
+	} else {
+		shape, imageID, networkIDs, err = c.compute.Resolve(ctx, spec.Spec.Compute.Class, spec.Spec.Compute.Image)
+	}
 	if err != nil {
 		return State{}, err
 	}
@@ -323,6 +340,11 @@ func (c *Client) createIntent(ctx context.Context, spec Spec, key string, replac
 }
 
 func (c *Client) createResolvedIntent(ctx context.Context, spec Spec, key string, replacing bool, etag string, shape compute.Shape, imageID string, networkIDs []string) (State, error) {
+	// The rendered wrapper only grows with the proof URL; reject a bootstrap
+	// that cannot fit even before the exact script exists.
+	if err := compute.ValidateUserData(bootScript(spec, "")); err != nil {
+		return State{}, err
+	}
 	opID := newID()
 	networkIDs = rotate(networkIDs, opID)
 	createdAt := time.Now().UTC()
@@ -366,6 +388,9 @@ func validateCreationIntent(spec Spec, state State) error {
 	if state.Sandbox != spec.Metadata.Name || intent.DesiredClass != spec.Spec.Compute.Class || intent.DesiredImage != spec.Spec.Compute.Image || len(intent.Resources) != spec.Spec.Compute.Replicas {
 		return fmt.Errorf("sandbox %q creation intent does not match the requested spec", spec.Metadata.Name)
 	}
+	if spec.Spec.Compute.FlavorID != "" && (intent.ShapeID != spec.Spec.Compute.FlavorID || intent.ImageID != spec.Spec.Compute.ImageID) {
+		return fmt.Errorf("sandbox %q creation intent does not match the pinned compute allocation", spec.Metadata.Name)
+	}
 	for index, resource := range intent.Resources {
 		wantName := fmt.Sprintf("canter-%s-%d", spec.Metadata.Name, index+1)
 		exhausted := resource.NetworkIndex == len(intent.NetworkIDs)
@@ -404,7 +429,7 @@ func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, s
 				if compute.IsDuplicateManagedResource(err) {
 					return c.escalateCreation(context.WithoutCancel(ctx), key, state, operationID, err)
 				}
-				_ = c.recordCreationFailure(context.WithoutCancel(ctx), key, state, operationID, err, false)
+				_ = c.recordCreationFailure(context.WithoutCancel(ctx), key, state, operationID, -1, "", err, false)
 				return err
 			}
 			if !found && resourceIntent.Phase == "creating" && resourceIntent.ReconcileUntil != nil && time.Now().Before(*resourceIntent.ReconcileUntil) {
@@ -413,7 +438,7 @@ func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, s
 					if compute.IsDuplicateManagedResource(err) {
 						return c.escalateCreation(context.WithoutCancel(ctx), key, state, operationID, err)
 					}
-					_ = c.recordCreationFailure(context.WithoutCancel(ctx), key, state, operationID, err, false)
+					_ = c.recordCreationFailure(context.WithoutCancel(ctx), key, state, operationID, -1, "", err, false)
 					return err
 				}
 				if !found {
@@ -426,11 +451,20 @@ func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, s
 				return c.escalateCreation(context.WithoutCancel(ctx), key, state, operationID, cause)
 			}
 			if !found {
-				proofURL, err := c.m1.PresignPut(ctx, resourceIntent.ProofKey, 15*time.Minute)
+				lifetime, err := bootProofLifetime(ctx)
+				if err != nil {
+					return err
+				}
+				proofURL, err := c.m1.PresignPut(ctx, resourceIntent.ProofKey, lifetime)
 				if err != nil {
 					return fmt.Errorf("create m1 proof URL: %w", err)
 				}
-				acquired, acquireErr := c.acquireResourceCreateAttempt(ctx, key, state, index)
+				expiresAt := time.Now().UTC().Add(lifetime)
+				userData := bootScript(spec, proofURL)
+				if err := compute.ValidateUserData(userData); err != nil {
+					return err
+				}
+				acquired, acquireErr := c.acquireResourceCreateAttempt(ctx, key, state, index, expiresAt)
 				if acquireErr != nil {
 					return acquireErr
 				}
@@ -438,7 +472,7 @@ func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, s
 				resourceIntent = &state.CreationIntent.Resources[index]
 				request := compute.ManagedServerRequest{
 					Name: resourceIntent.Name, Sandbox: spec.Metadata.Name, OperationID: operationID,
-					FlavorID: state.CreationIntent.ShapeID, ImageID: state.CreationIntent.ImageID, NetworkID: state.CreationIntent.NetworkIDs[resourceIntent.NetworkIndex], UserData: bootScript(spec, proofURL),
+					FlavorID: state.CreationIntent.ShapeID, ImageID: state.CreationIntent.ImageID, NetworkID: state.CreationIntent.NetworkIDs[resourceIntent.NetworkIndex], UserData: userData,
 				}
 				reconcileUntil := *resourceIntent.ReconcileUntil
 				created, createErr := c.compute.CreateManaged(ctx, request)
@@ -514,7 +548,7 @@ func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, s
 				break
 			}
 			if !compute.IsNetworkExhausted(waitErr) {
-				_ = c.recordCreationFailure(context.WithoutCancel(ctx), key, state, operationID, waitErr, false)
+				_ = c.recordCreationFailure(context.WithoutCancel(ctx), key, state, operationID, -1, "", waitErr, false)
 				return fmt.Errorf("wait for compute %s: %w", server.ID, waitErr)
 			}
 			if err := c.compute.Delete(ctx, server.ID); err != nil {
@@ -530,12 +564,35 @@ func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, s
 		if resourceIntent.Phase != "active" {
 			return fmt.Errorf("all eligible compute networks exhausted their address capacity")
 		}
-		if err := waitForProof(ctx, c.m1, resourceIntent.ProofKey); err != nil {
-			terminal := !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded)
-			if persistErr := c.recordCreationFailure(context.WithoutCancel(ctx), key, state, operationID, err, terminal); persistErr != nil {
-				return fmt.Errorf("%v; persist interrupted creation: %w", err, persistErr)
+		if err := waitForProof(ctx, c.m1, resourceIntent.ProofKey, spec.Metadata.Name, resourceIntent.ProofExpiresAt); err != nil {
+			var guestFailure *bootstrapFailure
+			guestFailed := errors.As(err, &guestFailure)
+			expired := errors.Is(err, errBootProofExpired)
+			var ended *bootProofWaitEnded
+			missingAtDeadline := errors.As(err, &ended) && ended.missing && errors.Is(err, context.DeadlineExceeded)
+			autoDestroy := spec.Spec.Policy.OnBootFailure == OnBootFailureDestroy && (guestFailed || expired || missingAtDeadline)
+			// Only a proven guest failure, a proven URL expiry, or an opted-in
+			// deadline after a confirmed-missing read marks the operation
+			// failed; everything else stays resumable. Storage and identity
+			// errors never auto-delete, and a deadline that lands while the
+			// proof store is unreadable is not absence evidence.
+			terminal := guestFailed || expired || (autoDestroy && missingAtDeadline)
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
+			defer cancel()
+			if persistErr := c.recordCreationFailure(cleanupCtx, key, state, operationID, index, resourceIntent.AttemptID, err, terminal); persistErr != nil {
+				return fmt.Errorf("%w; persist interrupted creation: %v; compute may still be billable; inspect with canter status or remove it with canter destroy", err, persistErr)
 			}
-			return err
+			if autoDestroy {
+				cleaned, cleanupErr := c.destroy(cleanupCtx, spec, operationID)
+				if cleaned.Sandbox != "" {
+					*state = cleaned
+				}
+				if cleanupErr != nil {
+					return fmt.Errorf("%w; automatic cleanup incomplete: %v; compute may still be billable; inspect with canter status and run canter destroy if needed", err, cleanupErr)
+				}
+				return fmt.Errorf("%w; owned compute was destroyed after the boot failure", err)
+			}
+			return fmt.Errorf("%w; compute may still be billable; inspect with canter status or remove it with canter destroy", err)
 		}
 		ready, persistErr := c.persistResourceReady(ctx, key, operationID, index, resourceIntent.AttemptID)
 		if persistErr != nil {
@@ -551,13 +608,13 @@ func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, s
 	return nil
 }
 
-func (c *Client) acquireResourceCreateAttempt(ctx context.Context, key string, expected *State, resourceIndex int) (State, error) {
+func (c *Client) acquireResourceCreateAttempt(ctx context.Context, key string, expected *State, resourceIndex int, proofExpiresAt time.Time) (State, error) {
 	var current State
 	found, etag, err := c.m1.GetJSONVersion(ctx, key, &current)
 	if err != nil {
 		return State{}, fmt.Errorf("read compute create attempt state: %w", err)
 	}
-	if !found || current.CreationIntent == nil || expected.CreationIntent == nil || current.CreationIntent.OperationID != expected.CreationIntent.OperationID || resourceIndex >= len(current.CreationIntent.Resources) {
+	if !found || current.CreationIntent == nil || expected.CreationIntent == nil || current.CreationIntent.OperationID != expected.CreationIntent.OperationID || resourceIndex >= len(current.CreationIntent.Resources) || resourceIndex >= len(expected.CreationIntent.Resources) {
 		return State{}, fmt.Errorf("compute creation intent changed before attempt acquisition")
 	}
 	if current.Phase != "creating" || current.CreationIntent.Phase != "creating" {
@@ -567,12 +624,20 @@ func (c *Client) acquireResourceCreateAttempt(ctx context.Context, key string, e
 	if resource.Phase != "pending" {
 		return State{}, fmt.Errorf("compute create attempt for %s was concurrently claimed in phase %s", resource.Name, resource.Phase)
 	}
+	// The proof key signed moments ago belongs to the network snapshot the
+	// caller resolved; a persisted drift means someone rotated networks
+	// underneath us and this presigned URL must not be claimed.
+	requested := expected.CreationIntent.Resources[resourceIndex]
+	if resource.NetworkIndex != requested.NetworkIndex || resource.ProofKey != requested.ProofKey {
+		return State{}, &lifecycleFenceError{message: "compute create attempt changed networks before it could acquire its proof key"}
+	}
 	attemptedAt := time.Now().UTC()
 	reconcileUntil := attemptedAt.Add(c.creationReconcileGrace())
 	resource.Phase = "creating"
 	resource.AttemptID = newID()
 	resource.CreateAttemptedAt = &attemptedAt
 	resource.ReconcileUntil = &reconcileUntil
+	resource.ProofExpiresAt = &proofExpiresAt
 	_, written, err := c.m1.PutJSONIfMatch(ctx, key, etag, current)
 	if err != nil {
 		return State{}, fmt.Errorf("persist compute create attempt: %w", err)
@@ -755,7 +820,16 @@ func (c *Client) persistExhaustedNetwork(ctx context.Context, key, operationID s
 		resource.AttemptID = ""
 		resource.CreateAttemptedAt = nil
 		resource.ReconcileUntil = nil
+		resource.ProofExpiresAt = nil
 		resource.NetworkIndex++
+		// The previous proof URL is dead to this attempt; the next network gets
+		// a fresh key so a stale upload can never be attributed to it.
+		if resourceIndex >= len(current.ProofKeys) {
+			return false, &lifecycleFenceError{message: fmt.Sprintf("compute operation %s proof key list changed", operationID)}
+		}
+		proofKey := fmt.Sprintf("%s/proofs/%s-%d-retry-%d.json", strings.TrimSuffix(key, "/state.json"), operationID, resource.Replica, resource.NetworkIndex)
+		resource.ProofKey = proofKey
+		current.ProofKeys[resourceIndex] = proofKey
 		return true, nil
 	})
 	if err != nil {
@@ -808,10 +882,13 @@ func (c *Client) persistCreationReady(ctx context.Context, key, operationID stri
 	return state, nil
 }
 
-func (c *Client) recordCreationFailure(ctx context.Context, key string, state *State, operationID string, cause error, terminal bool) error {
-	persisted, err := c.mutateCreationState(ctx, key, operationID, -1, "", func(current *State, _ *ComputeResourceIntent) (bool, error) {
+func (c *Client) recordCreationFailure(ctx context.Context, key string, state *State, operationID string, resourceIndex int, attemptID string, cause error, terminal bool) error {
+	persisted, err := c.mutateCreationState(ctx, key, operationID, resourceIndex, attemptID, func(current *State, resource *ComputeResourceIntent) (bool, error) {
 		if current.Phase != "creating" || current.CreationIntent.Phase != "creating" {
 			return false, &lifecycleFenceError{message: fmt.Sprintf("compute operation %s cannot record failure in phase %s", operationID, current.Phase)}
+		}
+		if resource != nil && resource.Phase != "active" {
+			return false, &lifecycleFenceError{message: fmt.Sprintf("compute operation %s cannot record a boot failure for %s in phase %s", operationID, resource.Name, resource.Phase)}
 		}
 		current.Failure = cause.Error()
 		if terminal {
@@ -966,6 +1043,14 @@ func (c *Client) Status(ctx context.Context, spec Spec) (State, error) {
 }
 
 func (c *Client) Destroy(ctx context.Context, spec Spec) (State, error) {
+	return c.destroy(ctx, spec, "")
+}
+
+// destroy removes compute owned by the durable intents. When
+// expectedFailedOperation is set the caller must still own the failed
+// operation that triggered cleanup: a newer create attempt, a replacement
+// apply, or an explicit destroy ends that ownership and fails closed.
+func (c *Client) destroy(ctx context.Context, spec Spec, expectedFailedOperation string) (State, error) {
 	if err := spec.Validate(); err != nil {
 		return State{}, err
 	}
@@ -980,6 +1065,9 @@ func (c *Client) Destroy(ctx context.Context, spec Spec) (State, error) {
 	}
 	if state.Sandbox != spec.Metadata.Name {
 		return State{}, fmt.Errorf("sandbox state does not belong to requested sandbox")
+	}
+	if expectedFailedOperation != "" && (state.CreationIntent == nil || state.CreationIntent.OperationID != expectedFailedOperation || state.Phase != "failed") {
+		return State{}, &lifecycleFenceError{message: "boot cleanup no longer owns the failed operation"}
 	}
 	if state.Phase == "destroyed" {
 		return state, nil
@@ -1230,26 +1318,64 @@ func (c *Client) ownedServersForDestroy(ctx context.Context, spec Spec, operatio
 func stateKey(spec Spec) string { return strings.TrimRight(spec.Spec.M1.Prefix, "/") + "/state.json" }
 
 func bootScript(spec Spec, proofURL string) string {
-	return "#!/bin/sh\nset +e\ncanter_log=/tmp/canter-bootstrap.log\ncanter_rc_file=/tmp/canter-bootstrap.rc\n(\n(\nset -eu\n" + spec.Spec.Compute.Bootstrap + "\n)\nprintf '%s' \"$?\" > \"$canter_rc_file\"\n) 2>&1 | tee \"$canter_log\"\n" +
-		"canter_rc=$(cat \"$canter_rc_file\")\nif [ \"$canter_rc\" -eq 0 ]; then canter_status=booted; else canter_status=failed; fi\ncanter_message_b64=$(tail -n 1 \"$canter_log\" | base64 | tr -d '\\n')\n" +
-		fmt.Sprintf("printf '{\"sandbox\":\"%s\",\"status\":\"%%s\",\"exitCode\":%%s,\"hostname\":\"%%s\",\"messageBase64\":\"%%s\"}' \"$canter_status\" \"$canter_rc\" \"$(hostname)\" \"$canter_message_b64\" | curl -fsS -X PUT -H 'Content-Type: application/json' --data-binary @- '%s'\nexit \"$canter_rc\"\n", spec.Metadata.Name, proofURL)
+	// The scratch directory and its trap keep the proof, rc file, and log out
+	// of a shared /tmp while tee still streams them to cloud-init's console.
+	return "#!/bin/sh\nset +e\ncanter_dir=$(umask 077; mktemp -d) || exit 1\ncanter_log=\"$canter_dir/bootstrap.log\"\ncanter_rc_file=\"$canter_dir/rc\"\ncanter_proof=\"$canter_dir/proof.json\"\ntrap 'rm -f \"$canter_log\" \"$canter_rc_file\" \"$canter_proof\"; rmdir \"$canter_dir\"' EXIT\n(\n(\nset -eu\n" + spec.Spec.Compute.Bootstrap + "\n)\nprintf '%s' \"$?\" > \"$canter_rc_file\"\n) 2>&1 | tee \"$canter_log\"\n" +
+		"canter_rc=$(cat \"$canter_rc_file\") || exit 1\nif [ \"$canter_rc\" -eq 0 ]; then canter_status=booted; else canter_status=failed; fi\ncanter_message_b64=$(tail -n 1 \"$canter_log\" | tail -c 4096 | base64 | tr -d '\\n')\ncanter_hostname=$(hostname | tr -cd 'a-zA-Z0-9._-')\n" +
+		fmt.Sprintf("printf '{\"sandbox\":\"%s\",\"status\":\"%%s\",\"exitCode\":%%s,\"hostname\":\"%%s\",\"messageBase64\":\"%%s\"}' \"$canter_status\" \"$canter_rc\" \"$canter_hostname\" \"$canter_message_b64\" > \"$canter_proof\"\nif ! curl -q -fsS --connect-timeout 5 --max-time 15 --retry 5 --retry-all-errors --retry-max-time 90 -X PUT -H 'Content-Type: application/json' --data-binary \"@$canter_proof\" --url '%s'; then printf '%%s\\n' 'Canter could not upload the boot proof' >&2; [ \"$canter_rc\" -ne 0 ] || exit 1; fi\nexit \"$canter_rc\"\n", spec.Metadata.Name, strings.ReplaceAll(proofURL, "'", "'\"'\"'"))
 }
 
 type proofStore interface {
 	GetOptional(context.Context, string, any) (bool, error)
 }
 
-func waitForProof(ctx context.Context, store proofStore, key string) error {
-	return waitForProofInterval(ctx, store, key, 2*time.Second)
+// errBootProofExpired means the proof never arrived and its signed upload URL
+// is provably gone. The guest outcome is unknown, not necessarily a failure.
+var errBootProofExpired = errors.New("boot proof is missing and its upload URL has expired")
+
+// bootstrapFailure is the one terminal guest outcome: the guest itself ran
+// the bootstrap to completion and reported a nonzero exit code.
+type bootstrapFailure struct{ cause error }
+
+func (e *bootstrapFailure) Error() string { return e.cause.Error() }
+
+func waitForProof(ctx context.Context, store proofStore, key, sandbox string, expiresAt *time.Time) error {
+	return waitForProofInterval(ctx, store, key, sandbox, expiresAt, 2*time.Second)
 }
 
-func waitForProofInterval(ctx context.Context, store proofStore, key string, interval time.Duration) error {
+// bootProofWaitEnded marks a proof wait ended by the caller's context rather
+// than by proof content. missing records whether a successful read established
+// the proof's absence before the wait ended: a failed read never provides
+// absence evidence, so only missing allows destructive deadline handling.
+type bootProofWaitEnded struct {
+	cause   error
+	missing bool
+}
+
+func (e *bootProofWaitEnded) Error() string {
+	if errors.Is(e.cause, context.Canceled) {
+		return "waiting for compute boot proof: " + e.cause.Error()
+	}
+	return "compute became active but did not write boot proof before deadline: " + e.cause.Error()
+}
+
+func (e *bootProofWaitEnded) Unwrap() error { return e.cause }
+
+func waitForProofInterval(ctx context.Context, store proofStore, key, sandbox string, expiresAt *time.Time, interval time.Duration) error {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	readFailures := 0
+	missing := false
 	for {
+		if err := ctx.Err(); err != nil {
+			return &bootProofWaitEnded{cause: err, missing: missing}
+		}
 		var proof BootProof
 		found, err := store.GetOptional(ctx, key, &proof)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return &bootProofWaitEnded{cause: ctxErr, missing: err == nil && !found}
+		}
+		missing = err == nil && !found
 		if err != nil {
 			// A failed read is not a failed guest. Retry briefly before giving up;
 			// only a successfully read receipt can establish boot success.
@@ -1259,23 +1385,63 @@ func waitForProofInterval(ctx context.Context, store proofStore, key string, int
 			}
 		} else {
 			readFailures = 0
-		}
-		if err == nil && found {
-			if proof.Status != "booted" || proof.ExitCode != 0 {
-				message := "bootstrap reported failure"
-				if decoded, decodeErr := base64.StdEncoding.DecodeString(proof.MessageBase64); decodeErr == nil && strings.TrimSpace(string(decoded)) != "" {
-					message = strings.TrimSpace(string(decoded))
-				}
-				return fmt.Errorf("compute bootstrap failed on %s with exit code %d: %s", proof.Hostname, proof.ExitCode, message)
+			if found {
+				return classifyProof(proof, sandbox)
 			}
-			return nil
+			if expiresAt != nil && !time.Now().Before(*expiresAt) {
+				return errBootProofExpired
+			}
 		}
 		select {
 		case <-ctx.Done():
-			return fmt.Errorf("compute became active but did not write boot proof before deadline: %w", ctx.Err())
+			return &bootProofWaitEnded{cause: ctx.Err(), missing: missing}
 		case <-tick.C:
 		}
 	}
+}
+
+// classifyProof accepts only a proof bound to the expected sandbox with a
+// consistent status/exit-code pair. Anything else — foreign, truncated, or
+// internally contradictory — is a generic non-terminal error that never
+// echoes untrusted proof content.
+func classifyProof(proof BootProof, sandbox string) error {
+	if proof.Sandbox != sandbox {
+		return fmt.Errorf("compute boot proof is malformed or belongs to a different sandbox")
+	}
+	switch {
+	case proof.Status == "booted" && proof.ExitCode == 0:
+		return nil
+	case proof.Status == "failed" && proof.ExitCode >= 1 && proof.ExitCode <= 255:
+		message := "bootstrap reported failure"
+		if decoded, decodeErr := base64.StdEncoding.DecodeString(proof.MessageBase64); decodeErr == nil && strings.TrimSpace(string(decoded)) != "" {
+			message = strings.TrimSpace(string(decoded))
+		}
+		return &bootstrapFailure{cause: fmt.Errorf("compute bootstrap failed on %s with exit code %d: %s", proof.Hostname, proof.ExitCode, message)}
+	default:
+		return fmt.Errorf("compute boot proof is malformed or belongs to a different sandbox")
+	}
+}
+
+// bootProofLifetime bounds the signed proof upload URL to the caller's own
+// deadline plus a small grace that deliberately tolerates a final late write
+// landing just after apply gives up. Without a deadline the default is one
+// hour; deadlines beyond 24h are refused outright.
+func bootProofLifetime(ctx context.Context) (time.Duration, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return time.Hour, nil
+	}
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return 0, context.DeadlineExceeded
+	}
+	if remaining > 24*time.Hour-2*time.Minute {
+		return 0, fmt.Errorf("apply deadline is too long for a boot proof URL (maximum lifetime 24h)")
+	}
+	return remaining + 2*time.Minute, nil
 }
 
 func newID() string {

@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -103,6 +104,24 @@ type SecurityPolicy struct {
 type ManagedServerRequest struct {
 	Name, Sandbox, OperationID, FlavorID, ImageID, NetworkID, UserData string
 }
+
+const maxEncodedUserDataBytes = 65535
+
+// ValidateUserData fails before any provider request when a bootstrap script
+// could never be accepted: Nova stores user_data base64-encoded with a 64KiB
+// ceiling on the encoded form.
+func ValidateUserData(data string) error {
+	if size := base64.StdEncoding.EncodedLen(len(data)); size > maxEncodedUserDataBytes {
+		return fmt.Errorf("compute user-data is %d bytes after base64 encoding; provider limit is %d bytes", size, maxEncodedUserDataBytes)
+	}
+	return nil
+}
+
+var allocationID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
+
+// ValidAllocationID reports whether id can name one provider flavor, image,
+// or network and nothing else: it is never a path, query, or list filter.
+func ValidAllocationID(id string) bool { return allocationID.MatchString(id) }
 
 type ManagedTCPExposureRequest struct {
 	ServerID, Name, Ownership string
@@ -289,12 +308,29 @@ func (c *Client) Probe(ctx context.Context) ProbeResult {
 }
 
 func (c *Client) Resolve(ctx context.Context, class, imageAlias string) (Shape, string, []string, error) {
-	return c.resolveShape(ctx, imageAlias, func(shapes []Shape) (Shape, error) {
+	return c.resolveShape(ctx, imageAlias, "", func(shapes []Shape) (Shape, error) {
 		index, ok := computeclass.Index(strings.ToLower(class))
 		if !ok || index >= len(shapes) {
 			return Shape{}, computeclass.UnsupportedError(class)
 		}
 		return shapes[index], nil
+	})
+}
+
+// ResolvePinned resolves an explicit flavor/image pair. A pin is authoritative:
+// an unavailable pinned allocation fails closed and never falls back to alias
+// or class selection.
+func (c *Client) ResolvePinned(ctx context.Context, flavorID, imageID string) (Shape, string, []string, error) {
+	if !ValidAllocationID(flavorID) || !ValidAllocationID(imageID) {
+		return Shape{}, "", nil, fmt.Errorf("invalid pinned compute allocation IDs")
+	}
+	return c.resolveShape(ctx, "", imageID, func(shapes []Shape) (Shape, error) {
+		for _, shape := range shapes {
+			if shape.ID == flavorID {
+				return shape, nil
+			}
+		}
+		return Shape{}, fmt.Errorf("pinned compute flavor %q is unavailable", flavorID)
 	})
 }
 
@@ -304,7 +340,7 @@ func (c *Client) ResolveSize(ctx context.Context, vcpus, memoryMiB, diskGiB int,
 	if vcpus < 1 || memoryMiB < 1 || diskGiB < 1 {
 		return Shape{}, "", nil, fmt.Errorf("positive compute dimensions are required")
 	}
-	return c.resolveShape(ctx, imageAlias, func(shapes []Shape) (Shape, error) {
+	return c.resolveShape(ctx, imageAlias, "", func(shapes []Shape) (Shape, error) {
 		for _, shape := range shapes {
 			if shape.VCPU >= vcpus && shape.Memory >= memoryMiB && shape.GB >= diskGiB {
 				return shape, nil
@@ -314,7 +350,7 @@ func (c *Client) ResolveSize(ctx context.Context, vcpus, memoryMiB, diskGiB int,
 	})
 }
 
-func (c *Client) resolveShape(ctx context.Context, imageAlias string, selectShape func([]Shape) (Shape, error)) (Shape, string, []string, error) {
+func (c *Client) resolveShape(ctx context.Context, imageAlias, pinnedImageID string, selectShape func([]Shape) (Shape, error)) (Shape, string, []string, error) {
 	s, err := c.authenticate(ctx)
 	if err != nil {
 		return Shape{}, "", nil, err
@@ -331,30 +367,30 @@ func (c *Client) resolveShape(ctx context.Context, imageAlias string, selectShap
 		if shapes[i].VCPU != shapes[j].VCPU {
 			return shapes[i].VCPU < shapes[j].VCPU
 		}
-		return shapes[i].GB < shapes[j].GB
+		if shapes[i].GB != shapes[j].GB {
+			return shapes[i].GB < shapes[j].GB
+		}
+		return shapes[i].ID < shapes[j].ID
 	})
 	shape, err := selectShape(shapes)
 	if err != nil {
 		return Shape{}, "", nil, err
 	}
-	var imgs struct {
-		Images []image `json:"images"`
-	}
-	if err := c.get(ctx, s.ImageURL+"/v2/images?limit=100", &imgs); err != nil {
-		return Shape{}, "", nil, err
-	}
-	want := normalizeImage(imageAlias)
-	imageID := ""
-	for _, img := range imgs.Images {
-		n := strings.ToLower(img.Name)
-		norm := normalizeImage(n)
-		if img.Status == "active" && !strings.HasPrefix(n, "old_") && strings.Contains(norm, want) {
-			imageID = img.ID
-			break
+	var imageID string
+	if pinnedImageID != "" {
+		var out image
+		if err := c.get(ctx, s.ImageURL+"/v2/images/"+pinnedImageID, &out); err != nil {
+			return Shape{}, "", nil, err
 		}
-	}
-	if imageID == "" {
-		return Shape{}, "", nil, fmt.Errorf("unsupported compute image %q", imageAlias)
+		if out.ID != pinnedImageID || out.Status != "active" {
+			return Shape{}, "", nil, fmt.Errorf("pinned compute image %q is unavailable", pinnedImageID)
+		}
+		imageID = out.ID
+	} else {
+		imageID, err = c.resolveImageAlias(ctx, s, imageAlias)
+		if err != nil {
+			return Shape{}, "", nil, err
+		}
 	}
 	var nets struct {
 		Networks []network `json:"networks"`
@@ -374,6 +410,48 @@ func (c *Client) resolveShape(ctx context.Context, imageAlias string, selectShap
 		return Shape{}, "", nil, fmt.Errorf("no usable compute network")
 	}
 	return shape, imageID, networkIDs, nil
+}
+
+// resolveImageAlias maps a catalog alias to one active image. Exact normalized
+// names win over substring matches; multiple candidates at the chosen tier are
+// rejected instead of picking whichever the provider happened to list first.
+func (c *Client) resolveImageAlias(ctx context.Context, s session, imageAlias string) (string, error) {
+	var imgs struct {
+		Images []image `json:"images"`
+	}
+	if err := c.get(ctx, s.ImageURL+"/v2/images?limit=100", &imgs); err != nil {
+		return "", err
+	}
+	want := normalizeImage(imageAlias)
+	if want == "" {
+		return "", fmt.Errorf("unsupported compute image %q", imageAlias)
+	}
+	var exact, partial []image
+	for _, img := range imgs.Images {
+		n := strings.ToLower(img.Name)
+		if img.Status != "active" || strings.HasPrefix(n, "old_") {
+			continue
+		}
+		norm := normalizeImage(n)
+		switch {
+		case norm == want:
+			exact = append(exact, img)
+		case strings.Contains(norm, want):
+			partial = append(partial, img)
+		}
+	}
+	candidates := exact
+	if len(candidates) == 0 {
+		candidates = partial
+	}
+	switch len(candidates) {
+	case 0:
+		return "", fmt.Errorf("unsupported compute image %q", imageAlias)
+	case 1:
+		return candidates[0].ID, nil
+	default:
+		return "", fmt.Errorf("compute image alias %q matches %d active images", imageAlias, len(candidates))
+	}
 }
 
 // ResolveImageID validates a pinned image: it must exist and be usable.
@@ -462,6 +540,9 @@ func (c *Client) Create(ctx context.Context, name, sandbox, flavorID, imageID, n
 }
 
 func (c *Client) CreateManaged(ctx context.Context, input ManagedServerRequest) (Server, error) {
+	if err := ValidateUserData(input.UserData); err != nil {
+		return Server{}, err
+	}
 	s, err := c.authenticate(ctx)
 	if err != nil {
 		return Server{}, err
