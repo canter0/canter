@@ -250,6 +250,12 @@ func (h *HTTPServer) sandboxTerminals(w http.ResponseWriter, r *http.Request, v 
 	if len(parts) == 3 {
 		action = parts[2]
 	}
+	h.serveTerminalSession(w, r, session, v, action)
+}
+
+// serveTerminalSession runs the per-session close/output/input/resize actions
+// shared by the workspace terminal route and the standby-setup terminal route.
+func (h *HTTPServer) serveTerminalSession(w http.ResponseWriter, r *http.Request, session *sandboxTerminal, v Sandbox, action string) {
 	switch {
 	case r.Method == http.MethodDelete && action == "":
 		h.terminals.close(session.id)

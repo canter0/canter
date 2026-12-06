@@ -22,6 +22,7 @@ Connect disposable agent conversations to one durable Canter installation.
 No command writes credentials unless --env-file is explicitly supplied.
 
 commands:
+  setup      install a standby agent CLI in a free sandbox and sign in once
   connect    begin device authorization, wait for approval, and exchange tokens
   begin      create a device authorization without waiting
   exchange   exchange or poll an existing device code
@@ -43,6 +44,8 @@ func agentCommand(args []string) error {
 		return nil
 	}
 	switch args[0] {
+	case "setup":
+		return agentSetupCommand(args[1:])
 	case "connect":
 		return agentConnectCommand(args[1:])
 	case "begin":

@@ -394,6 +394,8 @@ var sandboxToolDefs = append([]mcpTool{
 	{Name: "canter_sandbox_preview_create", Description: "Share a public preview link to a port (1024-65535) on the sandbox, so a person can open what runs there. Anyone with the link can open this port.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"workspaceId": map[string]string{"type": "string"}, "id": map[string]string{"type": "string"}, "port": map[string]any{"type": "integer"}}, "required": []string{"id", "port"}, "additionalProperties": false}},
 	{Name: "canter_sandbox_preview_list", Description: "List a sandbox's active preview links.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"workspaceId": map[string]string{"type": "string"}, "id": map[string]string{"type": "string"}}, "required": []string{"id"}, "additionalProperties": false}},
 	{Name: "canter_sandbox_preview_revoke", Description: "Revoke a sandbox preview link so it stops working.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"workspaceId": map[string]string{"type": "string"}, "id": map[string]string{"type": "string"}, "previewId": map[string]string{"type": "string"}}, "required": []string{"id", "previewId"}, "additionalProperties": false}},
+	{Name: "canter_standby_agents_list", Description: "List your standby agent CLIs in this workspace (for example a frozen Claude Code install) with status and sandbox id. Standby agents are per-owner; you only ever see your own.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"workspaceId": map[string]string{"type": "string"}}, "additionalProperties": false}},
+	{Name: "canter_standby_agent_run", Description: "Run one prompt through a verified standby agent CLI inside its frozen sandbox. If the sandbox is asleep it is woken first; afterwards the sandbox is checkpointed back to sleep unless sleepAfter is false. The prompt is passed to the CLI by file, never through a shell command line. A standby agent only runs for the workspace owner who set it up.", InputSchema: map[string]any{"type": "object", "properties": map[string]any{"workspaceId": map[string]string{"type": "string"}, "id": map[string]string{"type": "string"}, "prompt": map[string]string{"type": "string"}, "directory": map[string]string{"type": "string"}, "timeoutSeconds": map[string]any{"type": "integer"}, "sleepAfter": map[string]any{"type": "boolean"}}, "required": []string{"id", "prompt"}, "additionalProperties": false}},
 }, append(append(sandboxLibraryTools(), sandboxDesktopTools()...), superSandboxTools()...)...)
 
 func sandboxToolByName(name string) (mcpTool, bool) {
@@ -426,6 +428,7 @@ var sandboxMutatingTools = map[string]bool{
 	"canter_sandbox_template_version_delete": true,
 	"canter_sandbox_restore":                 true,
 	"canter_sandbox_input":                   true,
+	"canter_standby_agent_run":               true,
 }
 
 // callSandboxTool executes a sandbox tool for the given actor. writeGrant is
@@ -774,6 +777,10 @@ func (h *HTTPServer) callSandboxTool(ctx context.Context, workspace, account str
 			ComputerID: v.ID, SandboxID: v.ID, Generation: v.Generation, Width: width, Height: height,
 			Capture: OperatorAttachment{ID: captureID, Name: "Sandbox screenshot", MediaType: "image/png", Size: len(png), DataBase64: base64.StdEncoding.EncodeToString(png)},
 		}, nil
+	case "canter_standby_agents_list":
+		return h.standbyAgentsToolList(ctx, workspace, account)
+	case "canter_standby_agent_run":
+		return h.standbyAgentToolRun(ctx, workspace, account, actor, raw)
 	case "canter_sandbox_input":
 		v, err := h.service.Store.Sandbox(ctx, workspace, args.ID)
 		if err != nil {

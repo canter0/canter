@@ -76,6 +76,27 @@ export type Installation = {
   workers?: Array<{ id: string; workerName: string; parentSessionId: string; expiresAt: string; workerDraft: boolean }>;
 };
 
+export type StandbyAgent = {
+  id: string;
+  workspaceId: string;
+  ownerAccountId: string;
+  provider: string;
+  name: string;
+  sandboxId?: string;
+  status: string;
+  statusDetail?: string;
+  verifiedAt?: string;
+  lastUsedAt?: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+export type StandbyCreateResult = {
+  agent: StandbyAgent;
+  setupCode: string;
+  expiresAt: string;
+};
+
 export type DeviceAuthorization = {
   userCode: string;
   name: string;

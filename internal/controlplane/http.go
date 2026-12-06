@@ -250,6 +250,9 @@ func (h *HTTPServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case "agent-pairings":
 		h.agentPairings(w, r, parts[2:])
 		return
+	case "standby-setups":
+		h.standbySetups(w, r, parts[2:])
+		return
 	case "device":
 		h.device(w, r, parts[2:])
 		return
@@ -874,6 +877,10 @@ func (h *HTTPServer) workspaces(w http.ResponseWriter, r *http.Request, parts []
 	}
 	if parts[1] == "sandboxes" {
 		h.workspaceSandboxes(w, r, p, workspaceID, parts[2:])
+		return
+	}
+	if parts[1] == "standby-agents" {
+		h.workspaceStandbyAgents(w, r, p, workspaceID, parts[2:])
 		return
 	}
 	if parts[1] == "super-sandboxes" {
