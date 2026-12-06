@@ -208,6 +208,20 @@ func (c *Client) GetBytesLimited(ctx context.Context, key string, limit int64) (
 	return b, err
 }
 
+// GetOptionalBytesLimited is the absence-aware form of GetBytesLimited for
+// small receipt-like objects whose absence is expected while polling.
+func (c *Client) GetOptionalBytesLimited(ctx context.Context, key string, limit int64) ([]byte, bool, error) {
+	b, err := c.GetBytesLimited(ctx, key, limit)
+	if err == nil {
+		return b, true, nil
+	}
+	var apiErr smithy.APIError
+	if errors.As(err, &apiErr) && (apiErr.ErrorCode() == "NoSuchKey" || apiErr.ErrorCode() == "NotFound") {
+		return nil, false, nil
+	}
+	return nil, false, err
+}
+
 func (c *Client) getBytesVersion(ctx context.Context, key string, limit int64) ([]byte, string, error) {
 	out, err := c.s3.GetObject(ctx, &s3.GetObjectInput{Bucket: &c.bucket, Key: &key})
 	if err != nil {

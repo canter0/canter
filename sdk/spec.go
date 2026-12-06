@@ -60,8 +60,10 @@ type ComputeSpec struct {
 	Replicas int    `yaml:"replicas" json:"replicas"`
 	// FlavorID and ImageID pin an exact provider allocation. They must be set
 	// together and override catalog selection when present.
-	FlavorID  string `yaml:"flavorId,omitempty" json:"flavorId,omitempty"`
-	ImageID   string `yaml:"imageId,omitempty" json:"imageId,omitempty"`
+	FlavorID string `yaml:"flavorId,omitempty" json:"flavorId,omitempty"`
+	ImageID  string `yaml:"imageId,omitempty" json:"imageId,omitempty"`
+	// NetworkID optionally pins the exact provider network used for allocation.
+	NetworkID string `yaml:"networkId,omitempty" json:"networkId,omitempty"`
 	Bootstrap string `yaml:"bootstrap,omitempty" json:"bootstrap,omitempty"`
 }
 
@@ -155,6 +157,9 @@ func (s Spec) Validate() error {
 	}
 	if s.Spec.Compute.FlavorID != "" && (!compute.ValidAllocationID(s.Spec.Compute.FlavorID) || !compute.ValidAllocationID(s.Spec.Compute.ImageID)) {
 		problems = append(problems, "spec.compute.flavorId and spec.compute.imageId must be valid provider allocation IDs")
+	}
+	if s.Spec.Compute.NetworkID != "" && !compute.ValidAllocationID(s.Spec.Compute.NetworkID) {
+		problems = append(problems, "spec.compute.networkId must be a valid provider allocation ID")
 	}
 	switch s.Spec.Policy.OnBootFailure {
 	case "", OnBootFailureRetain, OnBootFailureDestroy:
