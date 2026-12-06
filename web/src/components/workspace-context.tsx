@@ -75,6 +75,14 @@ export function WorkspaceProvider({ children, initial }: { children: ReactNode; 
     try { localStorage.setItem(sidebarKey, String(value)); window.dispatchEvent(new Event("canter-sidebar")); } catch { /* The sidebar remains usable without storage. */ }
   }
   const [connectionOpen, setConnectionOpen] = useState(false);
+  const connectParamHandled = useRef(false);
+  useEffect(() => {
+    // Returning from identity confirmation reopens the dialog so the in-flight
+    // pairing resumes instead of requiring the human to find the button again.
+    if (connectParamHandled.current || searchParams.get("connectAgent") !== "1") return;
+    connectParamHandled.current = true;
+    setConnectionOpen(true);
+  }, [searchParams]);
 
   // Session tab controller: browser-style per-tab history, persisted per
   // account/workspace in sessionStorage. State starts null so the server render

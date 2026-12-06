@@ -250,6 +250,9 @@ func (h *HTTPServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	case "agent-pairings":
 		h.agentPairings(w, r, parts[2:])
 		return
+	case "standby-setups":
+		h.standbySetups(w, r, parts[2:])
+		return
 	case "device":
 		h.device(w, r, parts[2:])
 		return
@@ -520,7 +523,14 @@ func (h *HTTPServer) device(w http.ResponseWriter, r *http.Request, parts []stri
 			if time.Now().After(d.ExpiresAt) {
 				status = "expired"
 			}
-			writeJSON(w, http.StatusOK, map[string]any{"userCode": code, "name": d.Name, "harness": d.Harness, "authority": d.Authority, "status": status, "expiresAt": d.ExpiresAt})
+			out := map[string]any{"userCode": code, "name": d.Name, "harness": d.Harness, "authority": d.Authority, "status": status, "expiresAt": d.ExpiresAt}
+			if d.ExchangedAt != nil {
+				out["exchangedAt"] = d.ExchangedAt
+			}
+			if d.InstallationID != nil {
+				out["installationId"] = *d.InstallationID
+			}
+			writeJSON(w, http.StatusOK, out)
 			return
 		}
 		if len(parts) == 3 && parts[2] == "approve" && r.Method == http.MethodPost {
@@ -630,8 +640,11 @@ func (h *HTTPServer) installations(w http.ResponseWriter, r *http.Request, parts
 			writeStoreError(w, err)
 			return
 		}
+		now := h.service.Store.now()
 		for index := range items {
-			if items[index].RevokedAt == nil && (items[index].ExpiresAt == nil || items[index].ExpiresAt.After(h.service.Store.now())) {
+			presence := deriveAgentPresence(items[index], now)
+			items[index].Presence = &presence
+			if items[index].RevokedAt == nil && (items[index].ExpiresAt == nil || items[index].ExpiresAt.After(now)) {
 				workers, err := h.service.Store.AgentWorkers(r.Context(), items[index].ID)
 				if err != nil {
 					writeStoreError(w, err)
@@ -864,6 +877,10 @@ func (h *HTTPServer) workspaces(w http.ResponseWriter, r *http.Request, parts []
 	}
 	if parts[1] == "sandboxes" {
 		h.workspaceSandboxes(w, r, p, workspaceID, parts[2:])
+		return
+	}
+	if parts[1] == "standby-agents" {
+		h.workspaceStandbyAgents(w, r, p, workspaceID, parts[2:])
 		return
 	}
 	if parts[1] == "super-sandboxes" {
