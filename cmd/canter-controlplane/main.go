@@ -22,6 +22,13 @@ import (
 	"github.com/canter0/canter/sdk"
 )
 
+type developmentLogMailer struct{}
+
+func (developmentLogMailer) Send(_ context.Context, id string, email controlplane.AuthEmail) (string, error) {
+	log.Printf("development email for %s — %s:\n%s", email.To, email.Subject, email.Text)
+	return "log-" + id, nil
+}
+
 func main() {
 	if _, err := envfile.Load(); err != nil {
 		log.Fatal(err)
@@ -288,6 +295,12 @@ func main() {
 			log.Fatal("email verification requires CANTER_SECRETS_KEY_FILE")
 		}
 		auth.Mailer = &controlplane.ResendMailer{APIKey: key, From: from}
+	} else if loopbackPublicURL(publicURL) {
+		// Local development cannot receive email. requireProductionAuth already
+		// prevents a non-loopback deployment from starting without a real mailer,
+		// so this fallback can never activate outside loopback development.
+		log.Print("development mailer: verification emails are written to this log")
+		auth.Mailer = developmentLogMailer{}
 	}
 	computerLifetime, _ := strconv.Atoi(os.Getenv("CANTER_COMPUTER_MAX_LIFETIME_SECONDS"))
 	computers := controlplane.WrenComputerConfig{SSHSourceCIDR: os.Getenv("CANTER_COMPUTER_SSH_SOURCE_CIDR"), AllowedWorkspaces: strings.FieldsFunc(os.Getenv("CANTER_COMPUTER_ALLOWED_WORKSPACES"), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' }), MaxLifetimeSeconds: computerLifetime}
