@@ -5,7 +5,7 @@ export function baseOptions(): BaseLayoutProps {
     nav: {
       title: (
         <>
-          <span className="wordmark" style={{ fontSize: "1.15rem" }}>canter</span>
+          <span className="wordmark" style={{ color: "#fff", fontSize: "1.15rem" }}>canter</span>
           <span style={{ color: "var(--color-fd-muted-foreground)", fontSize: "0.85rem" }}>docs</span>
         </>
       ),
@@ -17,6 +17,7 @@ export function baseOptions(): BaseLayoutProps {
       { text: "Sandbox cost", url: "/sandboxes/cost" },
       { text: "Sign in", url: "/sign-in" },
     ],
-    githubUrl: "https://github.com/canter0",
+    githubUrl: "https://github.com/canter0/canter",
+    themeSwitch: { enabled: false },
   };
 }
