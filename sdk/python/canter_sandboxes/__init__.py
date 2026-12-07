@@ -552,7 +552,7 @@ class SandboxClient:
     def _consume_events(
         self, response: Any, job_id: str, stream: str, delivered: list
     ) -> Generator[dict, None, None]:
-        buffer = b""
+        partial = bytearray()
         event = ""
         data_lines: list = []
         heartbeat = False
@@ -624,9 +624,15 @@ class SandboxClient:
             block = response.read1(65536) if hasattr(response, "read1") else response.read(65536)
             if not block:
                 return  # unterminated partial frame is dropped at EOF
-            buffer += block
-            while b"\n" in buffer:
-                line, buffer = buffer.split(b"\n", 1)
+            start = 0
+            while (end := block.find(b"\n", start)) >= 0:
+                if partial:
+                    partial.extend(block[start:end])
+                    line = partial
+                    partial = bytearray()
+                else:
+                    line = block[start:end]
+                start = end + 1
                 frame_size += len(line) + 1
                 if frame_size > _MAX_FRAME:
                     raise SandboxProtocolError(
@@ -648,7 +654,8 @@ class SandboxClient:
                     event = text[6:].strip()
                 elif text.startswith("data:"):
                     data_lines.append(text[6:] if text.startswith("data: ") else text[5:])
-            if frame_size + len(buffer) > _MAX_FRAME:
+            partial.extend(block[start:])
+            if frame_size + len(partial) > _MAX_FRAME:
                 raise SandboxProtocolError(
                     f"sandbox job event frame exceeds {_MAX_FRAME} bytes"
                 )

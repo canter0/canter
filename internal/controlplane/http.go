@@ -749,6 +749,45 @@ func (h *HTTPServer) changeApprovals(w http.ResponseWriter, r *http.Request, par
 	writeError(w, http.StatusNotFound, ErrNotFound)
 }
 
+// Workspace subtrees share the membership and feature gates in workspaces.
+var workspaceSubtrees = map[string]func(*HTTPServer, http.ResponseWriter, *http.Request, Principal, string, []string){
+	"customizations":        (*HTTPServer).workspaceCustomizations,
+	"plugins":               (*HTTPServer).workspacePlugins,
+	"secrets":               (*HTTPServer).workspaceSecrets,
+	"billing":               (*HTTPServer).workspaceBilling,
+	"wren-members":          (*HTTPServer).workspaceWrenMembers,
+	"memory":                (*HTTPServer).workspaceMemory,
+	"products":              (*HTTPServer).workspaceProducts,
+	"sandboxes":             (*HTTPServer).workspaceSandboxes,
+	"super-sandboxes":       (*HTTPServer).workspaceSuperSandboxes,
+	"sandbox-snapshots":     (*HTTPServer).workspaceSandboxSnapshots,
+	"sandbox-templates":     (*HTTPServer).workspaceSandboxTemplates,
+	"ci":                    (*HTTPServer).workspaceCI,
+	"wren-read":             (*HTTPServer).workspaceWrenRead,
+	"wren-projects":         (*HTTPServer).workspaceWrenProjects,
+	"app-accounts":          (*HTTPServer).workspaceAppAccounts,
+	"wren-extensions":       (*HTTPServer).workspaceWrenExtensions,
+	"wren-messaging":        (*HTTPServer).workspaceWrenMessaging,
+	"wren-sharing":          (*HTTPServer).workspaceWrenSharing,
+	"wren-templates":        (*HTTPServer).workspaceWrenTemplates,
+	"wren-lifecycle":        (*HTTPServer).workspaceWrenLifecycle,
+	"wren-media":            (*HTTPServer).workspaceWrenMedia,
+	"wren-library":          (*HTTPServer).workspaceWrenArtifactLibrary,
+	"wren-memory":           (*HTTPServer).workspaceWrenMemory,
+	"wren-skills":           (*HTTPServer).workspaceWrenSkills,
+	"wren-responsibilities": (*HTTPServer).workspaceWrenResponsibilities,
+	"wren-artifacts":        (*HTTPServer).workspaceWrenArtifacts,
+	"computers":             (*HTTPServer).workspaceComputers,
+	"wren-jobs":             (*HTTPServer).workspaceWrenJobs,
+	"rooms":                 (*HTTPServer).workspaceRooms,
+	"wrens":                 (*HTTPServer).workspaceWrens,
+	"conversations":         (*HTTPServer).conversations,
+	"github":                (*HTTPServer).workspaceGitHub,
+	"tasks":                 (*HTTPServer).workspaceTasks,
+	"vps":                   (*HTTPServer).workspaceVPS,
+	"initial-deployments":   (*HTTPServer).initialDeployments,
+}
+
 func (h *HTTPServer) workspaces(w http.ResponseWriter, r *http.Request, parts []string) {
 	if len(parts) == 0 && r.Method == http.MethodPost {
 		h.createWorkspace(w, r)
@@ -776,20 +815,16 @@ func (h *HTTPServer) workspaces(w http.ResponseWriter, r *http.Request, parts []
 		writeError(w, http.StatusNotFound, ErrNotFound)
 		return
 	}
+	if subtree := workspaceSubtrees[parts[1]]; subtree != nil {
+		subtree(h, w, r, p, workspaceID, parts[2:])
+		return
+	}
 	if parts[1] == "ai-usage" && len(parts) == 2 {
 		h.workspaceWrenAIUsage(w, r, p, workspaceID)
 		return
 	}
 	if parts[1] == "dictation" && len(parts) == 2 {
 		h.wrenDictation(w, r, p, Conversation{WorkspaceID: workspaceID})
-		return
-	}
-	if parts[1] == "customizations" {
-		h.workspaceCustomizations(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "plugins" {
-		h.workspacePlugins(w, r, p, workspaceID, parts[2:])
 		return
 	}
 	if parts[1] == "plugin-marketplace" && len(parts) == 2 && r.Method == http.MethodGet {
@@ -830,60 +865,16 @@ func (h *HTTPServer) workspaces(w http.ResponseWriter, r *http.Request, parts []
 		writeJSON(w, http.StatusOK, map[string]any{"protocolVersion": "v1", "workspace": workspace, "systems": systems, "changes": changes, "initialDeployments": deployments, "capabilities": initialDeploymentCapabilities(workspaceID), "incidents": []any{}})
 		return
 	}
-	if parts[1] == "secrets" {
-		h.workspaceSecrets(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "billing" {
-		h.workspaceBilling(w, r, p, workspaceID, parts[2:])
-		return
-	}
 	if parts[1] == "welcome" && len(parts) == 2 {
 		h.operatorWelcome(w, r, p, workspaceID)
-		return
-	}
-	if parts[1] == "wren-members" {
-		h.workspaceWrenMembers(w, r, p, workspaceID, parts[2:])
 		return
 	}
 	if parts[1] == "members" && (len(parts) == 2 || parts[2] != "rooms") {
 		h.workspaceWrenMembers(w, r, p, workspaceID, parts[2:])
 		return
 	}
-	if parts[1] == "memory" {
-		h.workspaceMemory(w, r, p, workspaceID, parts[2:])
-		return
-	}
 	if parts[1] == "audit" && len(parts) == 2 {
 		h.workspaceAudit(w, r, p, workspaceID)
-		return
-	}
-	if parts[1] == "products" {
-		h.workspaceProducts(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "sandboxes" {
-		h.workspaceSandboxes(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "super-sandboxes" {
-		h.workspaceSuperSandboxes(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "sandbox-snapshots" {
-		h.workspaceSandboxSnapshots(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "sandbox-templates" {
-		h.workspaceSandboxTemplates(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "ci" {
-		h.workspaceCI(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "wren-read" {
-		h.workspaceWrenRead(w, r, p, workspaceID, parts[2:])
 		return
 	}
 	if parts[1] == "wren-search" {
@@ -894,82 +885,6 @@ func (h *HTTPServer) workspaces(w http.ResponseWriter, r *http.Request, parts []
 		h.workspaceWrenReplies(w, r, p, workspaceID)
 		return
 	}
-	if parts[1] == "wren-projects" {
-		h.workspaceWrenProjects(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "app-accounts" {
-		h.workspaceAppAccounts(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "wren-extensions" {
-		h.workspaceWrenExtensions(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "wren-messaging" {
-		h.workspaceWrenMessaging(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "wren-sharing" {
-		h.workspaceWrenSharing(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "wren-templates" {
-		h.workspaceWrenTemplates(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "wren-lifecycle" {
-		h.workspaceWrenLifecycle(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "wren-media" {
-		h.workspaceWrenMedia(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "wren-library" {
-		h.workspaceWrenArtifactLibrary(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "wren-memory" {
-		h.workspaceWrenMemory(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "wren-skills" {
-		h.workspaceWrenSkills(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "wren-responsibilities" {
-		h.workspaceWrenResponsibilities(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "wren-artifacts" {
-		h.workspaceWrenArtifacts(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "computers" {
-		h.workspaceComputers(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "wren-jobs" {
-		h.workspaceWrenJobs(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "rooms" {
-		h.workspaceRooms(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "wrens" {
-		h.workspaceWrens(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "conversations" {
-		h.conversations(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "github" {
-		h.workspaceGitHub(w, r, p, workspaceID, parts[2:])
-		return
-	}
 	if parts[1] == "activity" && len(parts) == 2 && r.Method == http.MethodGet {
 		actions, err := h.service.Store.ListWorkspaceActions(r.Context(), workspaceID)
 		if err != nil {
@@ -977,10 +892,6 @@ func (h *HTTPServer) workspaces(w http.ResponseWriter, r *http.Request, parts []
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"actions": actions})
-		return
-	}
-	if parts[1] == "tasks" {
-		h.workspaceTasks(w, r, p, workspaceID, parts[2:])
 		return
 	}
 	if parts[1] == "changes" && len(parts) == 2 && r.Method == http.MethodGet {
@@ -1024,14 +935,6 @@ func (h *HTTPServer) workspaces(w http.ResponseWriter, r *http.Request, parts []
 			return
 		}
 		writeJSON(w, http.StatusCreated, artifact)
-		return
-	}
-	if parts[1] == "vps" {
-		h.workspaceVPS(w, r, p, workspaceID, parts[2:])
-		return
-	}
-	if parts[1] == "initial-deployments" {
-		h.initialDeployments(w, r, p, workspaceID, parts[2:])
 		return
 	}
 	if parts[1] != "systems" {

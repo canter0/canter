@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/canter0/canter/internal/computeclass"
 	"github.com/canter0/canter/sdk"
@@ -80,7 +82,7 @@ func (h *HTTPServer) mcp(w http.ResponseWriter, r *http.Request) {
 	case "ping":
 		h.mcpResult(w, request.ID, map[string]any{})
 	case "tools/list":
-		h.mcpResult(w, request.ID, map[string]any{"tools": mcpTools()})
+		writeMCPToolList(w, request.ID)
 	case "tools/call":
 		if principalErr != nil {
 			writeStoreError(w, principalErr)
@@ -122,6 +124,30 @@ func publicMCPToolError(err error) map[string]any {
 		result["supportedHostClasses"] = sdk.SupportedHostClasses()
 	}
 	return result
+}
+
+// The public catalog is fixed for the lifetime of this binary. Pre-encode the
+// suffix of the mcpResult envelope so encoding/json does not rescan it for each ID.
+var mcpToolListSuffix = sync.OnceValues(func() ([]byte, error) {
+	result, err := json.Marshal(map[string]any{"tools": mcpTools()})
+	if err != nil {
+		return nil, err
+	}
+	suffix := append([]byte(`,"jsonrpc":"2.0","result":`), result...)
+	return append(suffix, '}', '\n'), nil
+})
+
+func writeMCPToolList(w http.ResponseWriter, id json.RawMessage) {
+	w.WriteHeader(http.StatusOK)
+	encodedID, err := json.Marshal(id)
+	if err != nil {
+		return
+	}
+	suffix, err := mcpToolListSuffix()
+	if err != nil {
+		return
+	}
+	_, _ = w.Write(slices.Concat([]byte(`{"id":`), encodedID, suffix))
 }
 
 func mcpTools() []mcpTool {

@@ -29,39 +29,9 @@ func hostCommand(client *sdk.Client, args []string) error {
 		}
 		return errors.New("node gateway enrollment is required; account-wide m1 credentials cannot be installed on a tenant host")
 	case "expose":
-		fs := flag.NewFlagSet("host expose", flag.ContinueOnError)
-		file := fs.String("file", "system.yaml", "system contract path")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		system, err := sdk.LoadSystem(*file)
-		if err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		defer cancel()
-		state, err := client.ExposeSystemHost(ctx, system)
-		if err != nil {
-			return err
-		}
-		return printJSON(state)
+		return systemFileCommand("host expose", args[1:], 30*time.Second, client.ExposeSystemHost)
 	case "status":
-		fs := flag.NewFlagSet("host status", flag.ContinueOnError)
-		file := fs.String("file", "system.yaml", "system contract path")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		system, err := sdk.LoadSystem(*file)
-		if err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		state, err := client.SystemHostStatus(ctx, system)
-		if err != nil {
-			return err
-		}
-		return printJSON(state)
+		return systemFileCommand("host status", args[1:], 20*time.Second, client.SystemHostStatus)
 	case "destroy":
 		fs := flag.NewFlagSet("host destroy", flag.ContinueOnError)
 		file := fs.String("file", "system.yaml", "system contract path")
@@ -78,11 +48,7 @@ func hostCommand(client *sdk.Client, args []string) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 		defer cancel()
-		state, err := client.DestroySystemHost(ctx, system)
-		if err != nil {
-			return err
-		}
-		return printJSON(state)
+		return printResult(client.DestroySystemHost(ctx, system))
 	default:
 		return fmt.Errorf("unknown host command %q", args[0])
 	}
@@ -112,28 +78,9 @@ func releaseCommand(client *sdk.Client, args []string) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		manifest, err := client.PublishRelease(ctx, system, sdk.PublishReleaseInput{ArtifactPath: *artifact, Command: strings.Fields(*command), HealthPath: *health, PublicPort: *port})
-		if err != nil {
-			return err
-		}
-		return printJSON(manifest)
+		return printResult(client.PublishRelease(ctx, system, sdk.PublishReleaseInput{ArtifactPath: *artifact, Command: strings.Fields(*command), HealthPath: *health, PublicPort: *port}))
 	case "status":
-		fs := flag.NewFlagSet("release status", flag.ContinueOnError)
-		file := fs.String("file", "system.yaml", "system contract path")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		system, err := sdk.LoadSystem(*file)
-		if err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		status, err := client.InspectRelease(ctx, system)
-		if err != nil {
-			return err
-		}
-		return printJSON(status)
+		return systemFileCommand("release status", args[1:], 20*time.Second, client.InspectRelease)
 	case "wait":
 		fs := flag.NewFlagSet("release wait", flag.ContinueOnError)
 		file := fs.String("file", "system.yaml", "system contract path")
@@ -165,28 +112,9 @@ func releaseCommand(client *sdk.Client, args []string) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		manifest, err := client.RollbackRelease(ctx, system, *to)
-		if err != nil {
-			return err
-		}
-		return printJSON(manifest)
+		return printResult(client.RollbackRelease(ctx, system, *to))
 	case "restart":
-		fs := flag.NewFlagSet("release restart", flag.ContinueOnError)
-		file := fs.String("file", "system.yaml", "system contract path")
-		if err := fs.Parse(args[1:]); err != nil {
-			return err
-		}
-		system, err := sdk.LoadSystem(*file)
-		if err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		control, err := client.RestartRelease(ctx, system)
-		if err != nil {
-			return err
-		}
-		return printJSON(control)
+		return systemFileCommand("release restart", args[1:], 20*time.Second, client.RestartRelease)
 	default:
 		return fmt.Errorf("unknown release command %q", args[0])
 	}

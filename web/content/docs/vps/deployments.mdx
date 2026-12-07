@@ -1,0 +1,21 @@
+---
+title: Deployments
+description: First deployments — artifact upload, drafting, mandatory human approval, and host classes.
+---
+
+The first deployment of a System is the most privileged operation in the product, and the rules are correspondingly strict.
+
+## The sequence
+
+1. **Upload** — the agent stages the application bundle with `canter_upload_artifact`, receiving its `artifactSha256`.
+2. **Draft** — it drafts the initial deployment: command, public port, resources, host class.
+3. **Human approval — always.** Agents cannot authorize or apply first deployments. A signed-in human reviews the exact plan — resources created, monthly cost, operations — and approves. The approval records authorization of the immutable digest first, then starts the unchanged proposal as a separate execution.
+4. **Health-checked release** — Canter deploys, runs health checks, and admits the service to traffic only when healthy.
+
+## Host classes
+
+Provider-neutral, advertised in the machine contract: `c1` (smallest, default), `c2`, `c3`. Do not invent provider or tenancy labels — an unsupported class is rejected before any provisioning with a stable error code and the supported list.
+
+<Callout type="warn" title="Failure handling">
+An interrupted approval does not strand anything: retrying reuses the same authorized digest. A failed proposal on an unsupported class stays as immutable history — draft a corrected one on the same System name and artifact.
+</Callout>

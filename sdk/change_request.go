@@ -65,18 +65,7 @@ type ChangeRequestVerification struct {
 }
 
 func LoadChangeRequest(path string) (ChangeRequest, error) {
-	b, err := readYAMLInput(path)
-	if err != nil {
-		return ChangeRequest{}, err
-	}
-	var request ChangeRequest
-	if err := decodeYAML(b, &request); err != nil {
-		return ChangeRequest{}, fmt.Errorf("parse %s: %w", path, err)
-	}
-	if err := request.Validate(); err != nil {
-		return ChangeRequest{}, err
-	}
-	return request, nil
+	return loadContract[ChangeRequest](path)
 }
 
 func (r ChangeRequest) Validate() error {

@@ -5,6 +5,12 @@ export function sandboxAPIURL(path: string) {
   return `/api/canter${path}`;
 }
 
+export function sandboxLogBytes(value: string) {
+  const binary = atob(value), bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
 export type JobLogChunk = {
   jobId: string; stream: string; dataBase64: string;
   offset: number; nextOffset: number; eof: boolean;
@@ -42,7 +48,15 @@ export function followJob(baseURL: string, jobId: string, onUpdate: FollowUpdate
   const abort = new AbortController();
   const inner = new TextDecoder();   // job output bytes, kept across reconnects
   let offset = 0;
-  let rendered = "";
+  const encoder = new TextEncoder();
+  let front = "", back = "", renderedBytes = 0, asciiFront = false;
+  const fillFront = () => {
+    if (!front) {
+      front = back;
+      back = "";
+      asciiFront = front.length === renderedBytes;
+    }
+  };
   let truncated = false;
   let attempts = 0;
   let alive = true;
@@ -52,17 +66,35 @@ export function followJob(baseURL: string, jobId: string, onUpdate: FollowUpdate
   if (signal?.aborted) stop();
   const emit = (patch: Partial<FollowState>) => {
     if (!alive) return;
-    const base: FollowState = { text: rendered, offset, status: lastStatus, truncated };
+    const base: FollowState = { text: front + back, offset, status: lastStatus, truncated };
     onUpdate({ ...base, ...patch });
   };
   const append = (text: string) => {
-    rendered += text;
-    const bytes = new TextEncoder().encode(rendered);
-    if (bytes.length > RENDER_BUDGET) {
-      let start = bytes.length - RENDER_BUDGET;
-      while ((bytes[start] & 0xc0) === 0x80) start++;
-      rendered = new TextDecoder().decode(bytes.subarray(start));
-      truncated = true;
+    back += text;
+    renderedBytes += encoder.encode(text).length;
+    if (renderedBytes <= RENDER_BUDGET) return;
+    truncated = true;
+    // Only the front is sliced. Appending to the back never recopies the retained log.
+    while (renderedBytes > RENDER_BUDGET) {
+      fillFront();
+      let cut = 0;
+      if (asciiFront) {
+        cut = Math.min(front.length, renderedBytes - RENDER_BUDGET);
+        renderedBytes -= cut;
+      } else {
+        while (cut < front.length && renderedBytes > RENDER_BUDGET) {
+          const cp = front.codePointAt(cut)!;
+          cut += cp > 0xffff ? 2 : 1;
+          renderedBytes -= cp < 0x80 ? 1 : cp < 0x800 ? 2 : cp < 0x10000 ? 3 : 4;
+        }
+      }
+      front = front.slice(cut);
+    }
+    // As with decoding the retained UTF-8 suffix, strip one newly exposed BOM.
+    fillFront();
+    if (front.startsWith("\uFEFF")) {
+      front = front.slice(1);
+      renderedBytes -= 3;
     }
   };
 
@@ -109,7 +141,7 @@ export function followJob(baseURL: string, jobId: string, onUpdate: FollowUpdate
               let payload: { dataBase64?: string; nextOffset?: number; logTruncated?: boolean; status?: string; exitCode?: number };
               try { payload = JSON.parse(data); } catch { throw new SandboxProtocolError("Invalid log stream data."); }
               if (event === "output" && typeof payload.dataBase64 === "string") {
-                const bytes = Uint8Array.from(atob(payload.dataBase64), c => c.charCodeAt(0));
+                const bytes = sandboxLogBytes(payload.dataBase64);
                 const expected = offset + bytes.length;
                 if (!Number.isSafeInteger(payload.nextOffset) || payload.nextOffset !== expected || bytes.length > 262144) {
                   throw new SandboxProtocolError("Invalid log offset from sandbox.");

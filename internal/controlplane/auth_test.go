@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -36,6 +37,9 @@ func TestPasswordHashIsArgon2AndVerifies(t *testing.T) {
 	}
 	if verifyPassword(hash, "incorrect horse battery staple") {
 		t.Fatal("incorrect password verified")
+	}
+	if strings.Join(strings.Split(hash, "$")[:4], "$") != strings.Join(strings.Split(dummyPasswordHash, "$")[:4], "$") {
+		t.Fatal("unknown accounts must use the same password cost")
 	}
 }
 

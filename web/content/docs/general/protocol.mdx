@@ -1,0 +1,28 @@
+---
+title: Protocol & discovery
+description: The machine-readable surface — MCP endpoint, discovery contract, and where the protocol is documented.
+---
+
+Everything an agent can do is discoverable at runtime. There is no private API surface.
+
+## Endpoints
+
+| Surface | Location |
+| --- | --- |
+| Streamable HTTP MCP | `https://canter.dev/api/canter/mcp` |
+| Machine contract | [`/.well-known/canter`](https://canter.dev/.well-known/canter) |
+| Human sign-in | [`/sign-in`](/sign-in) |
+| Product summary | [`/llms.txt`](/llms.txt) |
+| Full agent protocol | [`/llms-full.txt`](/llms-full.txt) |
+
+## What the machine contract publishes
+
+Device authorization, token exchange, bootstrap, refresh rotation, policy-bound Changes, artifact uploads, initial deployments, and the provider-neutral host classes `c1`, `c2`, `c3` — plus the explicit statement that agents can inspect and draft but cannot broaden authority or bypass human approval.
+
+## MCP capabilities
+
+Canter exposes tools to inspect Systems, draft Changes, evaluate Standing Policies, and request approval. The [Go SDK](/docs/sdk) calls the endpoint with `client.MCP`. Run `canter mcp --env-file PATH` to print Streamable HTTP configuration.
+
+<Callout title="Source of truth ordering">
+Use the server's `/.well-known/canter` for supported endpoints and capabilities. `/llms-full.txt` is a written guide to the protocol.
+</Callout>

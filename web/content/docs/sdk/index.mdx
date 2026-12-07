@@ -1,0 +1,29 @@
+---
+title: Go SDK overview
+description: canter-sdk-go — the typed, provider-neutral client for Canter's agent boundary.
+---
+
+`github.com/canter0/canter-sdk-go` is the official Go client. It implements the same boundary the CLI uses — device authorization, refresh rotation, bootstrap, inspection, Change drafting, digest-bound policy application, approval requests, and raw MCP calls — as typed methods.
+
+```sh
+go get github.com/canter0/canter-sdk-go
+```
+
+## Creating a client
+
+```go
+client, err := canter.New("https://canter.dev", nil)
+if err != nil {
+    // handle error
+}
+```
+
+Pass a custom `*http.Client` as the second argument for timeouts or instrumentation. The client never follows redirects while carrying bearer or refresh credentials, and exposes no raw VM, object-storage, or provider-credential API — by design.
+
+## What you can build
+
+- **Agents** that rehydrate from `Bootstrap` at conversation start, inspect state, draft Changes, and hand humans digest-bound review links.
+- **Automation** that evaluates Standing Policies and applies conforming Changes without human round-trips.
+- **Tooling** that renders workspace state — Systems, sandboxes, CI jobs — into your own dashboards or chat surfaces.
+
+Full method list: [methods](/docs/sdk/methods).

@@ -1,0 +1,27 @@
+---
+title: VPS Hosting
+description: Web service, Postgres, and public HTTPS deployed as one reviewable System — flat $3/unit/month.
+---
+
+Canter VPS hosting runs your app as a **System**: a web service, its Postgres database, and a public HTTPS endpoint described and deployed together. Flat pricing — **$3 per unit per month** — and every mutation is a reviewable immutable Change.
+
+| Size | vCPUs | RAM | Monthly |
+| --- | --- | --- | --- |
+| `1x1` | 1 | 1 GiB | $3 |
+| `2x2` | 2 | 2 GiB | $6 |
+| `2x4` | 2 | 4 GiB | $12 |
+| `4x8` | 4 | 8 GiB | $24 |
+
+## The operating model
+
+- **[Deployments](/docs/vps/deployments)** — the first deploy: artifact, draft, human approval, health-checked release. Agents can draft but can never apply first deployments.
+- **[Updates](/docs/vps/updates)** — new versions ship as artifact-backed Changes through the same approval path; rollback is a first-class operation.
+- **[Scaling](/docs/vps/scaling)** — replica Changes, including bounded temporary scaling that automatically reverts.
+
+## Programmatic access
+
+```go
+system, err := client.InspectSystem(ctx, token, workspace, system)
+```
+
+Your agent reads the live System — services, replicas, capacity, health — and drafts changes against it. Nothing applies silently; the [authority boundary](/docs/general/authority) governs every mutation.

@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect } from "react";
-import { recordAcquisition } from "@/lib/acquisition";
+import { recordAcquisition, type AcquisitionLandingPath } from "@/lib/acquisition";
 
-export function AcquisitionVisit({ landingPath }: { landingPath: "/" | "/pricing" }) {
+export function AcquisitionVisit({ landingPath }: { landingPath: AcquisitionLandingPath }) {
   useEffect(() => { void recordAcquisition(landingPath); }, [landingPath]);
   return null;
 }

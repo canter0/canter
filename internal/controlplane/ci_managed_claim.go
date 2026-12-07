@@ -50,8 +50,8 @@ func (s *Store) claimCIManagedRunner(ctx context.Context, profile ciManagedRunne
 	if err != nil {
 		return empty, err
 	}
-	bundle, err := newCIGuestBundle()
-	if err != nil || bundle.SHA256 != profile.GuestBundleSHA256 {
+	assets, err := sealedCIGuestAssets()
+	if err != nil || assets.digest != profile.GuestBundleSHA256 {
 		return empty, ErrConflict
 	}
 	sizes := make([]string, 0, len(profile.Machines))

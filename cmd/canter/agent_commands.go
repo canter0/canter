@@ -107,11 +107,7 @@ func agentBeginCommand(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	device, err := client.BeginDeviceAuthorization(ctx, remote.BeginInput{Name: *name, Harness: *harness, Authority: remote.Authority{Inspect: true, Draft: true, ApplyMode: "human-approval-required"}})
-	if err != nil {
-		return err
-	}
-	return printJSON(device)
+	return printResult(client.BeginDeviceAuthorization(ctx, remote.BeginInput{Name: *name, Harness: *harness, Authority: remote.Authority{Inspect: true, Draft: true, ApplyMode: "human-approval-required"}}))
 }
 
 func agentExchangeCommand(args []string) error {
@@ -213,11 +209,7 @@ func agentWhoAmICommand(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	identity, err := client.WhoAmI(ctx, accessToken)
-	if err != nil {
-		return err
-	}
-	return printJSON(identity)
+	return printResult(client.WhoAmI(ctx, accessToken))
 }
 
 func agentBootstrapCommand(args []string) error {
@@ -227,11 +219,7 @@ func agentBootstrapCommand(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	bootstrap, err := client.Bootstrap(ctx, accessToken)
-	if err != nil {
-		return err
-	}
-	return printJSON(bootstrap)
+	return printResult(client.Bootstrap(ctx, accessToken))
 }
 
 func agentMCPCommand(args []string) error {

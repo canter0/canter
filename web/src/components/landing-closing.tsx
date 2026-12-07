@@ -29,6 +29,19 @@ export function LandingFooter() {
           <Link href="/#workload-ci">CI</Link>
           <Link href="/pricing">Pricing</Link>
         </nav>
+        <nav aria-label="Resources">
+          <h2>Resources</h2>
+          <Link href="/docs">Docs</Link>
+          <Link href="/pricing/infra">Infrastructure pricing</Link>
+          <Link href="/sandboxes/cost">Sandbox cost</Link>
+          <Link href="/llms.txt">llms.txt</Link>
+        </nav>
+        <nav aria-label="Compare">
+          <h2>Compare</h2>
+          <Link href="/compare/e2b">E2B</Link>
+          <Link href="/compare/daytona">Daytona</Link>
+          <Link href="/compare/github-actions-runners">CI runners</Link>
+        </nav>
         <nav aria-label="Social">
           <h2>Social</h2>
           <a href="https://discord.gg/JdnuhEEe7G">Discord</a>

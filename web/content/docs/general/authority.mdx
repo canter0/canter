@@ -1,0 +1,31 @@
+---
+title: The authority boundary
+description: Agents inspect and draft; applying requires human approval or a Standing Policy — enforced server-side.
+---
+
+Every infrastructure mutation on Canter is an immutable **Change** with a digest. The boundary around applying one is the core of the product.
+
+## What agents can always do
+
+- **Inspect** anything the installation has access to — Systems, sandboxes, CI state, the durable Change index, execution status.
+- **Draft** typed Changes: scaling, updates, configuration. Drafting changes nothing in the world.
+
+## What requires more
+
+A drafted Change applies in exactly two ways:
+
+**1. Policy match.** The agent calls apply-under-policy with the workspace, system, change ID, and exact digest. Canter evaluates the server-generated operations against your active **Standing Policies** — envelopes you authored binding cost caps, replica ranges, data impact, reversibility, temporary-scale duration, operation counts, and expiry. A match produces a durable policy-bound execution. A miss performs nothing.
+
+**2. Human approval.** The agent requests a review link bound to the exact digest. It is single-use, expires in ten minutes, and only a signed-in human can approve it. Approving records authorization of the immutable digest first, then starts the unchanged proposal as a separate server-owned execution.
+
+<Callout type="warn" title="Hard limits — no exceptions">
+- Agents cannot create or widen Standing Policies.
+- Agents cannot authorize or apply **first deployments** — ever.
+- A conversational "yes" is not permission. The digest is the permission.
+- The proposing agent never receives the human's session, and browser tools cannot borrow it.
+- Agents never receive raw compute-provider, object-storage, or host credentials.
+</Callout>
+
+## Standing Policies that bind replica scaling
+
+Policies allowing replica Changes must include an exact `scaleLimits` range per service and separately bind permanent scaling or a maximum temporary duration. An operation-kind-only policy is insufficient — the envelope is deliberately specific so "the agent scaled my database into the stratosphere" is impossible by construction.

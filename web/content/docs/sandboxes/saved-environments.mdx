@@ -1,0 +1,20 @@
+---
+title: Saved Environments
+description: Snapshot a sandbox setup once — reuse it later or template it into new sandboxes.
+---
+
+A Saved Environment captures a sandbox's setup so you never bootstrap the same thing twice.
+
+## The two uses
+
+**Resume.** When a sandbox sleeps, its environment can be saved. Waking it later resumes from that save — same files, same installed toolchain, same state.
+
+**Template.** Save a setup once — dependencies installed, services configured, caches warm — then create new sandboxes starting from it. This is how you make sandbox startup feel instant for real projects: the environment is already correct at boot.
+
+<Callout type="warn" title="Billing note">
+Extra kept saves and templates require billing to be enabled. Retained storage bills separately from compute — sleeping a sandbox stops compute charges, not storage.
+</Callout>
+
+## Practical shape
+
+The productive loop for a real project: open a sandbox, install the toolchain once, verify the test suite passes, save the environment. Every later task — yours or a teammate's, interactive or [batched](/docs/sandboxes/super-sandboxes) — starts warm in seconds.

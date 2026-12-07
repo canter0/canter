@@ -1,5 +1,6 @@
 import { publicProducts, type PublicProductId } from "@/lib/public-products";
 import { publicPageMetadata } from "@/lib/seo";
+import { AcquisitionVisit } from "./acquisition-visit";
 import { LandingFooter } from "./landing-closing";
 import { productExamples } from "./public-product-examples";
 import { SiteHeader } from "./site-header";
@@ -19,6 +20,7 @@ export function PublicProductPage({ id }: { id: PublicProductId }) {
 
   return (
     <div className={home.landing}>
+      <AcquisitionVisit landingPath={product.path} />
       <div className={home.frame}>
         <SiteHeader sticky getStartedHref={startHref} />
         <main className={styles.main} data-product={id}>

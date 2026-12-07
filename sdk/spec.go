@@ -83,18 +83,22 @@ type Policy struct {
 }
 
 func LoadSpec(path string) (Spec, error) {
-	b, err := readYAMLInput(path)
+	return loadContract[Spec](path)
+}
+
+func loadContract[T interface{ Validate() error }](path string) (T, error) {
+	var value, zero T
+	data, err := readYAMLInput(path)
 	if err != nil {
-		return Spec{}, err
+		return zero, err
 	}
-	var s Spec
-	if err := decodeYAML(b, &s); err != nil {
-		return Spec{}, fmt.Errorf("parse %s: %w", path, err)
+	if err := decodeYAML(data, &value); err != nil {
+		return zero, fmt.Errorf("parse %s: %w", path, err)
 	}
-	if err := s.Validate(); err != nil {
-		return Spec{}, err
+	if err := value.Validate(); err != nil {
+		return zero, err
 	}
-	return s, nil
+	return value, nil
 }
 
 // YAML contracts are small declarative inputs. Bound bytes before parsing so

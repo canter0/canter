@@ -30,3 +30,15 @@ func TestInvalidBillingInput(t *testing.T) {
 		}
 	}
 }
+
+func TestCurrentCatalogIsolation(t *testing.T) {
+	c := Current()
+	want := c.Plans[0]
+	c.Plans[0] = Plan{}
+	if got := Current().Plans[0]; got != want {
+		t.Fatalf("changed catalog plan: got %+v, want %+v", got, want)
+	}
+	if got, ok := Find(want.ID); !ok || got != want {
+		t.Fatalf("changed plan lookup: %+v, %t", got, ok)
+	}
+}

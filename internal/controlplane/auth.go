@@ -157,4 +157,7 @@ func validateNewPassword(password string) error {
 	return nil
 }
 
-var dummyPasswordHash = func() string { h, _ := hashPassword("Canter dummy comparison 6a4e7c2b"); return h }()
+// Unknown-account sign-ins still run the current password KDF under its normal
+// concurrency limit. This comparison result is discarded; no startup hash is needed.
+var dummyPasswordHash = fmt.Sprintf("$argon2id$v=19$m=%d,t=%d,p=%d$%s$%s", argonMemory, argonTime, argonThreads,
+	base64.RawStdEncoding.EncodeToString(make([]byte, 16)), base64.RawStdEncoding.EncodeToString(make([]byte, argonKeyLen)))

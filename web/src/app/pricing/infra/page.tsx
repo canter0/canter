@@ -1,3 +1,4 @@
+import { AcquisitionVisit } from "@/components/acquisition-visit";
 import { WorkspaceIcon, type WorkspaceIconName } from "@/components/workspace-icon";
 import { infraRates } from "@/lib/pricing-estimate";
 import { publicPageMetadata } from "@/lib/seo";
@@ -17,6 +18,7 @@ const rates = [
 export default function InfrastructurePricingPage() {
   return (
     <>
+      <AcquisitionVisit landingPath="/pricing/infra" />
       <PricingHeading active="infra" title="Infrastructure pricing" description="See what each resource costs." />
       <section className={styles.section} aria-labelledby="rates-title">
         <h2 id="rates-title">Resource rates</h2>

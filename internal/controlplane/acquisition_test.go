@@ -11,6 +11,24 @@ import (
 	"time"
 )
 
+func TestValidAcquisitionLandingPath(t *testing.T) {
+	for _, path := range []string{
+		"/", "/pricing", "/pricing/infra", "/docs",
+		"/sandboxes/computers", "/sandboxes/cost", "/sandboxes/super", "/sandboxes/saved-environments",
+		"/vps", "/vps/apps", "/ci", "/ci/workspace",
+		"/compare/e2b", "/compare/daytona", "/compare/github-actions-runners",
+	} {
+		if !validAcquisitionLandingPath(path) {
+			t.Fatalf("rejected public landing path %q", path)
+		}
+	}
+	for _, path := range []string{"/approve/secret", "/?token=secret", "/app", "/sign-in", ""} {
+		if validAcquisitionLandingPath(path) {
+			t.Fatalf("accepted private or unknown landing path %q", path)
+		}
+	}
+}
+
 func acquisitionRequest(h http.Handler, body string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(http.MethodPost, "http://canter.test/v1/acquisition", strings.NewReader(body))
 	r.Header.Set("Origin", "http://canter.test")
@@ -80,13 +98,13 @@ func TestAcquisitionFirstTouchBoundariesAndExpiry(t *testing.T) {
 	}
 	before := s.now()
 	s.now = func() time.Time { return before.Add(31 * 24 * time.Hour) }
-	w = acquisitionRequest(h, `{"source":"bing","landingPath":"/"}`, cookie)
+	w = acquisitionRequest(h, `{"source":"bing","landingPath":"/compare/e2b"}`, cookie)
 	if w.Code != 204 || len(w.Result().Cookies()) != 1 {
 		t.Fatal("expired visit not replaced")
 	}
 	var count int
-	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM acquisition_visits`).Scan(&count); err != nil || count != 1 {
-		t.Fatal("expired identifiers retained", count, err)
+	if err := s.pool.QueryRow(ctx, `SELECT count(*), min(landing_path) FROM acquisition_visits`).Scan(&count, &path); err != nil || count != 1 || path != "/compare/e2b" {
+		t.Fatal("expired identifier retained or replacement path not recorded", count, path, err)
 	}
 }
 

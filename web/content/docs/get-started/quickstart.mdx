@@ -1,0 +1,44 @@
+---
+title: Quickstart
+description: Connect to Canter and complete your first inspected, approved workload end to end.
+---
+
+This walks the path every real workload takes: connect, inspect, draft, approve, execute. It assumes the [CLI](/docs/get-started/installation) is installed and you have a Canter account — [create one here](https://canter.dev/create-account) if not.
+
+## 1. Connect
+
+```sh
+canter connect --env-file .canter/agent.env --name 'My first install'
+```
+
+Open the verification URL it prints, sign in, and authorize the installation.
+
+## 2. Inspect your workspace
+
+```sh
+canter bootstrap --env-file .canter/agent.env
+```
+
+This is the rehydration call every conversation starts with: your workspace, Systems, the complete durable Change index with execution IDs and phases, pending proposals, and what this installation is allowed to do.
+
+## 3. Run a workload through your agent
+
+Connect your agent through the MCP endpoint and ask it to run a test in a sandbox:
+
+> "Run the test suite of my repo in a Canter sandbox — show me the size and cost before anything executes."
+
+The agent drafts the work. Nothing runs yet.
+
+## 4. Approve the change
+
+The agent hands you a digest-bound review link. You sign in, see the exact operations and cost delta, and click approve. The link is single-use, expires in ten minutes, and cannot authorize anything other than the exact immutable change you reviewed.
+
+## 5. Read the result
+
+Execution is a durable, inspectable object — your agent can pull the exit code, elapsed time, and logs from any later conversation, and you can see the same execution in the dashboard.
+
+<Callout title="What just happened">
+You never handed the agent cloud credentials, it never applied anything unilaterally, and the approval you clicked was cryptographically bound to what you reviewed. That's the whole operating model — everything else in these docs is detail.
+</Callout>
+
+Next: [Sandboxes](/docs/sandboxes) for compute workloads, [VPS hosting](/docs/vps) for long-running services, [CI runners](/docs/ci) for GitHub Actions.

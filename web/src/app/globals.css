@@ -1,4 +1,9 @@
 @import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+
+/* Docs render dark inside a scoped .dark wrapper; marketing pages stay light. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 @font-face {
   font-family: "Canter Wordmark";

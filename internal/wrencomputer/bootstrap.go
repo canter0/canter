@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"sync"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -56,10 +57,30 @@ const bootstrapDesktopPackages = `xvfb x11-utils x11-xserver-utils dmz-cursor-th
 
 const bootstrapSandboxPackages = `python3-venv python3-pip git curl jq zip unzip build-essential nodejs npm`
 
-// Bootstrap returns a fixed guest setup script for the existing SDK boot-proof
-// wrapper. The final stdout line is the guest host-key SHA256 fingerprint.
-// The caller must obtain that proof through its trusted M1 boot receipt, not
-// accept an unverified host key discovered on the network.
+const bootstrapPreamble = `canter_computer_install_log=/var/log/canter-computer-install.log
+trap 'canter_computer_rc=$?; if [ "$canter_computer_rc" -ne 0 ]; then tail -c 1800 "$canter_computer_install_log" >&2; fi' EXIT
+(
+set -eu
+export DEBIAN_FRONTEND=noninteractive
+`
+
+const headlessInstall = `apt-get install -y --no-install-recommends python3 python-is-python3 ` + bootstrapSandboxPackages + ` openssh-server ufw ca-certificates
+`
+
+const createWrenAccount = `id wren >/dev/null 2>&1 || useradd -m -s /bin/bash wren
+passwd -l wren >/dev/null
+install -d -m 700 -o wren -g wren /home/wren/.ssh /home/wren/.canter
+install -d -m 700 -o wren -g wren /workspace
+`
+
+var installCanterApt = `printf '%s' '` + base64.StdEncoding.EncodeToString(canterApt) + `' | base64 -d > /usr/local/sbin/canter-apt
+chown root:root /usr/local/sbin/canter-apt
+chmod 755 /usr/local/sbin/canter-apt
+printf 'wren ALL=(root) NOPASSWD: /usr/local/sbin/canter-apt\n' > /etc/sudoers.d/canter-apt
+chmod 440 /etc/sudoers.d/canter-apt
+visudo -cf /etc/sudoers.d/canter-apt
+`
+
 func compressedBase64(raw []byte) string {
 	var buf bytes.Buffer
 	writer := gzip.NewWriter(&buf)
@@ -68,6 +89,16 @@ func compressedBase64(raw []byte) string {
 	return base64.StdEncoding.EncodeToString(buf.Bytes())
 }
 
+var (
+	encodedComputerGuest = sync.OnceValue(func() string { return compressedBase64(guestHelper) })
+	encodedSandboxGuest  = sync.OnceValue(func() string { return compressedBase64(sandboxGuestHelper()) })
+	encodedSnapshot      = sync.OnceValue(func() string { return compressedBase64(sandboxSnapshotHelper) })
+)
+
+// Bootstrap returns a fixed guest setup script for the existing SDK boot-proof
+// wrapper. The final stdout line is the guest host-key SHA256 fingerprint.
+// The caller must obtain that proof through its trusted M1 boot receipt, not
+// accept an unverified host key discovered on the network.
 func Bootstrap(config BootstrapConfig) (string, error) {
 	key, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(config.SSHPublicKey))
 	if err != nil || len(rest) != 0 || len(options) != 0 {
@@ -81,81 +112,70 @@ func Bootstrap(config BootstrapConfig) (string, error) {
 	// guest.py exceeds the safe user-data budget uncompressed; the helper is
 	// gzip'd before base64 so the bootstrap stays under the cap. The file
 	// lands byte-identical after base64|gzip -d.
-	program := guestHelper
+	guest := encodedComputerGuest
 	if config.Sandbox || config.Egress != "" {
-		program = sandboxGuestHelper()
+		guest = encodedSandboxGuest
 	}
-	helper := compressedBase64(program)
-	aptHelper := base64.StdEncoding.EncodeToString(canterApt)
-	script := `canter_computer_install_log=/var/log/canter-computer-install.log
-trap 'canter_computer_rc=$?; if [ "$canter_computer_rc" -ne 0 ]; then tail -c 1800 "$canter_computer_install_log" >&2; fi' EXIT
-(
-set -eu
-export DEBIAN_FRONTEND=noninteractive
-`
+	helper, snapshot := guest(), encodedSnapshot()
+	var script strings.Builder
+	script.Grow(len(helper) + len(snapshot) + len(installCanterApt) + 4096)
+	write := script.WriteString
+	write(bootstrapPreamble)
 	if config.Desktop || config.ImageVersion == "" {
-		script += `apt-get update -qq
-`
+		write("apt-get update -qq\n")
 	}
 	if config.Desktop {
 		desktopPackages := bootstrapDesktopPackages
 		if config.Sandbox {
 			desktopPackages += " " + bootstrapSandboxPackages
 		}
-		script += `apt-get install -y --no-install-recommends python3 python-is-python3 python3-venv python3-pip python3-openpyxl python3-docx python3-pil python3-requests python3-pypdf python3-reportlab poppler-utils git zip unzip jq openssh-server ufw ca-certificates curl ` + desktopPackages + `
+		write(`apt-get install -y --no-install-recommends python3 python-is-python3 python3-venv python3-pip python3-openpyxl python3-docx python3-pil python3-requests python3-pypdf python3-reportlab poppler-utils git zip unzip jq openssh-server ufw ca-certificates curl ` + desktopPackages + `
 if ! command -v google-chrome >/dev/null; then
   curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb -o /tmp/canter-chrome.deb
   apt-get install -y /tmp/canter-chrome.deb
   rm -f /tmp/canter-chrome.deb
 fi
-`
+`)
 	} else if config.ImageVersion != "" {
-		script += `if [ "$(cat /opt/canter/sandbox-image-version 2>/dev/null)" != "` + config.ImageVersion + `" ]; then
+		write(`if [ "$(cat /opt/canter/sandbox-image-version 2>/dev/null)" != "` + config.ImageVersion + `" ]; then
 apt-get update -qq
-apt-get install -y --no-install-recommends python3 python-is-python3 ` + bootstrapSandboxPackages + ` openssh-server ufw ca-certificates
-printf '%s' '` + aptHelper + `' | base64 -d > /usr/local/sbin/canter-apt
-chown root:root /usr/local/sbin/canter-apt
-chmod 755 /usr/local/sbin/canter-apt
-printf 'wren ALL=(root) NOPASSWD: /usr/local/sbin/canter-apt\n' > /etc/sudoers.d/canter-apt
-chmod 440 /etc/sudoers.d/canter-apt
-visudo -cf /etc/sudoers.d/canter-apt
-install -d -m 755 -o root -g root /opt/canter
+`)
+		write(headlessInstall)
+		write(installCanterApt)
+		write(`install -d -m 755 -o root -g root /opt/canter
 touch /opt/canter/sandbox
 printf '%s\n' '` + config.ImageVersion + `' > /opt/canter/sandbox-image-version
 fi
-`
+`)
 	} else {
-		script += `apt-get install -y --no-install-recommends python3 python-is-python3 ` + bootstrapSandboxPackages + ` openssh-server ufw ca-certificates
-`
+		write(headlessInstall)
 	}
-	script += `id wren >/dev/null 2>&1 || useradd -m -s /bin/bash wren
-passwd -l wren >/dev/null
-install -d -m 700 -o wren -g wren /home/wren/.ssh /home/wren/.canter
-install -d -m 700 -o wren -g wren /workspace
-printf '%s' 'restrict,command="python3 /opt/canter/computer-agent.py" ' > /home/wren/.ssh/authorized_keys
-printf '%s' '` + publicKey + `' | base64 -d >> /home/wren/.ssh/authorized_keys
+	write(createWrenAccount)
+	write(`printf '%s' 'restrict,command="python3 /opt/canter/computer-agent.py" ' > /home/wren/.ssh/authorized_keys
+printf '%s' '`)
+	write(publicKey)
+	write(`' | base64 -d >> /home/wren/.ssh/authorized_keys
 chown wren:wren /home/wren/.ssh/authorized_keys
 chmod 600 /home/wren/.ssh/authorized_keys
 install -d -m 755 -o root -g root /opt/canter
-printf '%s' '` + helper + `' | base64 -d | gzip -d > /opt/canter/computer-agent.py
+printf '%s' '`)
+	write(helper)
+	write(`' | base64 -d | gzip -d > /opt/canter/computer-agent.py
 chown root:root /opt/canter/computer-agent.py
 chmod 755 /opt/canter/computer-agent.py
-printf '%s' '` + compressedBase64(sandboxSnapshotHelper) + `' | base64 -d | gzip -d > /opt/canter/sandbox-snapshot.py
+printf '%s' '`)
+	write(snapshot)
+	write(`' | base64 -d | gzip -d > /opt/canter/sandbox-snapshot.py
 chown root:root /opt/canter/sandbox-snapshot.py
 chmod 644 /opt/canter/sandbox-snapshot.py
-`
+`)
 	if (!config.Desktop && config.ImageVersion == "") || (config.Desktop && config.Sandbox) {
-		script += `printf '%s' '` + aptHelper + `' | base64 -d > /usr/local/sbin/canter-apt
-chown root:root /usr/local/sbin/canter-apt
-chmod 755 /usr/local/sbin/canter-apt
-printf 'wren ALL=(root) NOPASSWD: /usr/local/sbin/canter-apt\n' > /etc/sudoers.d/canter-apt
-chmod 440 /etc/sudoers.d/canter-apt
-visudo -cf /etc/sudoers.d/canter-apt
-touch /opt/canter/sandbox
-`
+		write(installCanterApt)
+		write(`touch /opt/canter/sandbox
+`)
 	}
 	if config.Desktop {
-		script += `cat > /opt/canter/desktop.sh <<'CANTER_DESKTOP'
+		write(`cat > /opt/canter/desktop.sh <<'CANTER_DESKTOP'
 #!/bin/bash
 set -euo pipefail
 export DISPLAY=:99
@@ -193,66 +213,63 @@ KillMode=control-group
 [Install]
 WantedBy=multi-user.target
 CANTER_UNIT
-`
+`)
 	}
 	if !config.Desktop || config.Sandbox {
-		script += `mkdir -p /etc/systemd/resolved.conf.d
+		write(`mkdir -p /etc/systemd/resolved.conf.d
 printf '[Resolve]\nDNS=1.1.1.1 9.9.9.9\nDomains=~.\n' > /etc/systemd/resolved.conf.d/canter.conf
 systemctl restart systemd-resolved
-`
+`)
 	}
-	script += `printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nAllowUsers wren\nAllowTcpForwarding no\nX11Forwarding no\nPermitTunnel no\n' > /etc/ssh/sshd_config.d/00-canter-computer.conf
+	write(`printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nAllowUsers wren\nAllowTcpForwarding no\nX11Forwarding no\nPermitTunnel no\n' > /etc/ssh/sshd_config.d/00-canter-computer.conf
 ufw default deny incoming
-`
+`)
 	if config.Egress == "" || config.Egress == "standard" {
-		script += `ufw default allow outgoing
-`
+		write("ufw default allow outgoing\n")
 	}
-	script += `ufw allow from ` + source.Masked().String() + ` to any port 22 proto tcp
+	write(`ufw allow from ` + source.Masked().String() + ` to any port 22 proto tcp
 # A guest must never use its metadata endpoint to retrieve bootstrap material.
 ufw deny out to 169.254.169.254
-`
+`)
 	if config.Egress == "restricted" || config.Egress == "standard" {
-		script += `ufw deny out to 10.0.0.0/8
+		write(`ufw deny out to 10.0.0.0/8
 ufw deny out to 172.16.0.0/12
 ufw deny out to 192.168.0.0/16
 ufw deny out to 100.64.0.0/10
 ufw deny out to any port 25 proto tcp
-`
+`)
 	}
 	if config.Egress == "restricted" {
-		script += `ufw default deny outgoing
+		write(`ufw default deny outgoing
 ufw allow out to any port 80 proto tcp
 ufw allow out to any port 443 proto tcp
 ufw allow out to any port 53
 ufw allow out to any port 123 proto udp
-`
+`)
 	}
-	script += `ufw --force enable
+	write(`ufw --force enable
 install -d -m 755 -o root -g root /run/sshd
 sshd -t
 systemctl daemon-reload
-`
+`)
 	if config.Desktop {
-		script += `systemctl enable --now canter-desktop.service
-`
+		write("systemctl enable --now canter-desktop.service\n")
 	}
-	script += `systemctl restart ssh
+	write(`systemctl restart ssh
 systemctl is-active --quiet ssh
-`
+`)
 	if config.Desktop {
-		script += `systemctl is-active --quiet canter-desktop.service
-`
+		write("systemctl is-active --quiet canter-desktop.service\n")
 	}
-	script += `python3 -m py_compile /opt/canter/computer-agent.py
+	write(`python3 -m py_compile /opt/canter/computer-agent.py
 python3 -m py_compile /opt/canter/sandbox-snapshot.py
 ) > "$canter_computer_install_log" 2>&1
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256 | awk '{print $2}'
-`
-	if len(script) > 60000 {
+`)
+	if script.Len() > 60000 {
 		return "", fmt.Errorf("computer bootstrap exceeds safe user-data size")
 	}
-	return strings.TrimSpace(script), nil
+	return strings.TrimSpace(script.String()), nil
 }
 
 // ImageBuildBootstrap is the user-data script for building a prebuilt
@@ -260,27 +277,10 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256 | awk '{print $2}'
 // canter-apt, but no per-sandbox material (no keys, helper, CIDR or egress
 // rules). It ends by cleaning the machine for imaging and powering off.
 func ImageBuildBootstrap(version string) string {
-	aptHelper := base64.StdEncoding.EncodeToString(canterApt)
 	return `#!/bin/bash
-canter_computer_install_log=/var/log/canter-computer-install.log
-trap 'canter_computer_rc=$?; if [ "$canter_computer_rc" -ne 0 ]; then tail -c 1800 "$canter_computer_install_log" >&2; fi' EXIT
-(
-set -eu
-export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
-apt-get install -y --no-install-recommends python3 python-is-python3 ` + bootstrapSandboxPackages + ` openssh-server ufw ca-certificates
-id wren >/dev/null 2>&1 || useradd -m -s /bin/bash wren
-passwd -l wren >/dev/null
-install -d -m 700 -o wren -g wren /home/wren/.ssh /home/wren/.canter
-install -d -m 700 -o wren -g wren /workspace
-install -d -m 755 -o root -g root /opt/canter
-printf '%s' '` + aptHelper + `' | base64 -d > /usr/local/sbin/canter-apt
-chown root:root /usr/local/sbin/canter-apt
-chmod 755 /usr/local/sbin/canter-apt
-printf 'wren ALL=(root) NOPASSWD: /usr/local/sbin/canter-apt\n' > /etc/sudoers.d/canter-apt
-chmod 440 /etc/sudoers.d/canter-apt
-visudo -cf /etc/sudoers.d/canter-apt
-touch /opt/canter/sandbox
+` + bootstrapPreamble + `apt-get update -qq
+` + headlessInstall + createWrenAccount + `install -d -m 755 -o root -g root /opt/canter
+` + installCanterApt + `touch /opt/canter/sandbox
 printf '%s\n' '` + version + `' > /opt/canter/sandbox-image-version
 apt-get clean
 if command -v cloud-init >/dev/null; then cloud-init clean --logs --machine-id || true; fi

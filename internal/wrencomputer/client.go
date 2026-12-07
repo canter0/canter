@@ -284,7 +284,9 @@ func (c *Client) callWithTimeout(ctx context.Context, timeout time.Duration, op 
 	defer session.Close()
 	stop := context.AfterFunc(operationCtx, func() { session.Close() })
 	defer stop()
-	session.Stdin = bytes.NewReader(payload)
+	// Ordinary RPC uses an empty header line: the guest switches straight to its
+	// bounded bulk JSON read. Streaming calls send their own header in openStream.
+	session.Stdin = io.MultiReader(strings.NewReader("\n"), bytes.NewReader(payload))
 	var stdout limitedBuffer
 	stdout.limit = maxResponseBytes
 	session.Stdout = &stdout

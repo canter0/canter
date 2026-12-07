@@ -1,0 +1,40 @@
+---
+title: Sandboxes
+description: Isolated Linux cloud computers your agent operates — per-minute billing only while awake.
+---
+
+A Canter sandbox is an isolated Linux cloud computer for files, commands, builds, and tests. Your agent opens one, works in it, and stops it — you approve the size and cost before anything runs. Sandboxes boot fast, bill per minute only while awake, and can sleep when idle, waking later in the same state.
+
+## The three surfaces
+
+<Cards>
+  <Card title="Computers" href="/docs/sandboxes/computers">
+    A single cloud computer for interactive agent work.
+  </Card>
+  <Card title="Super Sandboxes" href="/docs/sandboxes/super-sandboxes">
+    Fan independent tasks out across many workers.
+  </Card>
+  <Card title="Saved Environments" href="/docs/sandboxes/saved-environments">
+    Snapshot a setup once, reuse or template it forever.
+  </Card>
+</Cards>
+
+## Programmatic access
+
+Sandboxes are operated through the agent boundary — the same one the [CLI](/docs/cli) and [SDK](/docs/sdk) implement. List what exists:
+
+```sh
+canter sandbox list --env-file .canter/agent.env
+```
+
+From Go:
+
+```go
+sandboxes, err := client.ListSandboxes(ctx, token, workspace)
+```
+
+Creation, execution, and stop/wake flow through the MCP capability surface described in the [machine contract](/docs/general/protocol) — always as inspectable, cost-disclosed operations, never silent VM provisioning.
+
+## Cost orientation
+
+A 2 vCPU / 4 GiB sandbox awake 500 hours a month costs **$6.94–$8.33** in compute — roughly a tenth of published E2B/Daytona list rates for the same shape. Full arithmetic: [sizes & billing](/docs/sandboxes/sizes-and-billing) and the public [cost breakdown](/sandboxes/cost).

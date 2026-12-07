@@ -1,6 +1,8 @@
 package controlplane
 
 import (
+	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +22,24 @@ func (r *readCounter) Read(p []byte) (int, error) {
 
 func testMCPHandler() *HTTPServer {
 	return &HTTPServer{mcpRequests: make(chan struct{}, 1), mcpLargeBodies: make(chan struct{}, 1)}
+}
+
+func TestMCPDiscoveryEchoesIDAndCurrentDefinitions(t *testing.T) {
+	h := testMCPHandler()
+	for _, id := range []json.RawMessage{json.RawMessage(`17`), json.RawMessage(`"agent<&>"`), nil} {
+		raw, err := json.Marshal(mcpRequest{JSONRPC: "2.0", Method: "tools/list", ID: id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(raw))
+		r.Header.Set("Content-Type", "application/json")
+		got, want := httptest.NewRecorder(), httptest.NewRecorder()
+		h.mcp(got, r)
+		h.mcpResult(want, id, map[string]any{"tools": mcpTools()})
+		if got.Code != want.Code || !bytes.Equal(got.Body.Bytes(), want.Body.Bytes()) {
+			t.Fatalf("unexpected discovery result for id %s", id)
+		}
+	}
 }
 
 func TestMCPPublicDiscoveryRemainsAvailable(t *testing.T) {
