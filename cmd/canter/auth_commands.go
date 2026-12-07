@@ -62,9 +62,5 @@ func authWhoAmICommand(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	identity, err := client.Me(ctx, token)
-	if err != nil {
-		return err
-	}
-	return printJSON(identity)
+	return printResult(client.Me(ctx, token))
 }

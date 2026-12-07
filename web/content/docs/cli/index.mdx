@@ -1,0 +1,38 @@
+---
+title: CLI overview
+description: Install the Canter CLI, authenticate, and work with sandboxes and CI from your terminal.
+---
+
+Use `canter` to list your sandboxes and check CI jobs from your terminal.
+
+```sh
+go install github.com/canter0/canter-cli/cmd/canter@latest
+```
+
+## Authenticate
+
+Create a key in [Settings → API keys](https://canter.dev/app/account/api-keys), set `CANTER_API_KEY` in your environment, and try:
+
+```sh
+canter auth whoami
+canter sandbox list --workspace WORKSPACE_ID
+```
+
+Browser sign-in for the CLI is planned. If you're setting up an agent, use [`canter connect`](/docs/cli/commands#connect) instead.
+
+## The command set
+
+Full flags and examples: [command reference](/docs/cli/commands).
+
+| Command | Purpose |
+| --- | --- |
+| `discover` | Read the machine contract — no credentials needed |
+| `connect` | Device authorization into a credential file |
+| `refresh` | Rotate credentials under lock |
+| `auth whoami` | Check which account an API key belongs to |
+| `whoami` | Check which agent installation is connected |
+| `bootstrap` | Print the workspace rehydration document |
+| `mcp` | Print Streamable HTTP MCP configuration |
+| `sandbox list` | List sandboxes in a workspace |
+| `ci status` / `ci inspect` | Inspect CI pool state and individual jobs |
+| `version` | Print the CLI version |

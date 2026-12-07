@@ -32,12 +32,21 @@ func TestSandboxTransferManifestGitAndSensitivePaths(t *testing.T) {
 		}
 	}
 	git("init", "-q")
-	write(".gitignore", "*.ignored\n", 0600)
+	write(".gitignore", "*.ignored\nexcluded/\nforced/\n", 0600)
 	write("tracked.ignored", "tracked despite ignore rule", 0600)
 	write("drop.ignored", "leave behind", 0600)
 	write(".env", "test marker", 0600)
 	write("é file.sh", "echo test", 0755)
-	git("add", "-f", "--", "tracked.ignored", ".env")
+	if err := os.MkdirAll(filepath.Join(dir, "forced", "nested"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	write("forced/nested/keep", "tracked below an ignored directory", 0600)
+	write("forced/drop", "ignored sibling", 0600)
+	write("excluded-other", "not matched by the excluded/ rule", 0600)
+	if err := os.Mkdir(filepath.Join(dir, "excluded"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	git("add", "-f", "--", "tracked.ignored", ".env", "forced/nested/keep")
 	if err := os.Mkdir(filepath.Join(dir, "empty"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -58,14 +67,28 @@ func TestSandboxTransferManifestGitAndSensitivePaths(t *testing.T) {
 	for _, entry := range manifest.Entries {
 		selected[entry.Path] = entry
 	}
-	if len(selected) != 4 || !selected["empty"].Directory || !selected["é file.sh"].Executable || selected["tracked.ignored"].SHA256 == "" {
+	if len(selected) != 8 || !selected["empty"].Directory || !selected["forced"].Directory || !selected["forced/nested"].Directory ||
+		!selected["é file.sh"].Executable || selected["tracked.ignored"].SHA256 == "" || selected["forced/nested/keep"].SHA256 == "" ||
+		selected["excluded-other"].SHA256 == "" {
 		t.Fatalf("unexpected manifest: %+v", manifest)
+	}
+	for _, name := range []string{"excluded", "forced/drop"} {
+		if _, ok := selected[name]; ok {
+			t.Fatalf("ignored path selected: %s in %+v", name, manifest)
+		}
+	}
+	excludedReasons := map[string]string{}
+	for _, item := range manifest.Exclusions {
+		excludedReasons[item.Path] = item.Reason
+	}
+	if excludedReasons["excluded"] != "ignored by Git" || excludedReasons["forced/drop"] != "ignored by Git" {
+		t.Fatalf("unexpected exclusions: %+v", manifest.Exclusions)
 	}
 	explicit, err := localTransferManifest(context.Background(), root, limits, true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(explicit.Entries) != 5 || explicit.Entries[0].Path != ".env" {
+	if len(explicit.Entries) != 9 || explicit.Entries[0].Path != ".env" {
 		t.Fatalf("sensitive override did not include tracked .env: %+v", explicit)
 	}
 }

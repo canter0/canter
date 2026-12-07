@@ -64,11 +64,7 @@ func changeCommand(client *sdk.Client, args []string) error {
 			}
 			return printJSON(map[string]any{"request": request, "capacityMode": "existing-host", "maximumReplicas": maximum})
 		}
-		input, err := request.DraftInput(system)
-		if err != nil {
-			return err
-		}
-		return printJSON(input)
+		return printResult(request.DraftInput(system))
 	case "draft":
 		fs := flag.NewFlagSet("change draft", flag.ContinueOnError)
 		file := fs.String("file", "system.yaml", "system contract path")
@@ -122,22 +118,14 @@ func changeCommand(client *sdk.Client, args []string) error {
 			if err != nil {
 				return err
 			}
-			change, err := client.DraftChangeRequest(ctx, system, request)
-			if err != nil {
-				return err
-			}
-			return printJSON(change)
+			return printResult(client.DraftChangeRequest(ctx, system, request))
 		}
-		change, err := client.DraftChange(ctx, system, sdk.DraftChangeInput{
+		return printResult(client.DraftChange(ctx, system, sdk.DraftChangeInput{
 			Summary:       *summary,
 			Release:       sdk.PublishReleaseInput{ArtifactPath: *artifact, Command: strings.Fields(*command), Environment: environment, HealthPath: *health, PublicPort: *port},
 			MigrationPath: *migration, MigrationID: *migrationID, Database: *database,
 			Verification: sdk.ChangeVerification{Method: "GET", Path: *verify, ExpectedStatus: 200, BodyContains: *contains},
-		})
-		if err != nil {
-			return err
-		}
-		return printJSON(change)
+		}))
 	case "inspect":
 		fs := flag.NewFlagSet("change inspect", flag.ContinueOnError)
 		file := fs.String("file", "system.yaml", "system contract path")
@@ -154,11 +142,7 @@ func changeCommand(client *sdk.Client, args []string) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		change, err := client.InspectChange(ctx, system, *id)
-		if err != nil {
-			return err
-		}
-		return printJSON(change)
+		return printResult(client.InspectChange(ctx, system, *id))
 	case "authorize":
 		fs := flag.NewFlagSet("change authorize", flag.ContinueOnError)
 		file := fs.String("file", "system.yaml", "system contract path")
@@ -176,11 +160,7 @@ func changeCommand(client *sdk.Client, args []string) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		change, err := client.AuthorizeChange(ctx, system, *id, *digest)
-		if err != nil {
-			return err
-		}
-		return printJSON(change)
+		return printResult(client.AuthorizeChange(ctx, system, *id, *digest))
 	case "apply":
 		fs := flag.NewFlagSet("change apply", flag.ContinueOnError)
 		file := fs.String("file", "system.yaml", "system contract path")

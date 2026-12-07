@@ -1,0 +1,74 @@
+---
+title: Command reference
+description: Every canter CLI command with flags and examples.
+---
+
+## discover
+
+```sh
+canter discover [--api-url https://canter.dev]
+```
+
+Fetches `/.well-known/canter` and prints the supported connection surface: device authorization, token exchange, bootstrap, MCP endpoint, host classes. Use it before connecting to confirm what the server supports. No credentials required.
+
+## connect
+
+```sh
+canter connect --env-file PATH [--name NAME] [--harness NAME]
+```
+
+Runs device authorization: prints a user code and verification URL for the human, polls for approval, then writes the credential file atomically (mode `0600`). `--name` is the durable installation name shown in your workspace; `--harness` identifies the agent harness (defaults to `codex`).
+
+## refresh
+
+```sh
+canter refresh --env-file PATH
+```
+
+Rotates the refresh token, holding a local lock across read, server rotation, and persistence. Safe to run concurrently — waiters replay the newly persisted credentials rather than the rotated-away token.
+
+## whoami / auth whoami
+
+```sh
+canter whoami --env-file PATH
+canter auth whoami [--env-file PATH]
+```
+
+Prints the authenticated identity — useful for confirming which installation a credential file represents before letting an agent use it.
+
+## bootstrap
+
+```sh
+canter bootstrap --env-file PATH
+```
+
+Prints the full bootstrap document: workspace, Systems, the durable Change index with execution IDs and phases, pending proposals, and installation authority. This is the call agents make at the start of every conversation.
+
+## mcp
+
+```sh
+canter mcp --env-file PATH
+```
+
+Prints Streamable HTTP MCP configuration with the endpoint, credential file path, and a token placeholder.
+
+## sandbox list
+
+```sh
+canter sandbox list [--workspace ID] [--env-file PATH]
+```
+
+Lists sandboxes in the workspace — IDs, sizes, awake/sleeping state.
+
+## ci status / ci inspect
+
+```sh
+canter ci status  --workspace ID [--env-file PATH] [--access-token TOKEN]
+canter ci inspect --workspace ID --job ID [--env-file PATH] [--access-token TOKEN]
+```
+
+`status` prints the runner pool state and recent jobs; `inspect` prints one job in detail — result, timing, and the link back to GitHub.
+
+## Common flags
+
+`--api-url` overrides the control-plane URL (or set `CANTER_API_URL`; default `https://canter.dev`). `--env-file` selects the credential file for every authenticated command.

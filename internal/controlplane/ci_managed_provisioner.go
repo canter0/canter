@@ -45,8 +45,8 @@ func newCIManagedProvisioner(s *Store, p ciManagedRunnerProfile, key []byte, e *
 	if !p.valid() {
 		return nil, ErrConflict
 	}
-	bundle, err := newCIGuestBundle()
-	if err != nil || bundle.SHA256 != p.GuestBundleSHA256 {
+	assets, err := sealedCIGuestAssets()
+	if err != nil || assets.digest != p.GuestBundleSHA256 {
 		return nil, ErrConflict
 	}
 	return &ciManagedProvisioner{

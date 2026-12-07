@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { AcquisitionVisit } from "@/components/acquisition-visit";
 import { PricingPlans } from "@/components/pricing-plans";
 import { WorkspaceIcon } from "@/components/workspace-icon";
 import { dollars, estimateBill } from "@/lib/pricing";
@@ -11,6 +12,7 @@ export const metadata = publicPageMetadata("/pricing", "Pricing — Canter", "Co
 export default function PricingPage() {
   return (
     <>
+      <AcquisitionVisit landingPath="/pricing" />
       <PricingHeading active="subscriptions" title="Pricing" description="Choose how you pay for Canter." />
       <PricingPlans />
       <section className={styles.section} aria-labelledby="credit-title">

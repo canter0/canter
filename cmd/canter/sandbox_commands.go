@@ -180,13 +180,16 @@ func sandboxContext(timeout time.Duration) (context.Context, context.CancelFunc)
 	return ctx, stop
 }
 
-func sandboxPrintJSON(out any) error {
-	raw, err := json.MarshalIndent(out, "", "  ")
-	if err != nil {
-		return err
+// writeSandboxOutput streams one job output event to stdout.
+func writeSandboxOutput(event remote.SandboxLogEvent) error {
+	if event.Event != "output" {
+		return nil
 	}
-	fmt.Println(string(raw))
-	return nil
+	n, err := os.Stdout.Write(event.Data)
+	if err == nil && n != len(event.Data) {
+		return io.ErrShortWrite
+	}
+	return err
 }
 
 // sandboxReadFile reads a bounded JSON spec file through an opened regular
@@ -328,12 +331,6 @@ func runSandboxSubcommand(sub string, args []string) error {
 	if *f.timeout <= 0 {
 		return errors.New("--timeout must be positive")
 	}
-	requireID := func(value, label string) (string, error) {
-		if value == "" {
-			return "", fmt.Errorf("--%s is required", label)
-		}
-		return value, nil
-	}
 	// Validate flags and parse local specs before any credential or network call.
 	var (
 		createInput remote.SandboxCreateInput
@@ -399,11 +396,7 @@ func runSandboxSubcommand(sub string, args []string) error {
 		if phase != "ready" && phase != "asleep" && phase != "deleted" {
 			return errors.New("--phase must be ready|asleep|deleted")
 		}
-	case "get", "sleep", "wake", "delete":
-		if id == "" {
-			return errors.New("--id is required")
-		}
-	case "save":
+	case "get", "sleep", "wake", "delete", "save":
 		if id == "" {
 			return errors.New("--id is required")
 		}
@@ -434,11 +427,7 @@ func runSandboxSubcommand(sub string, args []string) error {
 	}
 	switch sub {
 	case "list":
-		result, err := client.List(ctx)
-		if err != nil {
-			return err
-		}
-		return sandboxPrintJSON(result)
+		return printResult(client.List(ctx))
 	case "create":
 		created, err := client.Create(ctx, createInput)
 		if err != nil {
@@ -451,32 +440,12 @@ func runSandboxSubcommand(sub string, args []string) error {
 				return err
 			}
 		}
-		return sandboxPrintJSON(created)
+		return printJSON(created)
 	case "get":
-		sid, err := requireID(id, "id")
-		if err != nil {
-			return err
-		}
-		result, err := client.Get(ctx, sid)
-		if err != nil {
-			return err
-		}
-		return sandboxPrintJSON(result)
+		return printResult(client.Get(ctx, id))
 	case "wait":
-		sid, err := requireID(id, "id")
-		if err != nil {
-			return err
-		}
-		result, err := client.Wait(ctx, sid, phase)
-		if err != nil {
-			return err
-		}
-		return sandboxPrintJSON(result)
+		return printResult(client.Wait(ctx, id, phase))
 	case "exec":
-		sid, err := requireID(id, "id")
-		if err != nil {
-			return err
-		}
 		input := jobInput
 		if jobFile == "" {
 			input = remote.SandboxExecInput{Command: command, Directory: directory, TimeoutSeconds: timeoutSeconds}
@@ -484,25 +453,18 @@ func runSandboxSubcommand(sub string, args []string) error {
 		if input.Command == "" {
 			return errors.New("exec requires a command")
 		}
-		job, err := client.StartJob(ctx, sid, input)
+		job, err := client.StartJob(ctx, id, input)
 		if err != nil {
 			return err
 		}
 		fmt.Fprintf(os.Stderr, "job %s\n", job.JobID)
 		if detach {
-			return sandboxPrintJSON(job)
+			return printJSON(job)
 		}
 		var final remote.SandboxJob
-		streamErr := client.StreamLogs(ctx, sid, job.JobID, "combined", 0, func(event remote.SandboxLogEvent) error {
+		streamErr := client.StreamLogs(ctx, id, job.JobID, "combined", 0, func(event remote.SandboxLogEvent) error {
 			if event.Event == "output" {
-				n, err := os.Stdout.Write(event.Data)
-				if err != nil {
-					return err
-				}
-				if n != len(event.Data) {
-					return io.ErrShortWrite
-				}
-				return nil
+				return writeSandboxOutput(event)
 			}
 			if event.Event == "status" {
 				final.JobID = event.JobID
@@ -524,146 +486,43 @@ func runSandboxSubcommand(sub string, args []string) error {
 		}
 		return nil
 	case "job":
-		sid, err := requireID(id, "id")
-		if err != nil {
-			return err
-		}
-		jid, err := requireID(jobID, "job")
-		if err != nil {
-			return err
-		}
-		result, err := client.Job(ctx, sid, jid)
-		if err != nil {
-			return err
-		}
-		return sandboxPrintJSON(result)
+		return printResult(client.Job(ctx, id, jobID))
 	case "stop":
-		sid, err := requireID(id, "id")
-		if err != nil {
-			return err
-		}
-		jid, err := requireID(jobID, "job")
-		if err != nil {
-			return err
-		}
-		result, err := client.StopJob(ctx, sid, jid)
-		if err != nil {
-			return err
-		}
-		return sandboxPrintJSON(result)
+		return printResult(client.StopJob(ctx, id, jobID))
 	case "history":
 		if jobID == "" {
-			value, err := client.History(ctx, id)
-			if err != nil {
-				return err
-			}
-			return sandboxPrintJSON(value)
+			return printResult(client.History(ctx, id))
 		}
-		value, err := client.HistoryOutput(ctx, id, jobID, offset)
-		if err != nil {
-			return err
-		}
-		return sandboxPrintJSON(value)
+		return printResult(client.HistoryOutput(ctx, id, jobID, offset))
 	case "logs":
-		sid, err := requireID(id, "id")
-		if err != nil {
-			return err
-		}
-		jid, err := requireID(jobID, "job")
-		if err != nil {
-			return err
-		}
-		return client.StreamLogs(ctx, sid, jid, stream, offset, func(event remote.SandboxLogEvent) error {
-			if event.Event == "output" {
-				n, err := os.Stdout.Write(event.Data)
-				if err != nil {
-					return err
-				}
-				if n != len(event.Data) {
-					return io.ErrShortWrite
-				}
-			}
-			return nil
-		})
+		return client.StreamLogs(ctx, id, jobID, stream, offset, writeSandboxOutput)
 	case "upload":
-		sid, err := requireID(id, "id")
-		if err != nil {
-			return err
-		}
 		sourceFile, err := os.Open(file)
 		if err != nil {
 			return err
 		}
 		defer sourceFile.Close()
-		result, err := client.Upload(ctx, sid, path, sourceFile)
-		if err != nil {
-			return err
-		}
-		return sandboxPrintJSON(result)
+		return printResult(client.Upload(ctx, id, path, sourceFile))
 	case "download":
-		sid, err := requireID(id, "id")
-		if err != nil {
-			return err
-		}
 		return sandboxDownloadFile(file, force, func(dest io.Writer) error {
-			return client.Download(ctx, sid, path, dest)
+			return client.Download(ctx, id, path, dest)
 		})
 	case "sleep":
-		sid, err := requireID(id, "id")
-		if err != nil {
-			return err
-		}
-		return client.Sleep(ctx, sid)
+		return client.Sleep(ctx, id)
 	case "wake":
-		sid, err := requireID(id, "id")
-		if err != nil {
-			return err
-		}
-		return client.Wake(ctx, sid)
+		return client.Wake(ctx, id)
 	case "delete":
-		sid, err := requireID(id, "id")
-		if err != nil {
-			return err
-		}
-		return client.Delete(ctx, sid)
+		return client.Delete(ctx, id)
 	case "save":
-		sid, err := requireID(id, "id")
-		if err != nil {
-			return err
-		}
-		result, err := client.Save(ctx, sid, name, keep)
-		if err != nil {
-			return err
-		}
-		return sandboxPrintJSON(result)
+		return printResult(client.Save(ctx, id, name, keep))
 	case "snapshots":
-		result, err := client.Snapshots(ctx, source, before)
-		if err != nil {
-			return err
-		}
-		return sandboxPrintJSON(result)
+		return printResult(client.Snapshots(ctx, source, before))
 	case "templates":
-		result, err := client.Templates(ctx)
-		if err != nil {
-			return err
-		}
-		return sandboxPrintJSON(result)
+		return printResult(client.Templates(ctx))
 	case "template":
-		result, err := client.CreateTemplate(ctx, name, snapshot)
-		if err != nil {
-			return err
-		}
-		return sandboxPrintJSON(result)
+		return printResult(client.CreateTemplate(ctx, name, snapshot))
 	case "restore":
-		sid, err := requireID(id, "id")
-		if err != nil {
-			return err
-		}
-		result, err := client.Restore(ctx, sid, snapshot, generation)
-		if err != nil {
-			return err
-		}
-		return sandboxPrintJSON(result)
+		return printResult(client.Restore(ctx, id, snapshot, generation))
 	}
 	return nil
 }

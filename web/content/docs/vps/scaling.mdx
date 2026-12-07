@@ -1,0 +1,28 @@
+---
+title: Scaling
+description: Replica Changes — permanent scaling and bounded temporary scaling that reverts itself.
+---
+
+Scaling a service is a typed replica Change with exact `from`/`to` counts bound into the digest.
+
+## Permanent scaling
+
+Draft a scale Change with the service name and target replicas. Canter validates the target against the host's memory, starts distinct processes, admits only healthy replicas to round-robin traffic, and compensates back to the prior count on failure.
+
+## Temporary scaling
+
+Pass `forSeconds` (60–86,400) and the scale-up is self-reverting: the desired-state lease restores the prior count at expiry **even if the agent is offline**. This is the right shape for load spikes, demos, and migrations — scale up, do the thing, forget about it.
+
+## Policy requirements
+
+A Standing Policy that allows replica Changes must include:
+
+- an exact `scaleLimits` range for the service, and
+- a separate binding for permanent scaling or a maximum temporary duration.
+
+An operation-kind-only policy is insufficient — deliberately. "Scale anything anywhere" is not a grantable capability. Inspect current capacity any time:
+
+```go
+system, err := client.InspectSystem(ctx, token, workspace, system)
+// applicationCapacity: declared baseline, desired, ready, and maximum replicas
+```

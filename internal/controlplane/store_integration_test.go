@@ -14,6 +14,27 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+func TestMigrationPlanCoversEmbeddedSQL(t *testing.T) {
+	entries, err := migrationFiles.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	orphaned := map[string]bool{}
+	for _, entry := range entries {
+		orphaned[entry.Name()] = true
+	}
+	for _, m := range migrationPlan {
+		name := m.version + ".sql"
+		if !orphaned[name] {
+			t.Fatalf("missing or repeated migration file %s", name)
+		}
+		delete(orphaned, name)
+	}
+	if len(orphaned) != 0 {
+		t.Fatalf("embedded migrations missing from plan: %v", orphaned)
+	}
+}
+
 func integrationStore(t *testing.T) *Store {
 	t.Helper()
 	url := os.Getenv("CANTER_TEST_DATABASE_URL")

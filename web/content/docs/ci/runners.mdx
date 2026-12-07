@@ -1,0 +1,30 @@
+---
+title: Runner sizes & billing
+description: Per-paid-minute billing, honest comparisons, and when to stay on GitHub-hosted runners.
+---
+
+## Sizes
+
+| Runner | vCPUs | RAM | Per paid minute |
+| --- | --- | --- | --- |
+| Standard | 2 | 8 GiB | $0.002 |
+| Large | 4 | 16 GiB | $0.004 |
+
+## Billing semantics
+
+Canter meters job execution after the first hour of each run, not queue time or idle capacity. At the default rate, 20,000 paid minutes on the standard runner costs **$40**; the same paid minutes cost $120 at GitHub's published Linux rate and $80 at Blacksmith/WarpBuild's.
+
+## The honest comparison
+
+| Provider | 2 vCPU-class, per minute | 4 vCPU-class, per minute |
+| --- | --- | --- |
+| Canter | $0.002 | $0.004 |
+| Sengi / Ubicloud | $0.001–$0.0012 | $0.002–$0.0025 |
+| Blacksmith / WarpBuild | $0.004 | $0.008 |
+| GitHub Actions / Depot / Namespace | $0.006 | $0.012 |
+
+Full source-linked table: [CI runner comparison](/compare/github-actions-runners).
+
+## When to stay on GitHub-hosted runners
+
+Be honest with yourself before migrating: GitHub plans **include monthly minutes**. If your usage fits inside them, moving saves nothing and adds a vendor. Canter pays off when paid minutes are the bottleneck — heavy matrices, long suites, monorepos — or when you want your CI operated by the same agent boundary as your [sandboxes](/docs/sandboxes) and [VPS apps](/docs/vps).

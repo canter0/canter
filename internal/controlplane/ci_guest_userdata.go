@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	ciassets "github.com/canter0/canter/scripts"
@@ -69,6 +70,19 @@ func newCIGuestBundle() (ciGuestBundle, error) {
 		Compressed: append([]byte(nil), blob...), SHA256: hex.EncodeToString(sum[:]), Sources: files,
 	}, nil
 }
+
+type ciGuestAssets struct {
+	digest, encoded, template string
+}
+
+// Cache only immutable embedded data. Grants, tokens and cloud-init remain per request.
+var sealedCIGuestAssets = sync.OnceValues(func() (ciGuestAssets, error) {
+	b, err := newCIGuestBundle()
+	if err != nil {
+		return ciGuestAssets{}, err
+	}
+	return ciGuestAssets{digest: b.SHA256, encoded: base64.StdEncoding.EncodeToString(b.Compressed), template: string(b.Sources["canter-ci-machine-init.py"])}, nil
+})
 
 type ciMachineRuntimeConfig struct {
 	Version             int      `json:"version"`
@@ -131,8 +145,8 @@ func buildCIGuestUserData(profile ciManagedRunnerProfile, scope ciBootstrapScope
 			return "", ErrConflict
 		}
 	}
-	bundle, err := newCIGuestBundle()
-	if err != nil || bundle.SHA256 != profile.GuestBundleSHA256 {
+	assets, err := sealedCIGuestAssets()
+	if err != nil || assets.digest != profile.GuestBundleSHA256 {
 		return "", ErrConflict
 	}
 	runnerURL, err := profile.runnerArchiveURL()
@@ -154,8 +168,8 @@ func buildCIGuestUserData(profile ciManagedRunnerProfile, scope ciBootstrapScope
 		"--wait-seconds", "120",
 	}
 	data, err := json.Marshal(ciMachineRuntimeConfig{
-		Version: 1, BundleBase64: base64.StdEncoding.EncodeToString(bundle.Compressed),
-		BundleSHA256: bundle.SHA256, RunnerURL: runnerURL, RunnerSHA256: profile.RunnerSHA256,
+		Version: 1, BundleBase64: assets.encoded,
+		BundleSHA256: assets.digest, RunnerURL: runnerURL, RunnerSHA256: profile.RunnerSHA256,
 		GuestArguments: args, BootstrapToken: token,
 		SetupDeadlineUnixMs: plan.SetupDeadlineAt.UnixMilli(), HardDeadlineUnixMs: plan.HardDeadlineAt.UnixMilli(),
 	})
@@ -166,7 +180,7 @@ func buildCIGuestUserData(profile ciManagedRunnerProfile, scope ciBootstrapScope
 	if err != nil {
 		return "", ErrConflict
 	}
-	template := string(bundle.Sources["canter-ci-machine-init.py"])
+	template := assets.template
 	const marker = `"__CANTER_CI_DATA_JSON__"`
 	if strings.Count(template, marker) != 1 {
 		return "", ErrConflict

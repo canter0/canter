@@ -101,7 +101,7 @@ func run(args []string) error {
 	case "destroy":
 		return destroyCommand(client, args[1:])
 	case "inspect":
-		return inspectCommand(client, args[1:])
+		return systemFileCommand("inspect", args[1:], 20*time.Second, client.InspectSystem)
 	case "host":
 		return hostCommand(client, args[1:])
 	case "release":
@@ -112,8 +112,8 @@ func run(args []string) error {
 	return nil
 }
 
-func inspectCommand(client *sdk.Client, args []string) error {
-	fs := flag.NewFlagSet("inspect", flag.ContinueOnError)
+func systemFileCommand[T any](name string, args []string, timeout time.Duration, execute func(context.Context, sdk.System) (T, error)) error {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	file := fs.String("file", "system.yaml", "system contract path")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -122,13 +122,9 @@ func inspectCommand(client *sdk.Client, args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	view, err := client.InspectSystem(ctx, system)
-	if err != nil {
-		return err
-	}
-	return printJSON(view)
+	return printResult(execute(ctx, system))
 }
 
 func compileCommand(args []string) error {
@@ -141,11 +137,7 @@ func compileCommand(args []string) error {
 	if err != nil {
 		return err
 	}
-	graph, err := sdk.CompileSystem(system)
-	if err != nil {
-		return err
-	}
-	return printJSON(graph)
+	return printResult(sdk.CompileSystem(system))
 }
 
 func initCommand(args []string) error {
@@ -223,11 +215,7 @@ func checkpointCommand(client *sdk.Client, args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	cp, err := client.Checkpoint(ctx, s.Metadata.Name, s.Spec.M1.Prefix, *message)
-	if err != nil {
-		return err
-	}
-	return printJSON(cp)
+	return printResult(client.Checkpoint(ctx, s.Metadata.Name, s.Spec.M1.Prefix, *message))
 }
 
 func applyCommand(client *sdk.Client, args []string) error {
@@ -243,11 +231,7 @@ func applyCommand(client *sdk.Client, args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
 	defer cancel()
-	result, err := client.Apply(ctx, s)
-	if err != nil {
-		return err
-	}
-	return printJSON(result)
+	return printResult(client.Apply(ctx, s))
 }
 
 func statusCommand(client *sdk.Client, args []string) error {
@@ -262,11 +246,7 @@ func statusCommand(client *sdk.Client, args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	state, err := client.Status(ctx, s)
-	if err != nil {
-		return err
-	}
-	return printJSON(state)
+	return printResult(client.Status(ctx, s))
 }
 
 func destroyCommand(client *sdk.Client, args []string) error {
@@ -285,11 +265,7 @@ func destroyCommand(client *sdk.Client, args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	state, err := client.Destroy(ctx, s)
-	if err != nil {
-		return err
-	}
-	return printJSON(state)
+	return printResult(client.Destroy(ctx, s))
 }
 
 func writeExclusive(path string, data []byte) error {
@@ -306,6 +282,12 @@ func writeExclusive(path string, data []byte) error {
 	}
 	fmt.Println(path)
 	return nil
+}
+func printResult(value any, err error) error {
+	if err != nil {
+		return err
+	}
+	return printJSON(value)
 }
 func printJSON(v any) error {
 	b, err := json.MarshalIndent(v, "", "  ")

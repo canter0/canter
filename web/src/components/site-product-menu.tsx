@@ -141,12 +141,14 @@ export function SiteProductMenu({ bookingURL }: { bookingURL: string }) {
           </div>
           <div className={styles.mobileLinks}>
             <Link href="/pricing" onNavigate={close}>Pricing</Link>
+            <Link href="/docs" onNavigate={close}>Docs</Link>
             <Link href="/sign-in" onNavigate={close}>Sign in</Link>
             <a href={bookingURL} className={styles.mobileBooking} onClick={close}>Book a call</a>
           </div>
         </div>
       </MotionPresence>
-      <Link className={styles.pricing} href="/pricing" onNavigate={close} onPointerEnter={event => { if (event.pointerType === "mouse" && open === "hover" && !root.current?.contains(document.activeElement)) close(); }}>Pricing</Link>
+      <Link className={styles.navLink} href="/docs" onNavigate={close} onPointerEnter={event => { if (event.pointerType === "mouse" && open === "hover" && !root.current?.contains(document.activeElement)) close(); }}>Docs</Link>
+      <Link className={styles.navLink} href="/pricing" onNavigate={close} onPointerEnter={event => { if (event.pointerType === "mouse" && open === "hover" && !root.current?.contains(document.activeElement)) close(); }}>Pricing</Link>
     </nav>
   );
 }

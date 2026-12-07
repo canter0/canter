@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { JsonLd } from "./json-ld";
 import { LandingFAQChat } from "./landing-faq-chat";
 import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./landing-faq.module.css";
@@ -30,9 +31,20 @@ const questions = [
   },
 ];
 
+const faqJsonLd = {
+  "@context": "https://schema.org",
+  "@type": "FAQPage",
+  mainEntity: questions.map(({ question, answer }) => ({
+    "@type": "Question",
+    name: question,
+    acceptedAnswer: { "@type": "Answer", text: answer },
+  })),
+};
+
 export function LandingFAQ() {
   return (
     <section className={styles.section} id="faq" aria-labelledby="faq-title">
+      <JsonLd data={faqJsonLd} />
       <h2 id="faq-title">Frequently asked questions</h2>
       <div className={styles.questions}>
         {questions.map(({ question, answer, href, link }) => (

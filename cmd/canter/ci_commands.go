@@ -29,23 +29,26 @@ func ciCommand(args []string) error {
 		return nil
 	}
 	switch args[0] {
-	case "status":
-		return ciStatusCommand(args[1:])
-	case "inspect":
-		return ciInspectCommand(args[1:])
+	case "status", "inspect":
+		return ciReadCommand(args[0], args[1:])
 	default:
 		return fmt.Errorf("unknown ci command %q", args[0])
 	}
 }
 
-func ciStatusCommand(args []string) error {
+func ciReadCommand(sub string, args []string) error {
 	if ciHelpRequested(args) {
 		fmt.Println(ciUsage)
 		return nil
 	}
-	fs := flag.NewFlagSet("ci status", flag.ContinueOnError)
+	name := "ci " + sub
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	workspace := fs.String("workspace", "", "workspace ID")
-	fs.String("job", "", "unused on status")
+	jobHelp := "CI job ID"
+	if sub == "status" {
+		jobHelp = "unused on status"
+	}
+	job := fs.String("job", "", jobHelp)
 	apiURL := fs.String("api-url", defaultAPIURL(), "Canter control-plane URL")
 	accessToken := fs.String("access-token", "", "short-lived agent access token")
 	envPath := fs.String("env-file", "", "explicit credential file to read")
@@ -57,52 +60,15 @@ func ciStatusCommand(args []string) error {
 		return err
 	}
 	if fs.NArg() != 0 {
-		return errors.New("ci status accepts no positional arguments")
+		return errors.New(name + " accepts no positional arguments")
 	}
 	if *workspace == "" {
-		return errors.New("ci status requires --workspace")
+		return errors.New(name + " requires --workspace")
 	}
-	if flagWasSet(fs, "job") {
+	if sub == "status" && flagWasSet(fs, "job") {
 		return errors.New("--job is only valid with ci inspect")
 	}
-	client, token, err := ciRemote(fs, apiURL, accessToken, envPath)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-	raw, err := client.InspectCI(ctx, token, *workspace)
-	if err != nil {
-		return err
-	}
-	return printJSON(raw)
-}
-
-func ciInspectCommand(args []string) error {
-	if ciHelpRequested(args) {
-		fmt.Println(ciUsage)
-		return nil
-	}
-	fs := flag.NewFlagSet("ci inspect", flag.ContinueOnError)
-	workspace := fs.String("workspace", "", "workspace ID")
-	job := fs.String("job", "", "CI job ID")
-	apiURL := fs.String("api-url", defaultAPIURL(), "Canter control-plane URL")
-	accessToken := fs.String("access-token", "", "short-lived agent access token")
-	envPath := fs.String("env-file", "", "explicit credential file to read")
-	if err := fs.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			fmt.Println(ciUsage)
-			return nil
-		}
-		return err
-	}
-	if fs.NArg() != 0 {
-		return errors.New("ci inspect accepts no positional arguments")
-	}
-	if *workspace == "" {
-		return errors.New("ci inspect requires --workspace")
-	}
-	if *job == "" {
+	if sub == "inspect" && *job == "" {
 		return errors.New("ci inspect requires --job")
 	}
 	client, token, err := ciRemote(fs, apiURL, accessToken, envPath)
@@ -111,11 +77,10 @@ func ciInspectCommand(args []string) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	raw, err := client.InspectCIJob(ctx, token, *workspace, *job)
-	if err != nil {
-		return err
+	if sub == "status" {
+		return printResult(client.InspectCI(ctx, token, *workspace))
 	}
-	return printJSON(raw)
+	return printResult(client.InspectCIJob(ctx, token, *workspace, *job))
 }
 
 func ciHelpRequested(args []string) bool {

@@ -10,6 +10,30 @@ import (
 
 const acquisitionLifetime = 30 * 24 * time.Hour
 
+// Only fixed public landing paths leave the browser and enter acquisition
+// reporting. Private, authenticated, approval, and unknown paths are rejected.
+var acquisitionLandingPaths = map[string]bool{
+	"/":                               true,
+	"/pricing":                        true,
+	"/pricing/infra":                  true,
+	"/docs":                           true,
+	"/sandboxes/computers":            true,
+	"/sandboxes/cost":                 true,
+	"/sandboxes/super":                true,
+	"/sandboxes/saved-environments":   true,
+	"/vps":                            true,
+	"/vps/apps":                       true,
+	"/ci":                             true,
+	"/ci/workspace":                   true,
+	"/compare/e2b":                    true,
+	"/compare/daytona":                true,
+	"/compare/github-actions-runners": true,
+}
+
+func validAcquisitionLandingPath(path string) bool {
+	return acquisitionLandingPaths[path]
+}
+
 func (h *HTTPServer) acquisitionCookieName() string {
 	if h.config.CookieSecure {
 		return "__Host-canter_acquisition"
@@ -55,7 +79,7 @@ func (h *HTTPServer) acquisition(w http.ResponseWriter, r *http.Request) {
 	for _, source := range []string{"direct", "google", "bing", "duckduckgo", "yahoo", "referral", "paid", "campaign"} {
 		validSource = validSource || in.Source == source
 	}
-	if !validSource || (in.LandingPath != "/" && in.LandingPath != "/pricing") {
+	if !validSource || !validAcquisitionLandingPath(in.LandingPath) {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("invalid acquisition category"))
 		return
 	}

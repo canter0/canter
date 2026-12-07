@@ -74,7 +74,7 @@
 
 .footerInner {
   display: grid;
-  grid-template-columns: minmax(140px, 1.65fr) minmax(0, .5fr) minmax(0, .46fr) minmax(0, .55fr);
+  grid-template-columns: minmax(140px, 1.65fr) repeat(5, minmax(0, .5fr));
   gap: clamp(22px, 3vw, 46px);
   max-width: 1330px;
   margin-inline: auto;
@@ -111,7 +111,7 @@
 
 @media (max-width: 620px) {
   .section { min-height: 510px; padding-block: 105px 96px; }
-  .footerInner { grid-template-columns: .95fr .75fr 1.35fr; gap: 24px 15px; }
+  .footerInner { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px 15px; }
   .wordmark { grid-column: 1 / -1; }
   .footer nav a { padding-block: 5px; }
 }

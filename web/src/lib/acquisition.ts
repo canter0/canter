@@ -1,5 +1,27 @@
 export type AcquisitionSource = "direct" | "google" | "bing" | "duckduckgo" | "yahoo" | "referral" | "paid" | "campaign";
 
+// Fixed allowlist of public landing pages. Mirrors the CHECK constraint in
+// internal/controlplane/migrations/103_acquisition_landing_paths.sql.
+export const acquisitionLandingPaths = [
+  "/",
+  "/pricing",
+  "/pricing/infra",
+  "/docs",
+  "/sandboxes/computers",
+  "/sandboxes/cost",
+  "/sandboxes/super",
+  "/sandboxes/saved-environments",
+  "/vps",
+  "/vps/apps",
+  "/ci",
+  "/ci/workspace",
+  "/compare/e2b",
+  "/compare/daytona",
+  "/compare/github-actions-runners",
+] as const;
+
+export type AcquisitionLandingPath = (typeof acquisitionLandingPaths)[number];
+
 // Only a fixed category leaves the browser. Never send query strings, referrer
 // URLs, campaign values, prompts, authorization links or search terms.
 export function acquisitionSource(referrer: string, currentURL: string): AcquisitionSource {
@@ -23,7 +45,7 @@ export function acquisitionSource(referrer: string, currentURL: string): Acquisi
 
 let capture: Promise<void> | undefined;
 
-export function recordAcquisition(landingPath: "/" | "/pricing"): Promise<void> {
+export function recordAcquisition(landingPath: AcquisitionLandingPath): Promise<void> {
   if (capture) return capture;
   const browser = navigator as Navigator & { globalPrivacyControl?: boolean };
   if (browser.doNotTrack === "1" || browser.globalPrivacyControl) return Promise.resolve();

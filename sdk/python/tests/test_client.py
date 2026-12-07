@@ -85,6 +85,21 @@ class ClientTest(unittest.TestCase):
         finally:
             server.shutdown()
 
+    def test_fragmented_partial_frame_limit(self):
+        class Response(io.BytesIO):
+            def read1(self, n):
+                return self.read(min(n, 2048))
+
+        client = SandboxClient("http://127.0.0.1:1", "wrk_1", "fixture")
+        for n in (1 << 20, (1 << 20) + 1):
+            response = Response(b":" + b"x" * (n - 1))
+            events = client._consume_events(response, "job_1", "combined", [0])
+            if n == 1 << 20:
+                self.assertEqual(list(events), [])
+            else:
+                with self.assertRaisesRegex(canter_sandboxes.SandboxProtocolError, "frame exceeds"):
+                    list(events)
+
     def test_stream_logs_reconnect_exact_offset(self):
         offsets = []
 
@@ -586,7 +601,6 @@ class DownloadWriteTest(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
-
 
 if __name__ == "__main__":
     unittest.main()

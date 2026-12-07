@@ -2,7 +2,7 @@ package controlplane
 
 import (
 	"context"
-	_ "embed"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,305 +18,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-//go:embed migrations/001_initial.sql
-var initialMigration string
-
-//go:embed migrations/002_initial_deployments.sql
-var initialDeploymentsMigration string
-
-//go:embed migrations/003_system_m1_prefixes.sql
-var systemM1PrefixesMigration string
-
-//go:embed migrations/004_node_gateway.sql
-var nodeGatewayMigration string
-
-//go:embed migrations/005_agent_credential_families.sql
-var agentCredentialFamiliesMigration string
-
-//go:embed migrations/006_initial_deployment_retries.sql
-var initialDeploymentRetriesMigration string
-
-//go:embed migrations/007_change_approval_capabilities.sql
-var changeApprovalCapabilitiesMigration string
-
-//go:embed migrations/008_standing_policies.sql
-var standingPoliciesMigration string
-
-//go:embed migrations/009_workspace_usage_caps.sql
-var workspaceUsageCapsMigration string
-
-//go:embed migrations/010_initial_deployment_corrections.sql
-var initialDeploymentCorrectionsMigration string
-
-//go:embed migrations/011_oauth.sql
-var oauthMigration string
-
-//go:embed migrations/012_workspace_tasks.sql
-var workspaceTasksMigration string
-
-//go:embed migrations/013_agent_pairing.sql
-var agentPairingMigration string
-
-//go:embed migrations/014_billing.sql
-var billingMigration string
-
-//go:embed migrations/015_operator_conversations.sql
-var operatorConversationsMigration string
-
-//go:embed migrations/016_github_connections.sql
-var githubConnectionsMigration string
-
-//go:embed migrations/017_operator_attachments.sql
-var operatorAttachmentsMigration string
-
-//go:embed migrations/019_resource_metering.sql
-var resourceMeteringMigration string
-
-//go:embed migrations/018_workspace_secrets.sql
-var workspaceSecretsMigration string
-
-//go:embed migrations/021_github_app_connections.sql
-var githubAppConnectionsMigration string
-
-//go:embed migrations/020_agent_workspace_defaults.sql
-var agentWorkspaceDefaultsMigration string
-
-//go:embed migrations/022_conversation_titles.sql
-var conversationTitlesMigration string
-
-//go:embed migrations/023_operator_harness.sql
-var operatorHarnessMigration string
-
-//go:embed migrations/024_operator_web.sql
-var operatorWebMigration string
-
-//go:embed migrations/026_acquisition.sql
-var acquisitionMigration string
-
-//go:embed migrations/025_operator_model_options.sql
-var operatorModelOptionsMigration string
-
-//go:embed migrations/027_account_security.sql
-var accountSecurityMigration string
-
-//go:embed migrations/028_vps.sql
-var vpsMigration string
-
-//go:embed migrations/029_account_deletion.sql
-var accountDeletionMigration string
-
-//go:embed migrations/030_operator_run_lookup.sql
-var operatorRunLookupMigration string
-
-//go:embed migrations/031_operator_message_history.sql
-var operatorMessageHistoryMigration string
-
-//go:embed migrations/032_execution_claim_fencing.sql
-var executionClaimFencingMigration string
-
-//go:embed migrations/033_workspace_index_paging.sql
-var workspaceIndexPagingMigration string
-
-//go:embed migrations/034_account_onboarding.sql
-var accountOnboardingMigration string
-
-//go:embed migrations/034_wrens.sql
-var wrensMigration string
-
-//go:embed migrations/035_wren_roster.sql
-var wrenRosterMigration string
-
-//go:embed migrations/036_wren_rooms.sql
-var wrenRoomsMigration string
-
-//go:embed migrations/037_wren_jobs.sql
-var wrenJobsMigration string
-
-//go:embed migrations/038_wren_computers.sql
-var wrenComputersMigration string
-
-//go:embed migrations/039_wren_artifacts.sql
-var wrenArtifactsMigration string
-
-//go:embed migrations/040_wren_responsibilities.sql
-var wrenResponsibilitiesMigration string
-
-//go:embed migrations/041_wren_memory_skills.sql
-var wrenMemorySkillsMigration string
-
-//go:embed migrations/042_wren_harness.sql
-var wrenHarnessMigration string
-
-//go:embed migrations/043_wren_multiplayer.sql
-var wrenMultiplayerMigration string
-
-//go:embed migrations/044_wren_outcomes.sql
-var wrenOutcomesMigration string
-
-//go:embed migrations/045_wren_artifact_library.sql
-var wrenArtifactLibraryMigration string
-
-//go:embed migrations/046_wren_lifecycle.sql
-var wrenLifecycleMigration string
-
-//go:embed migrations/047_wren_extensions.sql
-var wrenExtensionsMigration string
-
-//go:embed migrations/050_wren_computer_checkpoints.sql
-var wrenComputerCheckpointsMigration string
-
-//go:embed migrations/051_wren_job_inputs.sql
-var wrenJobInputsMigration string
-
-//go:embed migrations/052_wren_media.sql
-var wrenMediaMigration string
-
-//go:embed migrations/053_wren_ai_usage.sql
-var wrenAIUsageMigration string
-
-//go:embed migrations/054_wren_projects.sql
-var wrenProjectsMigration string
-
-//go:embed migrations/055_wren_messaging.sql
-var wrenMessagingMigration string
-
-//go:embed migrations/057_wren_app_accounts.sql
-var wrenAppAccountsMigration string
-
-//go:embed migrations/058_room_parallel_work.sql
-var roomParallelWorkMigration string
-
-//go:embed migrations/059_wren_extension_reviews.sql
-var wrenExtensionReviewsMigration string
-
-//go:embed migrations/061_wren_computer_commands.sql
-var wrenComputerCommandsMigration string
-
-//go:embed migrations/065_wren_report_outcomes.sql
-var wrenReportOutcomesMigration string
-
-//go:embed migrations/064_wren_report_policy.sql
-var wrenReportPolicyMigration string
-
-//go:embed migrations/063_wren_blocked_outcomes.sql
-var wrenBlockedOutcomesMigration string
-
-//go:embed migrations/062_wren_room_handoffs.sql
-var wrenRoomHandoffsMigration string
-
-//go:embed migrations/060_wren_computer_operations.sql
-var wrenComputerOperationsMigration string
-
-//go:embed migrations/056_wren_messaging_inbound.sql
-var wrenMessagingInboundMigration string
-
-//go:embed migrations/049_wren_computer_leases.sql
-var wrenComputerLeasesMigration string
-
-//go:embed migrations/048_wren_sharing.sql
-var wrenSharingMigration string
-
-//go:embed migrations/066_conversation_shares.sql
-var conversationSharesMigration string
-
-//go:embed migrations/067_workspace_memory.sql
-var workspaceMemoryMigration string
-
-//go:embed migrations/068_workspace_products.sql
-var workspaceProductsMigration string
-
-//go:embed migrations/069_sandboxes.sql
-var sandboxesMigration string
-
-//go:embed migrations/070_sandbox_activity.sql
-var sandboxActivityMigration string
-
-//go:embed migrations/071_sandbox_workflows.sql
-var sandboxWorkflowsMigration string
-
-//go:embed migrations/072_sandbox_snapshots.sql
-var sandboxSnapshotsMigration string
-
-//go:embed migrations/073_sandbox_mutations.sql
-var sandboxMutationsMigration string
-
-//go:embed migrations/074_ci.sql
-var ciMigration string
-
-//go:embed migrations/075_ci_connect_states.sql
-var ciConnectStatesMigration string
-
-//go:embed migrations/076_ci_runner_retirement.sql
-var ciRunnerRetirementMigration string
-
-//go:embed migrations/077_ci_repository_history.sql
-var ciRepositoryHistoryMigration string
-
-//go:embed migrations/078_sandbox_desktops.sql
-var sandboxDesktopMigration string
-
-//go:embed migrations/079_sandbox_environment.sql
-var sandboxEnvironmentMigration string
-
-//go:embed migrations/089_ci_rate_v2.sql
-var ciRateV2Migration string
-
-//go:embed migrations/092_sandbox_transfers.sql
-var sandboxTransfersMigration string
-
-//go:embed migrations/093_operator_extensions.sql
-var operatorExtensionsMigration string
-
-//go:embed migrations/094_customizations.sql
-var customizationsMigration string
-
-//go:embed migrations/095_agent_customizations.sql
-var agentCustomizationsMigration string
-
-//go:embed migrations/096_super_sandbox_reliability.sql
-var superSandboxReliabilityMigration string
-
-//go:embed migrations/101_personal_api_keys.sql
-var personalAPIKeysMigration string
-
-//go:embed migrations/102_checkout_recovery.sql
-var checkoutRecoveryMigration string
-
-//go:embed migrations/091_sandbox_job_history.sql
-var sandboxJobHistoryMigration string
-
-//go:embed migrations/090_sandbox_compute_tariff.sql
-var sandboxComputeTariffMigration string
-
-//go:embed migrations/088_super_sandboxes.sql
-var superSandboxesMigration string
-
-//go:embed migrations/079_ci_runner_admission_registration.sql
-var ciRunnerAdmissionRegistrationMigration string
-
-//go:embed migrations/080_ci_admission_decisions.sql
-var ciAdmissionDecisionsMigration string
-
-//go:embed migrations/081_ci_runner_lifecycles.sql
-var ciRunnerLifecyclesMigration string
-
-//go:embed migrations/082_ci_provisioning_budget.sql
-var ciProvisioningBudgetMigration string
-
-//go:embed migrations/083_ci_runner_creation_journal.sql
-var ciRunnerCreationJournalMigration string
-
-//go:embed migrations/084_ci_runner_bootstrap_grants.sql
-var ciRunnerBootstrapGrantsMigration string
-
-//go:embed migrations/085_ci_cache.sql
-var ciCacheMigration string
-
-//go:embed migrations/086_ci_job_log_collections.sql
-var ciJobLogCollectionsMigration string
-
-//go:embed migrations/087_ci_job_evidence.sql
-var ciJobEvidenceMigration string
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
 
 var (
 	ErrNotFound      = errors.New("not found")
@@ -371,694 +74,172 @@ func (s *Store) Close() { s.pool.Close() }
 
 func (s *Store) Ready(ctx context.Context) error { return s.pool.Ping(ctx) }
 
+type migrationMode uint8
+
+const (
+	reapply    migrationMode = iota // Legacy idempotent SQL runs on every startup.
+	guardBody                       // Skip already-applied DDL but always attempt the version insert (015, 023).
+	ifMissing                       // Check, then apply and record only when absent.
+	onceStrict                      // As ifMissing, but a competing version insert must fail (088).
+	claimFirst                      // Insert the version before its SQL in the same transaction.
+)
+
+type schemaMigration struct {
+	version, errorPrefix string
+	mode                 migrationMode
+}
+
+// Historical order, not filename order: 026 precedes 025, and both 034 and 079 have two migrations.
+var migrationPlan = [...]schemaMigration{
+	{"001_initial", "apply control-plane migration", reapply},
+	{"002_initial_deployments", "apply initial deployments migration", reapply},
+	{"003_system_m1_prefixes", "apply System m1 prefix migration", reapply},
+	{"004_node_gateway", "apply node gateway migration", reapply},
+	{"005_agent_credential_families", "apply agent credential families migration", reapply},
+	{"006_initial_deployment_retries", "apply initial deployment retries migration", reapply},
+	{"007_change_approval_capabilities", "apply Change approval capabilities migration", reapply},
+	{"008_standing_policies", "apply standing policies migration", reapply},
+	{"009_workspace_usage_caps", "apply workspace usage caps migration", reapply},
+	{"010_initial_deployment_corrections", "apply initial deployment corrections migration", reapply},
+	{"011_oauth", "apply OAuth migration", reapply},
+	{"012_workspace_tasks", "apply workspace tasks migration", reapply},
+	{"013_agent_pairing", "apply agent pairing migration", reapply},
+	{"014_billing", "apply billing migration", reapply},
+	{"015_operator_conversations", "apply operator conversations migration", guardBody}, // Do not restore the old one-active-run index after the inbox migration.
+	{"016_github_connections", "apply GitHub connections migration", reapply},
+	{"017_operator_attachments", "apply operator attachments migration", reapply},
+	{"018_workspace_secrets", "apply workspace secrets migration", reapply},
+	{"019_resource_metering", "apply resource metering", reapply},
+	{"020_agent_workspace_defaults", "apply agent workspace defaults migration", reapply},
+	{"021_github_app_connections", "apply GitHub App connections migration", reapply},
+	{"022_conversation_titles", "apply conversation titles migration", reapply},
+	{"023_operator_harness", "apply operator harness migration", guardBody}, // Do not restore the conversation-wide running index after room parallelism.
+	{"024_operator_web", "apply operator web evidence migration", reapply},
+	{"026_acquisition", "apply acquisition migration", reapply},
+	{"025_operator_model_options", "apply operator model options migration", reapply},
+	{"027_account_security", "apply account security migration", reapply},
+	{"028_vps", "apply VPS migration", reapply},
+	{"029_account_deletion", "apply account deletion migration", reapply},
+	{"030_operator_run_lookup", "apply operator run lookup migration", reapply},
+	{"031_operator_message_history", "apply operator message history migration", reapply},
+	{"032_execution_claim_fencing", "apply execution claim fencing migration", reapply},
+	{"033_workspace_index_paging", "apply workspace index paging migration", reapply},
+	{"034_account_onboarding", "apply account onboarding migration", reapply},
+	{"034_wrens", "apply Wrens migration", reapply},
+	{"035_wren_roster", "apply Wren roster migration", reapply},
+	{"036_wren_rooms", "apply Wren rooms migration", reapply},
+	{"037_wren_jobs", "apply Wren jobs migration", reapply},
+	{"038_wren_computers", "apply Wren computers migration", reapply},
+	{"039_wren_artifacts", "apply Wren artifacts migration", reapply},
+	{"040_wren_responsibilities", "apply Wren responsibilities migration", reapply},
+	{"041_wren_memory_skills", "apply Wren memory and skills migration", reapply},
+	{"042_wren_harness", "apply Wren harness migration", reapply},
+	{"043_wren_multiplayer", "apply Wren multiplayer migration", reapply},
+	{"044_wren_outcomes", "apply Wren outcomes migration", reapply},
+	{"045_wren_artifact_library", "apply Wren artifact library migration", reapply},
+	{"046_wren_lifecycle", "apply Wren lifecycle migration", reapply},
+	{"047_wren_extensions", "apply Wren extensions migration", reapply},
+	{"048_wren_sharing", "apply Wren sharing migration", reapply},
+	{"049_wren_computer_leases", "apply Wren computer leases migration", reapply},
+	{"050_wren_computer_checkpoints", "apply Wren computer checkpoints migration", reapply},
+	{"051_wren_job_inputs", "apply Wren job inputs migration", reapply},
+	{"052_wren_media", "apply Wren media migration", reapply},
+	{"053_wren_ai_usage", "apply Wren AI usage migration", reapply},
+	{"054_wren_projects", "migrate Wren projects", reapply},
+	{"055_wren_messaging", "apply Wren correspondence migration", reapply},
+	{"056_wren_messaging_inbound", "apply Wren messaging inbound migration", reapply},
+	{"057_wren_app_accounts", "apply Wren app accounts migration", reapply},
+	{"058_room_parallel_work", "apply room parallel work migration", reapply},
+	{"059_wren_extension_reviews", "apply extension reviews migration", reapply},
+	{"060_wren_computer_operations", "", reapply},
+	{"061_wren_computer_commands", "", reapply},
+	{"062_wren_room_handoffs", "", reapply},
+	{"063_wren_blocked_outcomes", "", reapply},
+	{"064_wren_report_policy", "", reapply},
+	{"065_wren_report_outcomes", "", reapply},
+	{"066_conversation_shares", "", reapply},
+	{"067_workspace_memory", "", reapply},
+	{"068_workspace_products", "", reapply},
+	{"069_sandboxes", "", reapply},
+	{"070_sandbox_activity", "", reapply},
+	{"071_sandbox_workflows", "", reapply},
+	{"072_sandbox_snapshots", "", reapply},
+	{"073_sandbox_mutations", "", reapply},
+	{"074_ci", "", ifMissing},
+	{"075_ci_connect_states", "", reapply},
+	{"076_ci_runner_retirement", "", ifMissing},
+	{"077_ci_repository_history", "", ifMissing},
+	{"078_sandbox_desktops", "", ifMissing},
+	{"079_sandbox_environment", "", ifMissing},
+	{"079_ci_runner_admission_registration", "", ifMissing},
+	{"080_ci_admission_decisions", "", ifMissing},
+	{"081_ci_runner_lifecycles", "", ifMissing},
+	{"082_ci_provisioning_budget", "", ifMissing},
+	{"083_ci_runner_creation_journal", "", ifMissing},
+	{"084_ci_runner_bootstrap_grants", "", ifMissing},
+	{"085_ci_cache", "", ifMissing},
+	{"086_ci_job_log_collections", "", ifMissing},
+	{"087_ci_job_evidence", "", ifMissing},
+	{"088_super_sandboxes", "", onceStrict},
+	{"089_ci_rate_v2", "apply 089_ci_rate_v2", claimFirst},
+	{"090_sandbox_compute_tariff", "apply 090_sandbox_compute_tariff", claimFirst},
+	{"091_sandbox_job_history", "apply 091_sandbox_job_history", claimFirst},
+	{"092_sandbox_transfers", "apply 092_sandbox_transfers", claimFirst},
+	{"093_operator_extensions", "apply 093_operator_extensions", claimFirst},
+	{"094_customizations", "apply 094_customizations", claimFirst},
+	{"095_agent_customizations", "apply 095_agent_customizations", claimFirst},
+	{"096_super_sandbox_reliability", "apply 096_super_sandbox_reliability", claimFirst},
+	{"101_personal_api_keys", "apply 101_personal_api_keys", claimFirst},
+	{"102_checkout_recovery", "apply 102_checkout_recovery", claimFirst},
+	{"103_acquisition_landing_paths", "apply 103_acquisition_landing_paths", claimFirst},
+}
+
 func (s *Store) Migrate(ctx context.Context) error {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, initialMigration); err != nil {
-		return fmt.Errorf("apply control-plane migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('001_initial') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, initialDeploymentsMigration); err != nil {
-		return fmt.Errorf("apply initial deployments migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('002_initial_deployments') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, systemM1PrefixesMigration); err != nil {
-		return fmt.Errorf("apply System m1 prefix migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('003_system_m1_prefixes') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, nodeGatewayMigration); err != nil {
-		return fmt.Errorf("apply node gateway migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('004_node_gateway') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, agentCredentialFamiliesMigration); err != nil {
-		return fmt.Errorf("apply agent credential families migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('005_agent_credential_families') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, initialDeploymentRetriesMigration); err != nil {
-		return fmt.Errorf("apply initial deployment retries migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('006_initial_deployment_retries') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, changeApprovalCapabilitiesMigration); err != nil {
-		return fmt.Errorf("apply Change approval capabilities migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('007_change_approval_capabilities') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, standingPoliciesMigration); err != nil {
-		return fmt.Errorf("apply standing policies migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('008_standing_policies') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, workspaceUsageCapsMigration); err != nil {
-		return fmt.Errorf("apply workspace usage caps migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('009_workspace_usage_caps') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, initialDeploymentCorrectionsMigration); err != nil {
-		return fmt.Errorf("apply initial deployment corrections migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('010_initial_deployment_corrections') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, oauthMigration); err != nil {
-		return fmt.Errorf("apply OAuth migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('011_oauth') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, workspaceTasksMigration); err != nil {
-		return fmt.Errorf("apply workspace tasks migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('012_workspace_tasks') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, agentPairingMigration); err != nil {
-		return fmt.Errorf("apply agent pairing migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('013_agent_pairing') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, billingMigration); err != nil {
-		return fmt.Errorf("apply billing migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('014_billing') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	var conversationsApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='015_operator_conversations')`).Scan(&conversationsApplied); err != nil {
-		return err
-	}
-	// Do not recreate the old one-active-run index after the inbox migration.
-	if !conversationsApplied {
-		if _, err := tx.Exec(ctx, operatorConversationsMigration); err != nil {
-			return fmt.Errorf("apply operator conversations migration: %w", err)
+	for _, m := range migrationPlan {
+		applied := false
+		switch m.mode {
+		case guardBody, ifMissing, onceStrict:
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version=$1)`, m.version).Scan(&applied); err != nil {
+				return err
+			}
+			if applied && m.mode != guardBody {
+				continue
+			}
+		case claimFirst:
+			var inserted string
+			err := tx.QueryRow(ctx, `INSERT INTO schema_migrations(version) VALUES($1) ON CONFLICT DO NOTHING RETURNING version`, m.version).Scan(&inserted)
+			if errors.Is(err, pgx.ErrNoRows) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
 		}
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('015_operator_conversations') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, githubConnectionsMigration); err != nil {
-		return fmt.Errorf("apply GitHub connections migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('016_github_connections') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, operatorAttachmentsMigration); err != nil {
-		return fmt.Errorf("apply operator attachments migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('017_operator_attachments') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, workspaceSecretsMigration); err != nil {
-		return fmt.Errorf("apply workspace secrets migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('018_workspace_secrets') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, resourceMeteringMigration); err != nil {
-		return fmt.Errorf("apply resource metering: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('019_resource_metering') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, agentWorkspaceDefaultsMigration); err != nil {
-		return fmt.Errorf("apply agent workspace defaults migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('020_agent_workspace_defaults') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, githubAppConnectionsMigration); err != nil {
-		return fmt.Errorf("apply GitHub App connections migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('021_github_app_connections') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, conversationTitlesMigration); err != nil {
-		return fmt.Errorf("apply conversation titles migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('022_conversation_titles') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	var harnessApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='023_operator_harness')`).Scan(&harnessApplied); err != nil {
-		return err
-	}
-	// Do not recreate the conversation-wide running index after room parallelism.
-	if !harnessApplied {
-		if _, err := tx.Exec(ctx, operatorHarnessMigration); err != nil {
-			return fmt.Errorf("apply operator harness migration: %w", err)
+		if !applied {
+			raw, err := migrationFiles.ReadFile("migrations/" + m.version + ".sql")
+			if err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, string(raw)); err != nil {
+				if m.errorPrefix != "" {
+					return fmt.Errorf("%s: %w", m.errorPrefix, err)
+				}
+				return err
+			}
 		}
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('023_operator_harness') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, operatorWebMigration); err != nil {
-		return fmt.Errorf("apply operator web evidence migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('024_operator_web') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, acquisitionMigration); err != nil {
-		return fmt.Errorf("apply acquisition migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('026_acquisition') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, operatorModelOptionsMigration); err != nil {
-		return fmt.Errorf("apply operator model options migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('025_operator_model_options') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, accountSecurityMigration); err != nil {
-		return fmt.Errorf("apply account security migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('027_account_security') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, vpsMigration); err != nil {
-		return fmt.Errorf("apply VPS migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('028_vps') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, accountDeletionMigration); err != nil {
-		return fmt.Errorf("apply account deletion migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('029_account_deletion') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, operatorRunLookupMigration); err != nil {
-		return fmt.Errorf("apply operator run lookup migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('030_operator_run_lookup') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, operatorMessageHistoryMigration); err != nil {
-		return fmt.Errorf("apply operator message history migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('031_operator_message_history') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, executionClaimFencingMigration); err != nil {
-		return fmt.Errorf("apply execution claim fencing migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('032_execution_claim_fencing') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, workspaceIndexPagingMigration); err != nil {
-		return fmt.Errorf("apply workspace index paging migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('033_workspace_index_paging') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, accountOnboardingMigration); err != nil {
-		return fmt.Errorf("apply account onboarding migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('034_account_onboarding') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, wrensMigration); err != nil {
-		return fmt.Errorf("apply Wrens migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('034_wrens') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, wrenRosterMigration); err != nil {
-		return fmt.Errorf("apply Wren roster migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('035_wren_roster') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, wrenRoomsMigration); err != nil {
-		return fmt.Errorf("apply Wren rooms migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('036_wren_rooms') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenJobsMigration); err != nil {
-		return fmt.Errorf("apply Wren jobs migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('037_wren_jobs') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, wrenComputersMigration); err != nil {
-		return fmt.Errorf("apply Wren computers migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('038_wren_computers') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, wrenArtifactsMigration); err != nil {
-		return fmt.Errorf("apply Wren artifacts migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('039_wren_artifacts') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, wrenResponsibilitiesMigration); err != nil {
-		return fmt.Errorf("apply Wren responsibilities migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('040_wren_responsibilities') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, wrenMemorySkillsMigration); err != nil {
-		return fmt.Errorf("apply Wren memory and skills migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('041_wren_memory_skills') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, wrenHarnessMigration); err != nil {
-		return fmt.Errorf("apply Wren harness migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('042_wren_harness') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenMultiplayerMigration); err != nil {
-		return fmt.Errorf("apply Wren multiplayer migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('043_wren_multiplayer') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenOutcomesMigration); err != nil {
-		return fmt.Errorf("apply Wren outcomes migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('044_wren_outcomes') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenArtifactLibraryMigration); err != nil {
-		return fmt.Errorf("apply Wren artifact library migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('045_wren_artifact_library') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenLifecycleMigration); err != nil {
-		return fmt.Errorf("apply Wren lifecycle migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('046_wren_lifecycle') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenExtensionsMigration); err != nil {
-		return fmt.Errorf("apply Wren extensions migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('047_wren_extensions') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenSharingMigration); err != nil {
-		return fmt.Errorf("apply Wren sharing migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('048_wren_sharing') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenComputerLeasesMigration); err != nil {
-		return fmt.Errorf("apply Wren computer leases migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('049_wren_computer_leases') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenComputerCheckpointsMigration); err != nil {
-		return fmt.Errorf("apply Wren computer checkpoints migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('050_wren_computer_checkpoints') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, wrenJobInputsMigration); err != nil {
-		return fmt.Errorf("apply Wren job inputs migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('051_wren_job_inputs') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, wrenMediaMigration); err != nil {
-		return fmt.Errorf("apply Wren media migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('052_wren_media') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, wrenAIUsageMigration); err != nil {
-		return fmt.Errorf("apply Wren AI usage migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('053_wren_ai_usage') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, wrenProjectsMigration); err != nil {
-		return fmt.Errorf("migrate Wren projects: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version)VALUES('054_wren_projects')ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenMessagingMigration); err != nil {
-		return fmt.Errorf("apply Wren correspondence migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('055_wren_messaging') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenMessagingInboundMigration); err != nil {
-		return fmt.Errorf("apply Wren messaging inbound migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('056_wren_messaging_inbound') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-
-	if _, err := tx.Exec(ctx, wrenAppAccountsMigration); err != nil {
-		return fmt.Errorf("apply Wren app accounts migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('057_wren_app_accounts') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, roomParallelWorkMigration); err != nil {
-		return fmt.Errorf("apply room parallel work migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('058_room_parallel_work') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenExtensionReviewsMigration); err != nil {
-		return fmt.Errorf("apply extension reviews migration: %w", err)
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('059_wren_extension_reviews') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenComputerOperationsMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('060_wren_computer_operations') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenComputerCommandsMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('061_wren_computer_commands') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenRoomHandoffsMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('062_wren_room_handoffs') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenBlockedOutcomesMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('063_wren_blocked_outcomes') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenReportPolicyMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('064_wren_report_policy') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, wrenReportOutcomesMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('065_wren_report_outcomes') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, conversationSharesMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('066_conversation_shares') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, workspaceMemoryMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('067_workspace_memory') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, workspaceProductsMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('068_workspace_products') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, sandboxesMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('069_sandboxes') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, sandboxActivityMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('070_sandbox_activity') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, sandboxWorkflowsMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('071_sandbox_workflows') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, sandboxSnapshotsMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('072_sandbox_snapshots') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, sandboxMutationsMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('073_sandbox_mutations') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	var ciApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='074_ci')`).Scan(&ciApplied); err != nil {
-		return err
-	}
-	if !ciApplied {
-		if _, err := tx.Exec(ctx, ciMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('074_ci') ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
-	if _, err := tx.Exec(ctx, ciConnectStatesMigration); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('075_ci_connect_states') ON CONFLICT DO NOTHING`); err != nil {
-		return err
-	}
-	var ciRetirementApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='076_ci_runner_retirement')`).Scan(&ciRetirementApplied); err != nil {
-		return err
-	}
-	if !ciRetirementApplied {
-		if _, err := tx.Exec(ctx, ciRunnerRetirementMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('076_ci_runner_retirement') ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
-	var ciRepoHistoryApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='077_ci_repository_history')`).Scan(&ciRepoHistoryApplied); err != nil {
-		return err
-	}
-	if !ciRepoHistoryApplied {
-		if _, err := tx.Exec(ctx, ciRepositoryHistoryMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('077_ci_repository_history') ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
-	var desktopApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='078_sandbox_desktops')`).Scan(&desktopApplied); err != nil {
-		return err
-	}
-	if !desktopApplied {
-		if _, err := tx.Exec(ctx, sandboxDesktopMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('078_sandbox_desktops') ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
-	var environmentApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='079_sandbox_environment')`).Scan(&environmentApplied); err != nil {
-		return err
-	}
-	if !environmentApplied {
-		if _, err := tx.Exec(ctx, sandboxEnvironmentMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('079_sandbox_environment') ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
-	var admissionRegistrationApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='079_ci_runner_admission_registration')`).Scan(&admissionRegistrationApplied); err != nil {
-		return err
-	}
-	if !admissionRegistrationApplied {
-		if _, err := tx.Exec(ctx, ciRunnerAdmissionRegistrationMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('079_ci_runner_admission_registration') ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
-	var admissionDecisionsApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='080_ci_admission_decisions')`).Scan(&admissionDecisionsApplied); err != nil {
-		return err
-	}
-	if !admissionDecisionsApplied {
-		if _, err := tx.Exec(ctx, ciAdmissionDecisionsMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('080_ci_admission_decisions') ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
-	var runnerLifecyclesApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='081_ci_runner_lifecycles')`).Scan(&runnerLifecyclesApplied); err != nil {
-		return err
-	}
-	if !runnerLifecyclesApplied {
-		if _, err := tx.Exec(ctx, ciRunnerLifecyclesMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('081_ci_runner_lifecycles') ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
-	var provisioningBudgetApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='082_ci_provisioning_budget')`).Scan(&provisioningBudgetApplied); err != nil {
-		return err
-	}
-	if !provisioningBudgetApplied {
-		if _, err := tx.Exec(ctx, ciProvisioningBudgetMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('082_ci_provisioning_budget') ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
-	var creationJournalApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='083_ci_runner_creation_journal')`).Scan(&creationJournalApplied); err != nil {
-		return err
-	}
-	if !creationJournalApplied {
-		if _, err := tx.Exec(ctx, ciRunnerCreationJournalMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('083_ci_runner_creation_journal') ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
-	var bootstrapGrantsApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='084_ci_runner_bootstrap_grants')`).Scan(&bootstrapGrantsApplied); err != nil {
-		return err
-	}
-	if !bootstrapGrantsApplied {
-		if _, err := tx.Exec(ctx, ciRunnerBootstrapGrantsMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('084_ci_runner_bootstrap_grants') ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
-	var ciCacheApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='085_ci_cache')`).Scan(&ciCacheApplied); err != nil {
-		return err
-	}
-	if !ciCacheApplied {
-		if _, err := tx.Exec(ctx, ciCacheMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('085_ci_cache') ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
-	var ciJobLogCollectionsApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='086_ci_job_log_collections')`).Scan(&ciJobLogCollectionsApplied); err != nil {
-		return err
-	}
-	if !ciJobLogCollectionsApplied {
-		if _, err := tx.Exec(ctx, ciJobLogCollectionsMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('086_ci_job_log_collections') ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
-	var ciJobEvidenceApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='087_ci_job_evidence')`).Scan(&ciJobEvidenceApplied); err != nil {
-		return err
-	}
-	if !ciJobEvidenceApplied {
-		if _, err := tx.Exec(ctx, ciJobEvidenceMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('087_ci_job_evidence') ON CONFLICT DO NOTHING`); err != nil {
-			return err
-		}
-	}
-	var superSandboxesApplied bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM schema_migrations WHERE version='088_super_sandboxes')`).Scan(&superSandboxesApplied); err != nil {
-		return err
-	}
-	if !superSandboxesApplied {
-		if _, err := tx.Exec(ctx, superSandboxesMigration); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `INSERT INTO schema_migrations(version) VALUES ('088_super_sandboxes')`); err != nil {
-			return err
-		}
-	}
-	for _, migration := range []struct{ version, sql string }{
-		{"089_ci_rate_v2", ciRateV2Migration},
-		{"090_sandbox_compute_tariff", sandboxComputeTariffMigration},
-		{"091_sandbox_job_history", sandboxJobHistoryMigration},
-		{"092_sandbox_transfers", sandboxTransfersMigration},
-		{"093_operator_extensions", operatorExtensionsMigration},
-		{"094_customizations", customizationsMigration},
-		{"095_agent_customizations", agentCustomizationsMigration},
-		{"096_super_sandbox_reliability", superSandboxReliabilityMigration},
-		{"101_personal_api_keys", personalAPIKeysMigration},
-		{"102_checkout_recovery", checkoutRecoveryMigration},
-	} {
-		var inserted string
-		err := tx.QueryRow(ctx, `INSERT INTO schema_migrations(version) VALUES($1) ON CONFLICT DO NOTHING RETURNING version`, migration.version).Scan(&inserted)
-		if errors.Is(err, pgx.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, migration.sql); err != nil {
-			return fmt.Errorf("apply %s: %w", migration.version, err)
+		if m.mode != claimFirst {
+			query := `INSERT INTO schema_migrations(version) VALUES($1)`
+			if m.mode != onceStrict {
+				query += " ON CONFLICT DO NOTHING"
+			}
+			if _, err := tx.Exec(ctx, query, m.version); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit(ctx)
@@ -1192,11 +373,15 @@ func (s *Store) ResolveHuman(ctx context.Context, token string) (Principal, erro
 	var p Principal
 	var account Account
 	var sessionID string
-	err := s.pool.QueryRow(ctx, `SELECT a.id,a.email,a.created_at,hs.id FROM human_sessions hs JOIN accounts a ON a.id=hs.account_id WHERE hs.token_hash=$1 AND hs.revoked_at IS NULL AND hs.expires_at>$2 AND a.disabled_at IS NULL AND a.email_verified_at IS NOT NULL AND hs.auth_version=a.auth_version AND (hs.mfa_verified_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM account_totp t WHERE t.account_id=a.id AND t.enabled_at IS NOT NULL))`, secretHash(token), s.now()).Scan(&account.ID, &account.Email, &account.CreatedAt, &sessionID)
+	var lastSeen time.Time
+	err := s.pool.QueryRow(ctx, `SELECT a.id,a.email,a.created_at,hs.id,hs.last_seen_at FROM human_sessions hs JOIN accounts a ON a.id=hs.account_id WHERE hs.token_hash=$1 AND hs.revoked_at IS NULL AND hs.expires_at>$2 AND a.disabled_at IS NULL AND a.email_verified_at IS NOT NULL AND hs.auth_version=a.auth_version AND (hs.mfa_verified_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM account_totp t WHERE t.account_id=a.id AND t.enabled_at IS NOT NULL))`, secretHash(token), s.now()).Scan(&account.ID, &account.Email, &account.CreatedAt, &sessionID, &lastSeen)
 	if err != nil {
 		return p, ErrUnauthorized
 	}
-	_, _ = s.pool.Exec(ctx, `UPDATE human_sessions SET last_seen_at=$1 WHERE id=$2 AND last_seen_at<$3`, s.now(), sessionID, s.now().Add(-time.Minute))
+	now, cutoff := s.now(), s.now().Add(-time.Minute)
+	if lastSeen.Before(cutoff) {
+		_, _ = s.pool.Exec(ctx, `UPDATE human_sessions SET last_seen_at=$1 WHERE id=$2 AND last_seen_at<$3`, now, sessionID, cutoff)
+	}
 	p.Account = &account
 	p.Actor = sdk.ActorRef{Kind: "human", ID: account.ID, SessionID: sessionID, DisplayName: account.Email}
 	return p, nil

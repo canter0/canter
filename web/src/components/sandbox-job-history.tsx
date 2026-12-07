@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { CanterAPIError, canterFetch } from "@/lib/canter-api";
 import { formatBytes } from "@/lib/sandboxes";
+import { sandboxLogBytes } from "@/lib/sandbox-client";
 import styles from "./workspace.module.css";
 import consoleStyles from "./sandbox-console.module.css";
 
@@ -72,15 +73,14 @@ export function SandboxJobHistory({ base, workspaceId, sandboxId, owner, selecte
         const first = await canterFetch<Output>(endpoint, { signal });
         const limit = first.job.retainedBytes;
         const decoder = new TextDecoder();
-        const bytes = (value: string) => Uint8Array.from(atob(value), char => char.charCodeAt(0));
-        let text = decoder.decode(bytes(first.dataBase64), { stream: true });
+        let text = decoder.decode(sandboxLogBytes(first.dataBase64), { stream: true });
         for (let offset = first.nextOffset; offset < limit;) {
           const chunk = await canterFetch<Output>(`${endpoint}?offset=${offset}`, { signal });
           if (chunk.nextOffset <= offset || chunk.job.outputState === "expired") {
             setLoaded({ job: chunk.job, text: "" });
             return;
           }
-          text += decoder.decode(bytes(chunk.dataBase64), { stream: true });
+          text += decoder.decode(sandboxLogBytes(chunk.dataBase64), { stream: true });
           offset = chunk.nextOffset;
         }
         if (!signal.aborted) {

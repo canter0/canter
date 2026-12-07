@@ -8,7 +8,7 @@
 }
 
 .trigger,
-.pricing {
+.navLink {
   color: #5d6258;
   transition: color 160ms, background-color 160ms;
 }
@@ -25,7 +25,7 @@
 
 .trigger:hover, .trigger[aria-expanded="true"] { background: #e5efd8; color: #25471e; }
 .trigger[aria-expanded="true"] .caret { transform: rotate(180deg); }
-.pricing:hover { color: #11180e; }
+.navLink:hover { color: #11180e; }
 .mobileTrigger, .mobileLinks { display: none; }
 
 .panel {
@@ -123,7 +123,7 @@
 
 @media (max-width: 680px) {
   .navigation { position: static; margin-inline-start: auto; }
-  .trigger, .pricing { display: none; }
+  .trigger, .navLink { display: none; }
   .mobileTrigger {
     display: grid;
     width: 40px;
@@ -150,5 +150,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .trigger, .pricing, .choice, .detailLink { transition: none; }
+  .trigger, .navLink, .choice, .detailLink { transition: none; }
 }

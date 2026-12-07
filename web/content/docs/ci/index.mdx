@@ -1,0 +1,30 @@
+---
+title: CI Runners
+description: Managed GitHub Actions runners in a personal-repository pilot.
+---
+
+Canter CI is available in a personal-repository pilot. Keep your existing GitHub Actions workflows and change the runner label only for the jobs you want to try on Canter.
+
+| Runner | vCPUs | RAM | Per paid minute | GitHub-hosted equivalent |
+| --- | --- | --- | --- | --- |
+| Standard | 2 | 8 GiB | $0.002 | $0.006 |
+| Large | 4 | 16 GiB | $0.004 | $0.012 |
+
+## The shape of it
+
+- **[Setup](/docs/ci/setup)** — a workspace owner connects GitHub for a personal test repository; labels appear in the CI workspace.
+- **[Runners](/docs/ci/runners)** — sizes, labels, billing semantics, and honest trade-offs.
+
+## Programmatic access
+
+Inspect pool status and jobs without opening a browser:
+
+```sh
+canter ci status  --workspace WORKSPACE --env-file .canter/agent.env
+canter ci inspect --workspace WORKSPACE --job JOB --env-file .canter/agent.env
+```
+
+```go
+status, err := client.InspectCI(ctx, token, workspace)
+job, err := client.InspectCIJob(ctx, token, workspace, jobID)
+```

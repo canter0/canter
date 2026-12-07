@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -15,6 +14,7 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -58,16 +58,10 @@ func sandboxTransferCommand(direction string, args []string) error {
 	}
 	switch direction {
 	case "transfer", "cancel-transfer":
-		var record sdk.SandboxTransfer
 		if direction == "transfer" {
-			record, err = client.Transfer(ctx, *id, *resume)
-		} else {
-			record, err = client.CancelTransfer(ctx, *id, *resume)
+			return printResult(client.Transfer(ctx, *id, *resume))
 		}
-		if err != nil {
-			return err
-		}
-		return sandboxPrintJSON(record)
+		return printResult(client.CancelTransfer(ctx, *id, *resume))
 	}
 	limits, err := client.TransferLimits(ctx, *id)
 	if err != nil {
@@ -100,7 +94,7 @@ func sandboxTransferCommand(direction string, args []string) error {
 			return errors.New("resume requires the original source, destination and flags")
 		}
 		if record.State == "complete" {
-			return sandboxPrintJSON(record)
+			return printJSON(record)
 		}
 		if record.State != "planned" {
 			return fmt.Errorf("transfer %s is %s", record.ID, record.State)
@@ -124,11 +118,11 @@ func sandboxTransferCommand(direction string, args []string) error {
 			if err != nil {
 				return err
 			}
-		} else if !sameTransferSources(request.Entries, record.Entries) {
+		} else if !slices.Equal(request.Entries, record.Entries) {
 			return errTransferSourceChanged
 		}
 		if *dry {
-			return sandboxPrintJSON(record)
+			return printJSON(record)
 		}
 		showTransferPlan(record, absolute)
 		if len(record.Collisions) > 0 {
@@ -165,7 +159,7 @@ func sandboxTransferCommand(direction string, args []string) error {
 						record.Collisions = append(record.Collisions, i)
 					}
 				}
-				return sandboxPrintJSON(record)
+				return printJSON(record)
 			}
 			if record.State == "complete" {
 				if root == nil {
@@ -175,7 +169,7 @@ func sandboxTransferCommand(direction string, args []string) error {
 					}
 					empty.Close()
 				}
-				return sandboxPrintJSON(record)
+				return printJSON(record)
 			}
 			record, err = client.BindTransferDestination(ctx, *id, record.ID, binding, versions)
 			if err != nil {
@@ -199,7 +193,7 @@ func sandboxTransferCommand(direction string, args []string) error {
 	defer stop()
 	latest, receiptErr := client.Transfer(resultCtx, *id, record.ID)
 	if receiptErr == nil {
-		_ = sandboxPrintJSON(latest)
+		_ = printJSON(latest)
 	}
 	if err != nil {
 		return fmt.Errorf("transfer %s interrupted; completed files remain in place: %w", record.ID, err)
@@ -390,7 +384,7 @@ func localTransferManifest(ctx context.Context, root *os.Root, limits sdk.Sandbo
 		}
 	}
 	isGit := exec.CommandContext(ctx, "git", "-C", root.Name(), "rev-parse", "--show-toplevel").Run() == nil
-	trackedOrUnignored := map[string]bool{}
+	var gitPaths []string
 	if isGit {
 		cmd := exec.CommandContext(ctx, "git", "-C", root.Name(), "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", ".")
 		pipe, err := cmd.StdoutPipe()
@@ -410,10 +404,9 @@ func localTransferManifest(ctx context.Context, root *os.Root, limits sdk.Sandbo
 		if err = cmd.Wait(); err != nil {
 			return manifest, err
 		}
-		for name := range bytes.SplitSeq(raw, []byte{0}) {
-			if len(name) > 0 {
-				trackedOrUnignored[string(name)] = true
-			}
+		if len(raw) != 0 {
+			gitPaths = strings.Split(strings.TrimSuffix(string(raw), "\x00"), "\x00")
+			slices.Sort(gitPaths)
 		}
 	}
 	var ignore []string
@@ -456,24 +449,23 @@ func localTransferManifest(ctx context.Context, root *os.Root, limits sdk.Sandbo
 			reason = "platform or Git metadata"
 		case !includeSensitive && sdk.SandboxTransferSensitiveName(d.Name()):
 			reason = "sensitive filename"
-		case isGit && !d.IsDir() && !trackedOrUnignored[name]:
-			reason = "ignored by Git"
-		case isGit && d.IsDir():
-			// A tracked submodule is recorded as a single Git path.
-			if trackedOrUnignored[name] {
-				reason = "Git submodule"
-			} else {
-				check := exec.CommandContext(ctx, "git", "-C", root.Name(), "check-ignore", "-q", "--", name+"/")
-				if check.Run() == nil {
-					// Git ignore applies only to untracked paths. A forced
-					// tracked file beneath an ignored directory still ships.
-					prefix := name + "/"
+		case isGit:
+			_, listed := slices.BinarySearch(gitPaths, name)
+			switch {
+			case !d.IsDir():
+				if !listed {
 					reason = "ignored by Git"
-					for filepath := range trackedOrUnignored {
-						if strings.HasPrefix(filepath, prefix) {
-							reason = ""
-							break
-						}
+				}
+			case listed:
+				// A tracked submodule is recorded as a single Git path.
+				reason = "Git submodule"
+			default:
+				// A selected descendant keeps the directory, even when it was force-added under an ignore rule.
+				prefix := name + "/"
+				i, _ := slices.BinarySearch(gitPaths, prefix)
+				if i == len(gitPaths) || !strings.HasPrefix(gitPaths[i], prefix) {
+					if exec.CommandContext(ctx, "git", "-C", root.Name(), "check-ignore", "-q", "--", prefix).Run() == nil {
+						reason = "ignored by Git"
 					}
 				}
 			}
@@ -529,18 +521,6 @@ func localTransferManifest(ctx context.Context, root *os.Root, limits sdk.Sandbo
 		return nil
 	})
 	return manifest, err
-}
-
-func sameTransferSources(a, b []sdk.SandboxTransferEntry) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for index := range a {
-		if a[index] != b[index] {
-			return false
-		}
-	}
-	return true
 }
 
 func pushSandboxTree(ctx context.Context, client *remote.SandboxClient, root *os.Root, plan sdk.SandboxTransfer, chunkSize int) error {

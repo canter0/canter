@@ -1,0 +1,22 @@
+---
+title: Super Sandboxes
+description: Fan independent tasks out across sandbox workers and inspect each outcome.
+---
+
+Super Sandboxes run a **batch** of independent tasks across multiple sandbox workers — the surface for parallelism.
+
+## How it works
+
+1. Describe the batch: the tasks, the worker size, and the concurrency.
+2. Canter distributes tasks across workers. Each task runs independently in its own sandbox.
+3. Inspect outcomes per task — which worker ran it, how it finished, and its logs. Every task carries its job ID, so you can open the exact worker execution rather than a merged blob.
+
+## When to use it
+
+- Test-matrix fan-out: the same suite across versions or configurations.
+- Batch transformations: codegen, migrations, analysis across many repositories or inputs.
+- Any workload where tasks are independent — there is no shared mutable state between workers, by design.
+
+<Callout title="Cost behavior is per-worker awake time">
+Each worker bills like an ordinary sandbox: per minute, only while awake. A batch that finishes fast bills fast — parallelism costs wall-clock time, not extra compute.
+</Callout>

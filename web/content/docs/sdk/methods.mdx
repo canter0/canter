@@ -1,0 +1,51 @@
+---
+title: Methods
+description: The canter-sdk-go client method surface.
+---
+
+## Authentication & identity
+
+| Method | Purpose |
+| --- | --- |
+| `BeginDeviceAuthorization(ctx, BeginInput)` | Start the device flow; returns user code, verification URI, and the sensitive device code |
+| `PollDevice(ctx, authorization, instance)` | Poll for human approval; returns the token pair |
+| `ExchangeDevice(ctx, code, instance)` | Exchange a device code for tokens |
+| `Refresh(ctx, refreshToken, instance)` | Rotate; the old refresh token dies on success — persist atomically |
+| `WhoAmI(ctx, token)` | The installation's identity |
+| `Me(ctx, token)` | The owning account's identity |
+
+The `instance` argument identifies your process in audit history — use a stable per-process value.
+
+## Bootstrap & inspection
+
+| Method | Purpose |
+| --- | --- |
+| `Bootstrap(ctx, token)` | The typed bootstrap document — workspace, Systems, Change index, authority |
+| `BootstrapDocument(ctx, token)` | The raw document as `json.RawMessage` |
+| `InspectSystem(ctx, token, workspace, system)` | Live System state — services, replicas, capacity, health |
+| `InspectChange(ctx, token, workspace, system, change)` | One Change with its durable execution state |
+| `ListSandboxes(ctx, token, workspace)` | Sandboxes in the workspace |
+| `InspectCI(ctx, token, workspace)` | CI pool status and recent jobs |
+| `InspectCIJob(ctx, token, workspace, job)` | A single CI job in detail |
+
+## Changes — the write path
+
+| Method | Purpose |
+| --- | --- |
+| `DraftChange(ctx, token, workspace, system, ChangeRequest)` | Draft an immutable Change; nothing applies |
+| `ApplyUnderPolicy(ctx, token, workspace, system, change, digest)` | Apply iff the exact digest matches an active Standing Policy — miss means nothing happens |
+| `RequestApproval(ctx, token, workspace, system, change, digest)` | Create the single-use, ten-minute human review link |
+
+The `digest` parameter is the safety mechanism: you can only apply or request approval for the exact immutable content you inspected. If the Change mutated server-side, the digest won't match and the call fails closed.
+
+## MCP passthrough
+
+```go
+resp, err := client.MCP(ctx, token, method, params)
+```
+
+Calls the MCP endpoint directly for capability methods without typed wrappers yet. `client.MCPURL()` returns the derived endpoint URL; `client.BaseURL()` the control-plane base.
+
+## Errors
+
+API errors are returned as `*canter.APIError` with the server's stable error code — match on the code, not the message text.

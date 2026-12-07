@@ -1,9 +1,10 @@
 import type { WorkspaceIconName } from "@/components/workspace-icon";
+import type { AcquisitionLandingPath } from "./acquisition";
 import { dashboardRequestPrompts } from "./dashboard-request-prompts";
 
 type ProductSection = { title: string; description: string };
 type PublicProduct = {
-  path: string;
+  path: AcquisitionLandingPath;
   label: string;
   menuDescription: string;
   icon: WorkspaceIconName;

@@ -1,0 +1,30 @@
+---
+title: Units & billing
+description: How Canter meters compute — per-unit rates, per-minute billing, and awake-time semantics.
+---
+
+Canter's compute pricing is one idea applied to three products: you pay for **units** of capacity, metered per minute, only while the resource is actually consuming them.
+
+## The unit
+
+Units = **max(vCPUs, GiB RAM)** of the size you pick. A 2 vCPU / 4 GiB shape is 4 units; a 4 vCPU / 16 GiB shape is 16 units.
+
+## Rates
+
+| Product | Rate | Metered |
+| --- | --- | --- |
+| Sandboxes | $2.50–$3.00 per unit per 720 awake hours | Per minute, only while awake |
+| VPS hosting | $3 per unit per month | Flat monthly |
+| CI runners | $0.002/min (2×8), $0.004/min (4×16) | Per paid minute of job execution |
+
+## Worked examples
+
+**Sandbox, 2 vCPU / 4 GiB (4 units), 500 awake hours/month:** 4 × $2.50–$3.00 × 500/720 = **$6.94–$8.33**. At 120 awake hours: $1.67–$2.00. Sleeping sandboxes bill no compute — retained storage is separate.
+
+**VPS, 2 vCPU / 4 GiB (4 units):** 4 × $3 = **$12/month** flat.
+
+**CI, 20,000 paid minutes on 2 vCPU / 8 GiB:** 20,000 × $0.002 = **$40** at Canter's default rate, versus $120 at GitHub's published rate.
+
+<Callout title="Same arithmetic, public">
+The [infrastructure pricing](/pricing/infra) page, the [sandbox cost](/sandboxes/cost) breakdown, and the [comparison pages](/compare/e2b) all compute from the same rate tables the control plane bills against — the numbers you read are the numbers you pay. Storage, transfer, plan fees, and taxes are separate everywhere.
+</Callout>

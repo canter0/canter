@@ -1,0 +1,37 @@
+---
+title: Setup
+description: Connect GitHub, copy the runner label, point a job at it.
+---
+
+## 1. Connect GitHub
+
+In a CI-enabled Canter workspace, a workspace owner connects a personal GitHub installation for the repositories they want to test. Use a test repository first. Organization installations are not part of the current pilot.
+
+## 2. Copy the runner label
+
+The CI workspace lists pool status and the labels for each available runner size.
+
+## 3. Point jobs at the label
+
+```yaml
+jobs:
+  test:
+    runs-on: canter-2vcpu-ubuntu-2404
+    timeout-minutes: 5
+    steps:
+      - run: uname -s
+```
+
+Move jobs selectively — there is no all-or-nothing migration. Jobs you don't touch keep running on GitHub-hosted runners.
+
+## 4. Watch jobs run
+
+Recent jobs appear in the CI workspace with results, each linking back to the job in GitHub. Or inspect from the terminal:
+
+```sh
+canter ci status --workspace WORKSPACE --env-file .canter/agent.env
+```
+
+<Callout type="warn" title="Check tool expectations first">
+Canter runners are plain Linux machines. Before moving a job, confirm the runner environment has what its steps expect — or install tools in the workflow itself, as you already do for GitHub-hosted runners.
+</Callout>

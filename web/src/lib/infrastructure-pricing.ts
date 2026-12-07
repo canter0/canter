@@ -17,10 +17,10 @@ function size(cpu: number, ram: number): Size {
 export const entrySandboxSize = size(1, 2);
 export const sandboxSizes = [size(2, 4), size(2, 8), size(4, 16)];
 export const vpsSizes = [size(1, 1), size(2, 2), size(2, 4), size(4, 8)];
-// Current v2 runner rates in pricing/ci.go.
+// Default runner rates in pricing/ci.go (v1 unless v2 is enabled).
 export const runnerSizes: RunnerSize[] = [
-  { ...size(2, 8), perMinute: 0.001 },
-  { ...size(4, 16), perMinute: 0.002 },
+  { ...size(2, 8), perMinute: 0.002 },
+  { ...size(4, 16), perMinute: 0.004 },
 ];
 
 function fixed(amount: number): Estimate {
@@ -71,7 +71,6 @@ export function sandboxComparison(shape: Size, sessions: number, hoursPerSession
     quote("Tensorlake", "https://www.tensorlake.ai/pricing", hours * (0.07 * activeCpu + 0.015 * ram)),
     // Modal counts physical cores (two vCPUs) and bills max(request, usage).
     quote("Modal", "https://modal.com/pricing", hours * 3600 * (0.00003942 * activeCpu / 2 + 0.00000667 * ram)),
-    quote("Runloop", "https://runloop.ai/pricing", hours * (0.108 * cpu + 0.0252 * ram)),
     quote("Railway", "https://docs.railway.com/pricing/plans#resource-usage-prices", hours * 50 * (activeCpu + ram) / monthHours),
   ];
 

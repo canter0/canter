@@ -153,18 +153,7 @@ func (b *SystemBuilder) Build() (System, error) {
 }
 
 func LoadSystem(path string) (System, error) {
-	b, err := readYAMLInput(path)
-	if err != nil {
-		return System{}, err
-	}
-	var system System
-	if err := decodeYAML(b, &system); err != nil {
-		return System{}, fmt.Errorf("parse %s: %w", path, err)
-	}
-	if err := system.Validate(); err != nil {
-		return System{}, err
-	}
-	return system, nil
+	return loadContract[System](path)
 }
 
 func (s System) Validate() error {

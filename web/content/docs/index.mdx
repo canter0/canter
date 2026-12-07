@@ -1,0 +1,28 @@
+---
+title: Introduction
+description: Canter is infrastructure your agent operates — sandboxes, VPS hosting, and CI runners — through the CLI, the Go SDK, or any MCP-compatible agent.
+---
+
+Canter is infrastructure you can talk to — but more precisely, infrastructure your **agent operates** on your behalf: Linux sandboxes, VPS app hosting, and managed GitHub Actions runners. You don't click through a console to drive it. You connect your coding agent through the **CLI**, the **Go SDK**, or any MCP-compatible client, and it inspects, drafts, and executes — inside a hard approval boundary you control.
+
+## How you use it
+
+<Cards>
+  <Card title="CLI" href="/docs/cli">
+    `go install github.com/canter0/canter-cli/cmd/canter@latest` — use an API key for your own requests or connect an agent with device authorization.
+  </Card>
+  <Card title="Go SDK" href="/docs/sdk">
+    `go get github.com/canter0/canter-sdk-go` — the typed client: bootstrap, inspect Systems, draft Changes, evaluate policies, request approvals.
+  </Card>
+  <Card title="MCP endpoint" href="/docs/general/protocol">
+    `https://canter.dev/api/canter/mcp` — Streamable HTTP, discoverable from the machine contract at `/.well-known/canter`.
+  </Card>
+</Cards>
+
+## The one rule that matters
+
+Agents **inspect** and **draft**. Applying anything requires your explicit approval or a Standing Policy you wrote — enforced server-side, not by convention. First deployments always require a human. Agents never hold raw provider credentials. Read [the authority boundary](/docs/general/authority) before anything else.
+
+## Where to go
+
+New here: [Get Started](/docs/get-started/installation). Evaluating cost: [units & billing](/docs/general/billing). Then the product sections — [Sandboxes](/docs/sandboxes), [VPS hosting](/docs/vps), [CI runners](/docs/ci) — each with per-feature subpages.

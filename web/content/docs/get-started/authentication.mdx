@@ -1,0 +1,58 @@
+---
+title: Authentication
+description: Device authorization, credential files, and token rotation for agent installations.
+---
+
+For your own CLI or SDK requests, create a key in [Settings → API keys](/app/account/api-keys), set `CANTER_API_KEY`, and run `canter auth whoami`. To give an agent its own identity and permissions, connect it as a separate installation using the device flow.
+
+## The flow
+
+1. The agent POSTs to `/api/canter/v1/device/authorizations` with a name, harness, and authority — `inspect` and `draft`, with `applyMode: human-approval-required`.
+2. It receives a `userCode` and `verificationUri` for **you**, plus a sensitive single-use `deviceCode` it keeps to itself. You sign in and authorize.
+3. The agent exchanges at `/api/canter/v1/device/token` for a short-lived access token and a rotating refresh token.
+4. It calls `/api/canter/v1/agent/bootstrap` to reconstruct your workspace: Systems, the durable Change index, pending proposals, installation authority.
+
+<Callout type="warn" title="Rotation is strict">
+Refresh tokens rotate on every use. A replayed token is dead. If you roll your own client, persist the new token atomically after each refresh — or use the CLI/SDK, which implement this correctly with a lock.
+</Callout>
+
+## With the CLI
+
+The CLI persists credentials to an explicit file, written atomically with mode `0600`:
+
+```sh
+canter connect --env-file .canter/agent.env --name 'Codex on my Mac'
+```
+
+It prints the user code and verification URL. Once you approve in the browser, the file holds everything later commands need:
+
+```sh
+canter whoami    --env-file .canter/agent.env
+canter bootstrap --env-file .canter/agent.env
+canter refresh   --env-file .canter/agent.env
+```
+
+Refresh holds a local lock across read, server rotation, and persistence, so concurrent conversations sharing one file never replay a rotated token.
+
+## With the SDK
+
+```go
+client, _ := canter.New("https://canter.dev", nil)
+
+auth, err := client.BeginDeviceAuthorization(ctx, canter.BeginInput{
+    Name: "my-agent", Harness: "codex",
+})
+// show auth.UserCode and auth.VerificationURI to the human
+
+tokens, err := client.PollDevice(ctx, auth, "my-process-id")
+// persist tokens.RefreshToken securely; use tokens.AccessToken for calls
+
+identity, err := client.WhoAmI(ctx, tokens.AccessToken)
+boot, err := client.Bootstrap(ctx, tokens.AccessToken)
+```
+
+When the access token expires, rotate:
+
+```go
+tokens, err = client.Refresh(ctx, tokens.RefreshToken, "my-process-id")
+```

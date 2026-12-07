@@ -1,0 +1,34 @@
+---
+title: Sizes & billing
+description: Sandbox sizes, unit arithmetic, and awake-time semantics with worked numbers.
+---
+
+## Sizes
+
+| Size | vCPUs | RAM | Units |
+| --- | --- | --- | --- |
+| `1x2` | 1 | 2 GiB | 2 |
+| `2x4` | 2 | 4 GiB | 4 |
+| `2x8` | 2 | 8 GiB | 8 |
+| `4x16` | 4 | 16 GiB | 16 |
+
+Units = max(vCPUs, GiB RAM). The rate is **$2.50–$3.00 per unit per 720 awake hours** depending on resource class, metered per minute.
+
+The default is $3.00 per unit per 720 awake hours. The $2.50 rate applies only where the lower sandbox tariff is enabled.
+
+## Worked arithmetic — 2 vCPU / 4 GiB (4 units)
+
+| Awake hours/month | Canter | Daytona | E2B |
+| --- | --- | --- | --- |
+| 120 | $1.67–$2.00 | $19.87 | $19.87 |
+| 500 | $6.94–$8.33 | $82.80 | $82.80 |
+
+Competitor figures are their published list rates for the same shape, computed on the [cost page](/sandboxes/cost) from the same tables — including E2B's $150/month Pro tier requirement, which the table excludes from compute but calls out explicitly.
+
+## Awake vs asleep
+
+Only **awake** time bills compute. A sandbox waiting on nothing should sleep — its disk persists (billed separately as storage) and it wakes into the same state. This is the economic core of agent workloads: most wall-clock time is spent waiting on model responses, not executing. Providers that bill wall-clock time charge you for the waiting.
+
+<Callout title="Exclusions">
+Tables compare compute only. Storage, transfer, model charges, plan fees, and taxes are separate and differ by provider.
+</Callout>

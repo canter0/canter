@@ -5,6 +5,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"slices"
 )
 
 //go:embed catalog.json
@@ -32,15 +33,21 @@ type Bill struct {
 	TotalCents           int64  `json:"totalCents"`
 }
 
-func Current() Catalog {
+var currentCatalog = func() Catalog {
 	var c Catalog
 	if err := json.Unmarshal(catalogJSON, &c); err != nil {
 		panic(err)
 	}
 	return c
+}()
+
+func Current() Catalog {
+	c := currentCatalog
+	c.Plans = slices.Clone(c.Plans)
+	return c
 }
 func Find(id string) (Plan, bool) {
-	for _, p := range Current().Plans {
+	for _, p := range currentCatalog.Plans {
 		if p.ID == id {
 			return p, true
 		}
@@ -53,5 +60,5 @@ func Calculate(planID string, usageCents int64) (Bill, error) {
 		return Bill{}, fmt.Errorf("invalid plan or usage amount")
 	}
 	credit := min(usageCents, p.IncludedUsageCents)
-	return Bill{PlanID: p.ID, Currency: Current().Currency, SubscriptionCents: p.MonthlyCents, UsageCents: usageCents, CreditAppliedCents: credit, CreditRemainingCents: p.IncludedUsageCents - credit, AdditionalUsageCents: usageCents - credit, TotalCents: p.MonthlyCents + usageCents - credit}, nil
+	return Bill{PlanID: p.ID, Currency: currentCatalog.Currency, SubscriptionCents: p.MonthlyCents, UsageCents: usageCents, CreditAppliedCents: credit, CreditRemainingCents: p.IncludedUsageCents - credit, AdditionalUsageCents: usageCents - credit, TotalCents: p.MonthlyCents + usageCents - credit}, nil
 }

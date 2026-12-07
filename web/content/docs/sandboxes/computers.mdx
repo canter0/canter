@@ -1,0 +1,22 @@
+---
+title: Computers
+description: A single cloud computer for interactive agent work — files, commands, tests.
+---
+
+A Computer is one sandbox your agent works in interactively: browse files, run commands, iterate on tests, inspect output. It's the default surface for a single focused task — running a test suite, reproducing a bug, building a project.
+
+## Lifecycle
+
+1. **Open** — the agent requests a sandbox at a size (see [sizes](/docs/sandboxes/sizes-and-billing)). You see the proposed size and estimated compute cost before approving.
+2. **Work** — commands execute with output the agent reads back. Everything is inspectable after the fact; nothing is ephemeral chat state.
+3. **Sleep or stop** — an idle sandbox can sleep, stopping compute billing while retaining its disk. It wakes back into the same environment when needed.
+
+## What it's good for
+
+- Running one existing test command from a repository you own — the canonical first evaluation, available directly from [the cost page](/sandboxes/cost/start).
+- Reproducing CI failures locally in a clean Linux environment.
+- Building artifacts that later deploy to [VPS hosting](/docs/vps).
+
+## What it is not
+
+Not a long-running service — that's what [VPS Systems](/docs/vps/deployments) are for. Not a batch executor — that's [Super Sandboxes](/docs/sandboxes/super-sandboxes). And not a billing trap: compute stops when the sandbox sleeps or stops, full stop.

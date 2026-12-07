@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 
 export const siteOrigin = "https://canter.dev";
-export const siteTitle = "Canter — App Hosting You Can Manage Through Chat";
-export const siteDescription = "Deploy and manage your apps through Canter or your own coding agent. Review the deployment plan and hosting cost, approve changes, and see what is running.";
+export const siteTitle = "Canter — Infrastructure You Can Talk To: Sandboxes, VPS, and CI";
+export const siteDescription = "Run Linux sandboxes, VPS app hosting, and GitHub Actions runners operated by your agent with human approval. 2 vCPU / 4 GiB sandboxes from $6.94–$8.33 per 500 awake hours.";
 
 export function publicPageMetadata(path: string, title: string, description: string): Metadata {
   const url = new URL(path, siteOrigin).href;

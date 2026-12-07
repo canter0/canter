@@ -1,0 +1,25 @@
+---
+title: Updates & rollback
+description: Shipping new versions as artifact-backed immutable Changes — and rolling back when one is bad.
+---
+
+Updates follow the same shape as everything else on Canter: draft, approve, apply — with a durable record you can inspect from any later conversation.
+
+## Shipping an update
+
+1. The agent uploads the new artifact and drafts a Change referencing its `artifactSha256`. The command must point at an executable in the bundle; the public port must match the existing System.
+2. The Change applies after your approval — or automatically if it fits a [Standing Policy](/docs/general/authority) you wrote.
+3. Releases are immutable. The system keeps the history: what ran, when, which digest, how it finished.
+
+## Rollback
+
+A bad release is not an emergency SSH session. Earlier releases remain inspectable, and rolling back is itself a reviewable operation — the same approval path, pointed backwards. Health checks and logs for every release stay available so the decision is evidence-based rather than vibes.
+
+## Inspecting state
+
+```go
+system, err := client.InspectSystem(ctx, token, workspace, system)
+change, err := client.InspectChange(ctx, token, workspace, system, changeID)
+```
+
+`InspectChange` follows a stable execution ID across conversations — the agent that checks the rollout need not be the one that drafted it.

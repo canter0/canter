@@ -1,6 +1,7 @@
 package wrencomputer
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -462,5 +463,23 @@ func TestComputerCancelBeforeStartLeavesDurableTombstone(t *testing.T) {
 	}
 	if _, err = os.Stat(filepath.Join(workspace, "should-not-exist.txt")); !os.IsNotExist(err) {
 		t.Fatalf("cancelled command ran: %v", err)
+	}
+}
+
+func TestComputerWriteLargeBinary(t *testing.T) {
+	config, workspace, _ := helperSSH(t)
+	client, err := NewSSH(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	data := bytes.Repeat([]byte{0, '\n', 0xfe, 0xff}, 64<<10)
+	receipt, err := client.WriteFile(context.Background(), "/workspace/rpc.bin", data)
+	if err != nil || receipt.NextOffset != int64(len(data)) || !receipt.EOF {
+		t.Fatalf("write: offset=%d eof=%v err=%v", receipt.NextOffset, receipt.EOF, err)
+	}
+	got, err := os.ReadFile(filepath.Join(workspace, "rpc.bin"))
+	if err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("binary write did not round trip: %v", err)
 	}
 }

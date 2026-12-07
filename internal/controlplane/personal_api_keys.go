@@ -178,7 +178,9 @@ func (s *Store) ResolvePersonalAPIKey(ctx context.Context, token string) (Princi
 		return Principal{}, err
 	}
 	now := s.now()
-	_, _ = s.pool.Exec(ctx, `UPDATE personal_api_keys SET last_used_at=$1 WHERE id=$2 AND (last_used_at IS NULL OR last_used_at<$3)`, now, key.ID, now.Add(-time.Minute))
+	if key.LastUsedAt == nil || key.LastUsedAt.Before(now.Add(-time.Minute)) {
+		_, _ = s.pool.Exec(ctx, `UPDATE personal_api_keys SET last_used_at=$1 WHERE id=$2 AND (last_used_at IS NULL OR last_used_at<$3)`, now, key.ID, now.Add(-time.Minute))
+	}
 	p.Account = &account
 	p.APIKey = &key
 	p.Actor = sdk.ActorRef{Kind: "human", ID: account.ID, DisplayName: account.Email}

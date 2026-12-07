@@ -199,6 +199,57 @@ test("rendered Unicode logs stay within the byte budget", async () => {
   } finally { stop(); globalThis.fetch = original; }
 });
 
+test("followJob truncates the retained log on code-point boundaries", async (t) => {
+  const B = 1 << 20;
+  // 'a' + two BOMs + B x's, split so the stream hits exactly B before one more x.
+  const parts = [Buffer.from("a\uFEFF\uFEFF"), ...Array.from({ length: 16 }, () => Buffer.alloc(65536, 120))];
+  const all = Buffer.concat(parts);
+  const emoji = Buffer.from("\u{1F600}"); // one 4-byte UTF-8 character across two frames
+  // SSE output frames are bounded at 256KiB; four full frames land exactly on B.
+  const chunks = [all.subarray(0, 262144), all.subarray(262144, 524288), all.subarray(524288, 786432), all.subarray(786432, B),
+    all.subarray(B, B + 1), emoji.subarray(0, 2), emoji.subarray(2), Buffer.from([0xe2])];
+  let events = "", offset = 0;
+  for (const chunk of chunks) {
+    offset += chunk.length;
+    events += frame("output", JSON.stringify({ dataBase64: chunk.toString("base64"), nextOffset: offset, status: "running" }));
+  }
+  events += frame("status", JSON.stringify({ status: "completed", exitCode: 0 }));
+  t.mock.method(globalThis, "fetch", async () => sse(events));
+  // Independent oracle: the original bounded encode, drop-continuations and
+  // decode pass applied to the same streamed decode.
+  const decoder = new TextDecoder();
+  let oracle = "";
+  const oracleAppend = (text) => {
+    oracle += text;
+    const bytes = new TextEncoder().encode(oracle);
+    if (bytes.length > B) {
+      let start = bytes.length - B;
+      while ((bytes[start] & 0xc0) === 0x80) start++;
+      oracle = new TextDecoder().decode(bytes.subarray(start));
+    }
+  };
+  for (const chunk of chunks) oracleAppend(decoder.decode(chunk, { stream: true }));
+  oracleAppend(decoder.decode());
+  const atBudget = [];
+  const result = await new Promise(resolve => {
+    client.followJob("/w/s", "job_budget_split", state => {
+      if (state.offset === B + 1) atBudget.push({ ...state });
+      if (state.status === "completed" || state.error) resolve({ ...state });
+    });
+  });
+  // Removing the single 'a' byte exposes the first BOM, which decodes away.
+  assert.equal(atBudget.length, 1);
+  assert.equal(atBudget[0].text, "\uFEFF" + "x".repeat(B - 6));
+  assert.equal(atBudget[0].offset, B + 1);
+  assert.equal(atBudget[0].truncated, true);
+  assert.equal(result.status, "completed");
+  assert.equal(result.offset, B + 6);
+  assert.equal(result.truncated, true);
+  assert.equal(result.text, oracle);
+  assert.equal(result.text, "x".repeat(B - 7) + "\u{1F600}\ufffd");
+  assert.ok(Buffer.byteLength(result.text) <= B);
+});
+
 test("an upload cancelled during begin cleans up the late receipt", async () => {
   const original = globalThis.fetch;
   let finishBegin;
