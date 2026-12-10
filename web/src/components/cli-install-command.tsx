@@ -4,26 +4,26 @@ import { useEffect, useRef, useState } from "react";
 import { MorphLabel } from "./conversation-motion";
 import styles from "@/app/home.module.css";
 
-const onboardingPrompt = "Read https://canter.dev/llms.txt and help me connect you to Canter. Show me the authorization link and wait for my approval.";
+const installCommand = "curl -fsSL https://canter.dev/install | sh";
 
-export function AgentOnboardingPrompt({ className }: { className?: string }) {
+export function CLIInstallCommand({ className }: { className?: string }) {
   const [status, setStatus] = useState<"idle" | "copied" | "manual">("idle");
-  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const commandRef = useRef<HTMLTextAreaElement>(null);
   const resetTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => () => {
     if (resetTimer.current) clearTimeout(resetTimer.current);
   }, []);
 
-  async function copyPrompt() {
+  async function copyCommand() {
     if (resetTimer.current) clearTimeout(resetTimer.current);
     try {
-      await navigator.clipboard.writeText(onboardingPrompt);
+      await navigator.clipboard.writeText(installCommand);
       setStatus("copied");
       resetTimer.current = setTimeout(() => setStatus("idle"), 3500);
     } catch {
-      promptRef.current?.focus();
-      promptRef.current?.select();
+      commandRef.current?.focus();
+      commandRef.current?.select();
       setStatus("manual");
     }
   }
@@ -31,10 +31,10 @@ export function AgentOnboardingPrompt({ className }: { className?: string }) {
   return (
     <div className={className ? `${styles.onboarding} ${className}` : styles.onboarding} data-motion="fade" data-motion-delay="200">
       <div className={styles.promptField}>
-        <textarea ref={promptRef} className={styles.prompt} readOnly rows={2} value={onboardingPrompt} spellCheck={false} aria-label="Prompt to connect your agent" />
+        <textarea ref={commandRef} className={styles.prompt} readOnly rows={1} value={installCommand} spellCheck={false} aria-label="Canter CLI install command" />
       </div>
-      <button type="button" className={styles.copyButton} onClick={copyPrompt}>
-        <MorphLabel text={status === "copied" ? "Prompt copied" : status === "manual" ? "Prompt selected. Press ⌘C or Ctrl+C" : "Copy prompt to onboard your agent"} />
+      <button type="button" className={styles.copyButton} onClick={copyCommand}>
+        <MorphLabel text={status === "copied" ? "Command copied" : status === "manual" ? "Command selected. Press ⌘C or Ctrl+C" : "Copy CLI install command"} />
         <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           {status === "copied" ? <path d="m5 12 4 4L19 6" /> : <><rect x="8" y="8" width="12" height="13" rx="2" /><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3" /></>}
         </svg>

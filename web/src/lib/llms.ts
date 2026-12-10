@@ -63,8 +63,8 @@ export function agentProtocol(origin: string): string {
 - Machine contract: ${origin}/.well-known/canter
 - Streamable HTTP MCP: ${api}/mcp
 - Human sign in: ${origin}/sign-in
-- Public CLI: https://github.com/canter0/canter-cli (install with: go install github.com/canter0/canter-cli/cmd/canter@latest)
-- Public Go SDK: https://github.com/canter0/canter-sdk-go
+- Public CLI: https://github.com/canter0/canter-cli (installer: https://canter.dev/install)
+- Public Go SDK: https://github.com/canter0/canter-sdk-go (installer: https://canter.dev/install/sdk; run inside a Go module)
 
 ## Connect a new installation
 

@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { AgentCarousel } from "@/components/agent-carousel";
-import { AgentOnboardingPrompt } from "@/components/agent-onboarding-prompt";
+import { CLIInstallCommand } from "@/components/cli-install-command";
 import { DitherBackground } from "@/components/dither-background";
 import { HeroProducts } from "@/components/hero-products";
 import { LandingCapabilities } from "@/components/landing-capabilities";
@@ -66,7 +66,7 @@ export default function Home() {
                 </svg>
               </Link>
             </div>
-            <AgentOnboardingPrompt />
+            <CLIInstallCommand />
           </section>
           <AgentCarousel />
           <LandingCapabilities />
