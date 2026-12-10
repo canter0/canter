@@ -7,11 +7,15 @@ import http.client
 import ipaddress
 import json
 import os
+import platform
 import re
+import shutil
 import socket
 import ssl
 import stat
+import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -1033,6 +1037,385 @@ def _validate_get_headers(reply, size, sha):
         raise CacheProtocolError("invalid response")
 
 
+
+# ---------------------------------------------------------------------------
+# Cache recipes: deterministic dependency/toolchain keys plus fail-open
+# archive packaging.  These helpers reuse the bounded save/restore transport
+# above unchanged; recipes only choose keys and local archive bytes.
+
+RECIPE_CACHE_VERSION = "recipe-v1"
+RECIPE_NAMES = ("pnpm", "go")
+_PROBE_TIMEOUT_SECONDS = 15.0
+
+
+def _sha256_bytes(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def _sha256_file(path):
+    try:
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags)
+    except OSError:
+        raise _Skip("unkeyable_environment") from None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError()
+        digest = hashlib.sha256()
+        while True:
+            block = os.read(fd, CHUNK_BYTES)
+            if not block:
+                break
+            digest.update(block)
+        return digest.hexdigest()
+    except OSError:
+        raise _Skip("unkeyable_environment") from None
+    finally:
+        os.close(fd)
+
+
+def _probe_command(argv, cwd, env):
+    try:
+        proc = subprocess.run(
+            argv,
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=_PROBE_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise _Skip("unkeyable_environment") from None
+    if proc.returncode != 0 or not proc.stdout:
+        raise _Skip("unkeyable_environment")
+    try:
+        return proc.stdout.decode("utf-8", "strict").strip()
+    except UnicodeDecodeError:
+        raise _Skip("unkeyable_environment") from None
+
+
+def _probe_go_env(cwd, env, names):
+    command = ["go", "env"] + list(names)
+    try:
+        proc = subprocess.run(
+            command,
+            cwd=cwd,
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            timeout=_PROBE_TIMEOUT_SECONDS,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        raise _Skip("unkeyable_environment") from None
+    if proc.returncode != 0:
+        raise _Skip("unkeyable_environment")
+    try:
+        lines = proc.stdout.decode("utf-8", "strict").splitlines()
+    except UnicodeDecodeError:
+        raise _Skip("unkeyable_environment") from None
+    if len(lines) != len(names):
+        raise _Skip("unkeyable_environment")
+    return dict(zip(names, lines))
+
+
+def _path_contains(parent, child):
+    try:
+        return os.path.commonpath((parent, child)) == parent
+    except (ValueError, OSError):
+        return False
+
+
+def _validate_recipe_cache_dir(raw, workdir, env):
+    if type(raw) is not str or raw == "" or raw == "off":
+        raise _Skip("unsafe_path")
+    expanded = os.path.abspath(os.path.expanduser(raw))
+    if os.path.islink(expanded):
+        raise _Skip("unsafe_path")
+    try:
+        cache_dir = os.path.realpath(expanded)
+        workdir_real = os.path.realpath(os.path.abspath(workdir))
+        home = os.path.realpath(os.path.abspath(os.path.expanduser(
+            env.get("HOME") or "~"
+        )))
+    except (OSError, RuntimeError):
+        raise _Skip("unsafe_path") from None
+    if (
+        cache_dir in ("", os.path.sep)
+        or cache_dir == home
+        or cache_dir == workdir_real
+        or _path_contains(workdir_real, cache_dir)
+        or _path_contains(cache_dir, workdir_real)
+    ):
+        raise _Skip("unsafe_path")
+    if os.path.lexists(cache_dir) and not os.path.isdir(cache_dir):
+        raise _Skip("unsafe_path")
+    return cache_dir
+
+
+def _recipe_environment(parsed, env):
+    recipe = parsed["recipe"]
+    raw_workdir = parsed["workdir"] or os.getcwd()
+    workdir = os.path.realpath(os.path.abspath(os.path.expanduser(raw_workdir)))
+    if not os.path.isdir(workdir):
+        raise _Skip("unkeyable_environment")
+
+    system = platform.system().lower() or sys.platform.lower()
+    arch = platform.machine().lower() or "unknown"
+    fields = {
+        "recipe": recipe,
+        "os": system,
+        "arch": arch,
+    }
+
+    if recipe == "pnpm":
+        lock = os.path.join(workdir, "pnpm-lock.yaml")
+        if not os.path.exists(lock):
+            raise _Skip("unkeyable_environment")
+        version = _probe_command(["pnpm", "--version"], workdir, env)
+        fields["pnpmVersion"] = version
+        fields["lockfileSha256"] = _sha256_file(lock)
+        configured = env.get("PNPM_STORE_DIR")
+        if configured is not None:
+            raw_cache = configured
+        else:
+            raw_cache = _probe_command(
+                ["pnpm", "store", "path"], workdir, env
+            ).splitlines()[0]
+    else:
+        mod = os.path.join(workdir, "go.mod")
+        if not os.path.exists(mod):
+            raise _Skip("unkeyable_environment")
+        version = _probe_command(["go", "version"], workdir, env)
+        values = _probe_go_env(
+            workdir, env, ("GOCACHE", "CGO_ENABLED", "GOFLAGS", "CC")
+        )
+        fields["goVersion"] = version
+        fields["cgoEnabled"] = values["CGO_ENABLED"]
+        fields["goFlags"] = values["GOFLAGS"]
+        fields["cc"] = values["CC"]
+        fields["goModSha256"] = _sha256_file(mod)
+        gosum = os.path.join(workdir, "go.sum")
+        fields["goSumSha256"] = (
+            _sha256_file(gosum) if os.path.exists(gosum) else ""
+        )
+        configured = env.get("GOCACHE")
+        raw_cache = configured if configured is not None else values["GOCACHE"]
+
+    canonical = json.dumps(
+        fields, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    )
+    key = (
+        "recipe:" + recipe + ":v1:" + system + "-" + arch + ":"
+        + _sha256_bytes(canonical.encode("ascii"))
+    )
+    try:
+        key.encode("ascii", "strict")
+    except UnicodeEncodeError:
+        raise _Skip("unkeyable_environment") from None
+    if len(key.encode("ascii")) > MAX_KEY_BYTES or any(
+        ord(ch) < 0x21 or ord(ch) >= 0x7F for ch in key
+    ):
+        raise _Skip("unkeyable_environment")
+    parsed["key"] = key
+    parsed["cache_version"] = RECIPE_CACHE_VERSION
+    cache_input = (
+        parsed["cache_dir"] if parsed["cache_dir"] is not None else raw_cache
+    )
+    cache_dir = _validate_recipe_cache_dir(cache_input, workdir, env)
+    parsed["workdir"] = workdir
+    parsed["cache_dir"] = cache_dir
+
+
+def _cache_dir_empty(path):
+    try:
+        with os.scandir(path) as entries:
+            for _ in entries:
+                return False
+        return True
+    except OSError:
+        raise _Skip("empty_cache") from None
+
+
+def _add_archive_entry(archive, full, arcname, st):
+    if stat.S_ISREG(st.st_mode):
+        archive.add(full, arcname=arcname, recursive=False)
+    elif stat.S_ISDIR(st.st_mode):
+        info = tarfile.TarInfo(arcname)
+        info.type = tarfile.DIRTYPE
+        info.mode = stat.S_IMODE(st.st_mode)
+        info.mtime = st.st_mtime
+        archive.addfile(info)
+
+
+def _pack_cache_dir(cache_dir, target):
+    with tarfile.open(target, "w:gz", format=tarfile.PAX_FORMAT) as archive:
+        for root, dirs, files in os.walk(cache_dir, followlinks=False):
+            dirs.sort()
+            files.sort()
+            kept_dirs = []
+            for name in dirs:
+                full = os.path.join(root, name)
+                try:
+                    st = os.lstat(full)
+                except OSError:
+                    continue
+                if not stat.S_ISDIR(st.st_mode):
+                    continue
+                kept_dirs.append(name)
+                rel = os.path.relpath(full, cache_dir)
+                _add_archive_entry(archive, full, rel, st)
+            dirs[:] = kept_dirs
+            for name in files:
+                full = os.path.join(root, name)
+                try:
+                    st = os.lstat(full)
+                except OSError:
+                    continue
+                if not stat.S_ISREG(st.st_mode):
+                    continue
+                rel = os.path.relpath(full, cache_dir)
+                _add_archive_entry(archive, full, rel, st)
+
+
+def _run_recipe_save(parsed, env, transport, token_provider):
+    _recipe_environment(parsed, env)
+    cache_dir = parsed["cache_dir"]
+    if not os.path.isdir(cache_dir) or _cache_dir_empty(cache_dir):
+        raise _Skip("empty_cache")
+    fd, archive_path = tempfile.mkstemp(
+        prefix="canter-ci-recipe-", suffix=".tar.gz"
+    )
+    os.close(fd)
+    try:
+        _pack_cache_dir(cache_dir, archive_path)
+        saved_parsed = dict(parsed)
+        saved_parsed["file"] = archive_path
+        return _run_save(saved_parsed, env, transport, token_provider)
+    finally:
+        try:
+            os.unlink(archive_path)
+        except OSError:
+            pass
+
+
+def _replace_cache_dir(staging, cache_dir):
+    parent = os.path.dirname(cache_dir) or os.path.sep
+    backup = None
+    try:
+        if os.path.lexists(cache_dir):
+            backup = tempfile.mktemp(
+                prefix=".canter-ci-cache-old-", dir=parent
+            )
+            os.rename(cache_dir, backup)
+        os.rename(staging, cache_dir)
+        if backup is not None:
+            shutil.rmtree(backup)
+    except OSError:
+        if os.path.lexists(cache_dir):
+            try:
+                shutil.rmtree(cache_dir)
+            except OSError:
+                pass
+        if backup is not None and os.path.lexists(backup):
+            try:
+                os.rename(backup, cache_dir)
+            except OSError:
+                pass
+        raise
+
+
+def _run_recipe_restore(parsed, env, transport, token_provider):
+    _recipe_environment(parsed, env)
+    cache_dir = parsed["cache_dir"]
+    parent = os.path.dirname(cache_dir) or os.path.sep
+    try:
+        os.makedirs(parent, exist_ok=True)
+    except OSError:
+        raise _Skip("local_io") from None
+    download_dir = tempfile.mkdtemp(prefix=".canter-ci-recipe-download-", dir=parent)
+    archive_path = os.path.join(download_dir, "archive.tar.gz")
+    staging = None
+    try:
+        restore_parsed = dict(parsed)
+        restore_parsed["output"] = archive_path
+        result = _run_restore(restore_parsed, env, transport, token_provider)
+        staging = tempfile.mkdtemp(prefix=".canter-ci-recipe-stage-", dir=parent)
+        try:
+            with tarfile.open(archive_path, "r:gz") as archive:
+                archive.extractall(staging, filter="data")
+            _replace_cache_dir(staging, cache_dir)
+            staging = None
+        except (tarfile.TarError, OSError, EOFError):
+            raise _Skip("corrupt_archive") from None
+        return result
+    finally:
+        if staging is not None:
+            shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(download_dir, ignore_errors=True)
+
+
+def _parse_recipe_args(argv):
+    if len(argv) < 2 or argv[1] not in ("save", "restore"):
+        return None
+    op = argv[1]
+    args = {
+        "op": op,
+        "recipe_operation": True,
+        "recipe": None,
+        "url": None,
+        "workdir": None,
+        "cache_dir": None,
+        "allow_loopback_http": False,
+    }
+    i = 2
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--allow-loopback-http":
+            if args["allow_loopback_http"]:
+                return None
+            args["allow_loopback_http"] = True
+            i += 1
+            continue
+        if arg in ("--recipe", "--url", "--workdir", "--cache-dir"):
+            if i + 1 >= len(argv) or argv[i + 1].startswith("--"):
+                return None
+            field = arg[2:].replace("-", "_")
+            if args[field] is not None:
+                return None
+            args[field] = argv[i + 1]
+            i += 2
+            continue
+        return None
+    if args["recipe"] not in RECIPE_NAMES:
+        return None
+    return args
+
+
+def _recipe_result(parsed, reason, started, outcome=None):
+    op = parsed["op"]
+    result = {
+        "schemaVersion": 1,
+        "operation": op,
+        "recipe": parsed["recipe"],
+        "durationMs": int((time.monotonic() - started) * 1000),
+    }
+    if parsed.get("key") is not None:
+        result["key"] = parsed["key"]
+    if parsed.get("cache_version") is not None:
+        result["cacheVersion"] = parsed["cache_version"]
+    if op == "save":
+        result["saved"] = outcome is not None
+    else:
+        result["hit"] = outcome is not None
+    if outcome is not None:
+        result["sizeBytes"] = outcome.get("sizeBytes", 0)
+    else:
+        result["reason"] = reason
+    return result
+
 # ---------------------------------------------------------------------------
 # CLI
 
@@ -1041,10 +1424,15 @@ USAGE = (
     "--key KEY --cache-version VERSION "
     "(save: --file PATH | restore: --output PATH) "
     "[--allow-loopback-http]\n"
+    "       canter-ci-cache recipe save|restore --recipe pnpm|go "
+    "[--url ORIGIN] [--workdir DIR] [--cache-dir DIR] "
+    "[--allow-loopback-http]\n"
 )
 
 
 def _parse_args(argv):
+    if argv and argv[0] == "recipe":
+        return _parse_recipe_args(argv)
     if not argv or argv[0] not in ("save", "restore"):
         return None
     op = argv[0]
@@ -1105,14 +1493,32 @@ def _success_result(op, size):
             "sizeBytes": size}
 
 
+def _cli_success_result(parsed, outcome, started):
+    if parsed.get("recipe_operation"):
+        return _recipe_result(parsed, None, started, outcome)
+    return _success_result(parsed["op"], outcome.get("sizeBytes", 0))
+
+
+def _cli_miss_result(parsed, reason, started):
+    if parsed.get("recipe_operation"):
+        return _recipe_result(parsed, reason, started)
+    return _miss_result(parsed["op"], reason)
+
+
 def _cli(argv, env, transport_factory, token_provider, seconds):
+    started = time.monotonic()
     parsed = _parse_args(argv)
     if parsed is None:
         sys.stderr.write(USAGE)
         return 2
     op = parsed["op"]
+    if parsed.get("recipe_operation"):
+        parsed["key"] = None
+        parsed["cache_version"] = None
     for field, cap in (("key", MAX_KEY_BYTES), ("cache_version", MAX_VERSION_BYTES)):
         value = parsed[field]
+        if parsed.get("recipe_operation") and value is None:
+            continue
         try:
             raw = value.encode("utf-8", "strict")
         except (UnicodeEncodeError, AttributeError):
@@ -1144,30 +1550,35 @@ def _cli(argv, env, transport_factory, token_provider, seconds):
         try:
             if transport is None:
                 raise _Skip("unavailable")
-            runner_fn = _run_save if op == "save" else _run_restore
+            if parsed.get("recipe_operation"):
+                runner_fn = (
+                    _run_recipe_save if op == "save" else _run_recipe_restore
+                )
+            else:
+                runner_fn = _run_save if op == "save" else _run_restore
             result = runner_fn(parsed, env, transport, token_provider)
-            _emit(_success_result(op, result.get("sizeBytes", 0)))
+            _emit(_cli_success_result(parsed, result, started))
             return 0
         except _Skip as skip:
-            _emit(_miss_result(op, skip.reason))
+            _emit(_cli_miss_result(parsed, skip.reason, started))
             return 0
         except _Deadline:
-            _emit(_miss_result(op, "unavailable"))
+            _emit(_cli_miss_result(parsed, "unavailable", started))
             return 0
         except _TransportError:
-            _emit(_miss_result(op, "unavailable"))
+            _emit(_cli_miss_result(parsed, "unavailable", started))
             return 0
         except _LocalIO:
-            _emit(_miss_result(op, "local_io"))
+            _emit(_cli_miss_result(parsed, "local_io", started))
             return 0
         except CacheProtocolError:
-            _emit(_miss_result(op, "invalid_response"))
+            _emit(_cli_miss_result(parsed, "invalid_response", started))
             return 0
         except OSError:
-            _emit(_miss_result(op, "local_io"))
+            _emit(_cli_miss_result(parsed, "local_io", started))
             return 0
         except Exception:
-            _emit(_miss_result(op, "unavailable"))
+            _emit(_cli_miss_result(parsed, "unavailable", started))
             return 0
     finally:
         if transport is not None:
