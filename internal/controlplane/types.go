@@ -298,6 +298,7 @@ type Principal struct {
 	Installation *Installation
 	Session      *AgentSession
 	APIKey       *PersonalAPIKey `json:"-"`
+	CLI          *CLIToken       `json:"-"`
 	WorkspaceID  string
 	Role         string
 }

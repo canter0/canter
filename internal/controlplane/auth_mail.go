@@ -169,7 +169,7 @@ func (h *HTTPServer) RunAuthMaintenance(ctx context.Context) error {
 					}
 				}
 			}
-			_, err := h.service.Store.pool.Exec(ctx, `DELETE FROM auth_challenges WHERE expires_at<now(); DELETE FROM account_totp WHERE enabled_at IS NULL AND pending_until<now(); DELETE FROM auth_rate_windows WHERE expires_at<now(); UPDATE auth_email_outbox SET status='expired',ciphertext=NULL WHERE status='queued' AND expires_at<=now(); DELETE FROM auth_email_outbox WHERE created_at<now()-interval '30 days'; DELETE FROM account_security_events WHERE created_at<now()-interval '90 days'`)
+			_, err := h.service.Store.pool.Exec(ctx, `DELETE FROM auth_challenges WHERE expires_at<now(); DELETE FROM account_totp WHERE enabled_at IS NULL AND pending_until<now(); DELETE FROM auth_rate_windows WHERE expires_at<now(); UPDATE auth_email_outbox SET status='expired',ciphertext=NULL WHERE status='queued' AND expires_at<=now(); DELETE FROM auth_email_outbox WHERE created_at<now()-interval '30 days'; DELETE FROM account_security_events WHERE created_at<now()-interval '90 days'; UPDATE cli_device_requests SET state='expired',callback_code='',updated_at=now() WHERE state IN ('pending_identity','pending_card','ready') AND expires_at<=now(); DELETE FROM cli_device_requests WHERE state IN ('expired','denied') AND updated_at<now()-interval '30 days'`)
 			if err != nil && ctx.Err() != nil {
 				return ctx.Err()
 			}

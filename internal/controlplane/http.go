@@ -42,6 +42,10 @@ type HTTPConfig struct {
 	Billing       *BillingGateway
 	Operator      OperatorConfig
 	FAQModel      string
+	// CLIAuthEnabled opens the /v1/cli device-auth surface. Off by default;
+	// existing cookie, personal-key, agent and SSH authentication never
+	// depend on it.
+	CLIAuthEnabled bool
 }
 
 type CIConfig struct {
@@ -152,6 +156,15 @@ func (h *HTTPServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	if !h.allowRequest(w, r) {
 		return
 	}
+	// A dedicated CLI credential is rejected at the edge unless the request
+	// targets its read allowlist or its own revocation. Handlers that never
+	// consult the principal get the same denial.
+	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
+		if strings.HasPrefix(strings.TrimSpace(token), cliTokenPrefix) && !cliReadRoute(r) && !cliSessionRoute(r) {
+			writeStoreError(w, ErrForbidden)
+			return
+		}
+	}
 	if isUnsafeMethod(r.Method) && !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
 		if _, err := h.humanCookie(r); err == nil && !h.trustedHumanOrigin(r) {
 			writeStoreError(w, ErrForbidden)
@@ -249,6 +262,9 @@ func (h *HTTPServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	case "agent-pairings":
 		h.agentPairings(w, r, parts[2:])
+		return
+	case "cli":
+		h.cliAuth(w, r, parts[2:])
 		return
 	case "device":
 		h.device(w, r, parts[2:])
@@ -1317,12 +1333,55 @@ func (h *HTTPServer) initialDeploymentExecutions(w http.ResponseWriter, r *http.
 func (h *HTTPServer) principal(r *http.Request) (Principal, error) {
 	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		token = strings.TrimSpace(token)
+		if strings.HasPrefix(token, cliTokenPrefix) {
+			if !h.config.CLIAuthEnabled || !cliReadRoute(r) {
+				return Principal{}, ErrForbidden
+			}
+			return h.service.Store.resolveCLIToken(r.Context(), token)
+		}
 		if strings.HasPrefix(token, personalAPIKeyPrefix) {
 			return h.service.Store.ResolvePersonalAPIKey(r.Context(), token)
 		}
 		return h.agentPrincipal(r)
 	}
 	return h.human(r)
+}
+
+// cliReadRoute is the complete read surface a dedicated CLI credential may
+// use: account identity and read-only sandbox/CI inspection. Matching is on
+// canonical literal path segments; encoded separators or any other path
+// anomaly are rejected rather than normalized. Everything else — writes,
+// device management, billing, agent routes — is forbidden even where a
+// handler would not consult the principal.
+func cliReadRoute(r *http.Request) bool {
+	if r.Method != http.MethodGet {
+		return false
+	}
+	path := r.URL.Path
+	if !strings.HasPrefix(path, "/v1/") || r.URL.EscapedPath() != path {
+		return false
+	}
+	parts := strings.Split(path[1:], "/")
+	for _, segment := range parts {
+		if segment == "" || segment == "." || segment == ".." || strings.Contains(segment, "\\") {
+			return false
+		}
+	}
+	switch {
+	case len(parts) == 2 && parts[0] == "v1" && parts[1] == "me":
+		return true
+	case len(parts) == 4 && parts[0] == "v1" && parts[1] == "workspaces" && (parts[3] == "sandboxes" || parts[3] == "ci"):
+		return true
+	case len(parts) == 6 && parts[0] == "v1" && parts[1] == "workspaces" && parts[3] == "ci" && parts[4] == "jobs":
+		return true
+	}
+	return false
+}
+
+// cliSessionRoute is the one non-read route a CLI credential may exercise:
+// its own revocation, by its own bearer.
+func cliSessionRoute(r *http.Request) bool {
+	return r.Method == http.MethodDelete && r.URL.Path == "/v1/cli/session" && r.URL.EscapedPath() == r.URL.Path
 }
 func (h *HTTPServer) human(r *http.Request) (Principal, error) {
 	// Account-security and approval endpoints use browser sessions.
@@ -1502,7 +1561,7 @@ func writeStoreError(w http.ResponseWriter, err error) {
 		status = http.StatusPreconditionRequired
 	case errors.Is(err, ErrDeviceDenied), errors.Is(err, ErrAgentPairingCancelled):
 		status = http.StatusForbidden
-	case errors.Is(err, ErrDeviceExpired):
+	case errors.Is(err, ErrDeviceExpired), errors.Is(err, errCLIRequestGone):
 		status = http.StatusGone
 	}
 	writeError(w, status, err)
