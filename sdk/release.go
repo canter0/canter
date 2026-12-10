@@ -229,6 +229,7 @@ func (c *Client) PublishStagedRelease(ctx context.Context, system System, input 
 	if err := c.m1.PutJSON(ctx, desiredKey(system), manifest); err != nil {
 		return ReleaseManifest{}, fmt.Errorf("set desired release: %w", err)
 	}
+	c.notifyNodeStateChanged(system)
 	return manifest, nil
 }
 
@@ -240,6 +241,7 @@ func (c *Client) PublishRelease(ctx context.Context, system System, input Publis
 	if err := c.m1.PutJSON(ctx, desiredKey(system), manifest); err != nil {
 		return ReleaseManifest{}, fmt.Errorf("set desired release: %w", err)
 	}
+	c.notifyNodeStateChanged(system)
 	return manifest, nil
 }
 
@@ -332,6 +334,7 @@ func (c *Client) RollbackRelease(ctx context.Context, system System, version str
 	if err := c.m1.PutJSON(ctx, desiredKey(system), manifest); err != nil {
 		return ReleaseManifest{}, err
 	}
+	c.notifyNodeStateChanged(system)
 	return manifest, nil
 }
 
@@ -340,6 +343,7 @@ func (c *Client) RestartRelease(ctx context.Context, system System) (RuntimeCont
 	if err := c.m1.PutJSON(ctx, controlKey(system), control); err != nil {
 		return RuntimeControl{}, err
 	}
+	c.notifyNodeStateChanged(system)
 	return control, nil
 }
 

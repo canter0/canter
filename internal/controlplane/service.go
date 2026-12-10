@@ -26,6 +26,9 @@ type Service struct {
 	Engine         Engine
 	NodeGateway    NodeGatewayEngine
 	NodeGatewayURL string
+
+	nodeWatchMu        sync.Mutex
+	nodeWatchListeners map[nodeWatchKey]map[chan struct{}]struct{}
 }
 
 func (s *Service) Bootstrap(ctx context.Context, p Principal) (Bootstrap, error) {
@@ -420,6 +423,7 @@ func (s *Service) AuthorizeChange(ctx context.Context, workspaceID, systemName, 
 type Dispatcher struct {
 	Store         *Store
 	Engine        Engine
+	Service       *Service
 	WorkerID      string
 	PollInterval  time.Duration
 	LeaseDuration time.Duration
@@ -498,6 +502,9 @@ func (d *Dispatcher) runOne(parent context.Context, execution Execution) {
 		}
 		if err == nil {
 			change, err = d.Engine.ApplyChange(sdk.WithActor(ctx, sdk.ActorRef{Kind: "canter", ID: d.WorkerID}), record.Contract, execution.ChangeID)
+			if err == nil && d.Service != nil {
+				d.Service.NotifyNodeChanged(execution.WorkspaceID, execution.SystemName)
+			}
 		}
 		if change.ID != "" {
 			_ = d.Store.RecordChange(context.WithoutCancel(ctx), execution.WorkspaceID, change)

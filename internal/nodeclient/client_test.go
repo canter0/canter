@@ -58,6 +58,43 @@ func TestClientUsesScopedBearerAndTypedRoutes(t *testing.T) {
 	}
 }
 
+func TestClientWatchHandlesSnapshotAndNotModified(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/node/watch" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer cn_test" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Query().Get("since") == "one" {
+			w.Header().Set("ETag", `"one"`)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"two"`)
+		_ = json.NewEncoder(w).Encode(sdk.NodeSnapshot{SchemaVersion: "v1", System: "api", Generation: "two"})
+	}))
+	defer server.Close()
+	tokenFile := filepath.Join(t.TempDir(), "node.token")
+	if err := os.WriteFile(tokenFile, []byte("cn_test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewWithHTTPClient(server.URL, tokenFile, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, etag, changed, err := client.Watch(t.Context(), "")
+	if err != nil || !changed || etag != "two" || snapshot.Generation != "two" {
+		t.Fatalf("watch snapshot=%#v etag=%q changed=%t err=%v", snapshot, etag, changed, err)
+	}
+	snapshot, etag, changed, err = client.Watch(t.Context(), "one")
+	if err != nil || changed || etag != "one" || snapshot.SchemaVersion != "" {
+		t.Fatalf("not-modified snapshot=%#v etag=%q changed=%t err=%v", snapshot, etag, changed, err)
+	}
+}
+
 func TestClientRejectsPlainHTTP(t *testing.T) {
 	if _, err := New("http://127.0.0.1:8081", "/tmp/token"); err == nil {
 		t.Fatal("plain HTTP gateway was accepted")

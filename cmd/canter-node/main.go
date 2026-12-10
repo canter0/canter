@@ -33,13 +33,17 @@ import (
 )
 
 type process struct {
-	cmd      *exec.Cmd
-	version  string
-	identity string
-	port     int
-	done     chan struct{}
-	mu       sync.Mutex
-	exitErr  error
+	cmd                *exec.Cmd
+	version            string
+	identity           string
+	port               int
+	releaseDir         string
+	artifactDuration   time.Duration
+	bootHealthDuration time.Duration
+	cacheHit           bool
+	done               chan struct{}
+	mu                 sync.Mutex
+	exitErr            error
 }
 
 type nodeControl interface {
@@ -108,6 +112,8 @@ type node struct {
 	routingMu               sync.Mutex
 	inflight                map[string]int
 	targets                 []string
+	proxies                 map[string]*httputil.ReverseProxy
+	proxyTransport          *http.Transport
 	nextTarget              uint64
 	active                  []*process
 	failedIdentity          string
@@ -125,6 +131,7 @@ type node struct {
 	startReplica            func(context.Context, sdk.ReleaseManifest, int) (*process, error)
 	releaseRoot             string
 	logMu                   sync.Mutex
+	materializeMu           sync.Mutex
 }
 
 func main() {
@@ -164,15 +171,32 @@ func (n *node) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
-	u, _ := url.Parse(target)
-	proxy := httputil.NewSingleHostReverseProxy(u)
-	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, err error) {
+	proxy, err := n.proxyFor(target)
+	if err != nil {
 		http.Error(w, "canter release unavailable", http.StatusBadGateway)
+		return
 	}
 	proxy.ServeHTTP(w, r)
 }
 
+type nodeWatcher interface {
+	Watch(context.Context, string) (sdk.NodeSnapshot, string, bool, error)
+}
+
+var errNodeWatchUnsupported = errors.New("node watch is unsupported by the gateway")
+
 func (n *node) run(ctx context.Context) error {
+	if watcher, ok := n.control.(nodeWatcher); ok {
+		err := n.runWatch(ctx, watcher)
+		if !errors.Is(err, errNodeWatchUnsupported) {
+			return err
+		}
+		log.Printf("node watch unsupported; falling back to one-second polling")
+	}
+	return n.runPoll(ctx)
+}
+
+func (n *node) runPoll(ctx context.Context) error {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -187,11 +211,59 @@ func (n *node) run(ctx context.Context) error {
 	}
 }
 
+func (n *node) runWatch(ctx context.Context, watcher nodeWatcher) error {
+	since := ""
+	backoff := 100 * time.Millisecond
+	for {
+		snapshot, etag, changed, err := watcher.Watch(ctx, since)
+		if err != nil {
+			if errors.Is(err, ctx.Err()) {
+				return ctx.Err()
+			}
+			var status interface{ StatusCode() int }
+			if errors.As(err, &status) && (status.StatusCode() == http.StatusNotFound || status.StatusCode() == http.StatusNotImplemented) {
+				return errNodeWatchUnsupported
+			}
+			log.Printf("node watch: %v", err)
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+			if backoff < time.Second {
+				backoff *= 2
+				if backoff > time.Second {
+					backoff = time.Second
+				}
+			}
+			continue
+		}
+		backoff = 100 * time.Millisecond
+		if etag != "" {
+			since = etag
+		}
+		if changed {
+			err = n.reconcileSnapshot(ctx, snapshot)
+		} else {
+			err = n.reconcile(ctx)
+		}
+		if err != nil {
+			log.Printf("reconcile: %v", err)
+		}
+	}
+}
+
 func (n *node) reconcile(ctx context.Context) error {
 	snapshot, err := n.control.Snapshot(ctx)
 	if err != nil {
 		return err
 	}
+	return n.reconcileSnapshot(ctx, snapshot)
+}
+
+func (n *node) reconcileSnapshot(ctx context.Context, snapshot sdk.NodeSnapshot) error {
 	if snapshot.SchemaVersion != "v1" || snapshot.System != n.system {
 		return fmt.Errorf("gateway snapshot does not belong to node system")
 	}
@@ -253,57 +325,113 @@ func (n *node) reconcileReleaseFleet(ctx context.Context, desired sdk.ReleaseMan
 		identityMatches = identityMatches && current.identity == identity
 	}
 	if n.restartRequested || !identityMatches {
+		transitionStart := time.Now()
 		old := append([]*process(nil), n.active...)
-		candidates := make([]*process, 0, desired.Replicas)
-		for len(candidates) < desired.Replicas {
-			candidate, err := n.launchReplica(ctx, desired, n.nextProcessPort(candidates))
-			if err != nil {
-				for _, started := range candidates {
-					n.stop(started)
-				}
-				n.restartRequested = false
-				return err
-			}
-			candidates = append(candidates, candidate)
+		candidates, err := n.launchReplicaGroup(ctx, desired, desired.Replicas)
+		if err != nil {
+			n.restartRequested = false
+			return err
 		}
+		cutoverStart := time.Now()
 		n.active = candidates
 		n.setTargets(processTargets(candidates))
 		for _, previous := range old {
-			n.waitForDrain(ctx, processTarget(previous), 10*time.Second)
+			target := processTarget(previous)
+			n.waitForDrain(ctx, target, 10*time.Second)
 			n.stop(previous)
+			n.removeProxy(target)
 		}
+		cutoverDuration := time.Since(cutoverStart)
 		if n.restartRequested {
 			n.restarts++
 		}
 		n.restartRequested = false
 		n.failedIdentity = ""
+		n.logReleaseTimings(desired, candidates, cutoverDuration, time.Since(transitionStart))
 		return nil
 	}
 	if len(n.active) < desired.Replicas {
-		added := make([]*process, 0, desired.Replicas-len(n.active))
-		for len(n.active)+len(added) < desired.Replicas {
-			candidate, err := n.launchReplica(ctx, desired, n.nextProcessPort(added))
-			if err != nil {
-				for _, started := range added {
-					n.stop(started)
-				}
-				return err
-			}
-			added = append(added, candidate)
+		transitionStart := time.Now()
+		added, err := n.launchReplicaGroup(ctx, desired, desired.Replicas-len(n.active))
+		if err != nil {
+			return err
 		}
+		cutoverStart := time.Now()
 		n.active = append(n.active, added...)
 		n.setTargets(processTargets(n.active))
+		n.logReleaseTimings(desired, added, time.Since(cutoverStart), time.Since(transitionStart))
 	}
 	if len(n.active) > desired.Replicas {
+		cutoverStart := time.Now()
 		removed := append([]*process(nil), n.active[desired.Replicas:]...)
 		n.active = append([]*process(nil), n.active[:desired.Replicas]...)
 		n.setTargets(processTargets(n.active))
 		for _, previous := range removed {
-			n.waitForDrain(ctx, processTarget(previous), 10*time.Second)
+			target := processTarget(previous)
+			n.waitForDrain(ctx, target, 10*time.Second)
 			n.stop(previous)
+			n.removeProxy(target)
 		}
+		log.Printf("release transition system=%s version=%s artifact_ms=0 boot_health_ms=0 cutover_ms=%d total_ms=%d cache_hit=true", n.system, desired.Version, time.Since(cutoverStart).Milliseconds(), time.Since(cutoverStart).Milliseconds())
 	}
 	return nil
+}
+
+func (n *node) launchReplicaGroup(ctx context.Context, desired sdk.ReleaseManifest, count int) ([]*process, error) {
+	if count < 1 {
+		return nil, nil
+	}
+	candidates := make([]*process, count)
+	errs := make([]error, count)
+	ports := make([]int, 0, count)
+	reserved := make([]*process, 0, count)
+	for len(ports) < count {
+		port := n.nextProcessPort(reserved)
+		ports = append(ports, port)
+		reserved = append(reserved, &process{port: port})
+	}
+	launchCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	var cancelOnce sync.Once
+	var wg sync.WaitGroup
+	for index, port := range ports {
+		wg.Add(1)
+		go func(index, port int) {
+			defer wg.Done()
+			candidate, err := n.launchReplica(launchCtx, desired, port)
+			if err != nil {
+				errs[index] = err
+				cancelOnce.Do(cancel)
+				return
+			}
+			candidates[index] = candidate
+		}(index, port)
+	}
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			for _, started := range candidates {
+				n.stop(started)
+			}
+			return nil, err
+		}
+	}
+	return candidates, nil
+}
+
+func (n *node) logReleaseTimings(desired sdk.ReleaseManifest, candidates []*process, cutover, total time.Duration) {
+	var artifact, boot time.Duration
+	cacheHit := len(candidates) > 0
+	for _, candidate := range candidates {
+		if candidate.artifactDuration > artifact {
+			artifact = candidate.artifactDuration
+		}
+		if candidate.bootHealthDuration > boot {
+			boot = candidate.bootHealthDuration
+		}
+		cacheHit = cacheHit && candidate.cacheHit
+	}
+	log.Printf("release transition system=%s version=%s artifact_ms=%d boot_health_ms=%d cutover_ms=%d total_ms=%d cache_hit=%t", n.system, desired.Version, artifact.Milliseconds(), boot.Milliseconds(), cutover.Milliseconds(), total.Milliseconds(), cacheHit)
 }
 
 func (n *node) reapExited() int {
@@ -314,6 +442,7 @@ func (n *node) reapExited() int {
 		case <-current.done:
 			log.Printf("release %s replica on port %d exited: %v", current.version, current.port, current.err())
 			n.stop(current)
+			n.removeProxy(processTarget(current))
 			n.restarts++
 			exited++
 		default:
@@ -344,7 +473,9 @@ func (n *node) nextProcessPort(extra []*process) int {
 }
 
 func (n *node) startRelease(ctx context.Context, desired sdk.ReleaseManifest, port int) (*process, error) {
-	dir, err := n.materialize(ctx, desired)
+	artifactStart := time.Now()
+	dir, cacheHit, err := n.materializeWithStats(ctx, desired)
+	artifactDuration := time.Since(artifactStart)
 	if err != nil {
 		return nil, err
 	}
@@ -369,12 +500,14 @@ func (n *node) startRelease(ctx context.Context, desired sdk.ReleaseManifest, po
 		logFile.Close()
 		return nil, err
 	}
-	p := &process{cmd: cmd, version: desired.Version, identity: releaseApplyIdentity(desired, n.serviceBindings), port: port, done: make(chan struct{})}
+	p := &process{cmd: cmd, version: desired.Version, identity: releaseApplyIdentity(desired, n.serviceBindings), port: port, releaseDir: dir, artifactDuration: artifactDuration, cacheHit: cacheHit, done: make(chan struct{})}
 	go func() { err := cmd.Wait(); _ = logFile.Close(); p.setExit(err) }()
+	healthStart := time.Now()
 	if err := waitHealthy(ctx, port, desired.HealthPath, p); err != nil {
 		n.stop(p)
 		return nil, err
 	}
+	p.bootHealthDuration = time.Since(healthStart)
 	return p, nil
 }
 
@@ -436,11 +569,21 @@ func releaseProcessEnvironment(base []string, desired, serviceBindings map[strin
 
 func waitHealthy(ctx context.Context, port int, path string, process *process) error {
 	deadline := time.NewTimer(30 * time.Second)
-	tick := time.NewTicker(250 * time.Millisecond)
 	defer deadline.Stop()
-	defer tick.Stop()
 	client := &http.Client{Timeout: time.Second, CheckRedirect: func(_ *http.Request, _ []*http.Request) error { return http.ErrUseLastResponse }}
+	probe := func() bool {
+		resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d%s", port, path))
+		if err != nil {
+			return false
+		}
+		_ = resp.Body.Close()
+		return resp.StatusCode >= 200 && resp.StatusCode < 300
+	}
+	backoff := 10 * time.Millisecond
 	for {
+		if probe() {
+			return nil
+		}
 		select {
 		case <-process.done:
 			return fmt.Errorf("candidate exited before health: %v", process.err())
@@ -448,25 +591,29 @@ func waitHealthy(ctx context.Context, port int, path string, process *process) e
 			return fmt.Errorf("candidate did not become healthy within 30s")
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-tick.C:
-			resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d%s", port, path))
-			if err == nil {
-				_ = resp.Body.Close()
-				if resp.StatusCode >= 200 && resp.StatusCode < 300 {
-					return nil
-				}
-			}
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+		if backoff > 100*time.Millisecond {
+			backoff = 100 * time.Millisecond
 		}
 	}
 }
 
+const retainedVerifiedReleaseDirectories = 5
+
 func (n *node) materialize(ctx context.Context, manifest sdk.ReleaseManifest) (string, error) {
+	dir, _, err := n.materializeWithStats(ctx, manifest)
+	return dir, err
+}
+
+func (n *node) materializeWithStats(ctx context.Context, manifest sdk.ReleaseManifest) (string, bool, error) {
 	if len(manifest.ArtifactSHA) != sha256.Size*2 || manifest.ArtifactSHA != strings.ToLower(manifest.ArtifactSHA) {
-		return "", fmt.Errorf("desired release has an invalid artifact digest")
+		return "", false, fmt.Errorf("desired release has an invalid artifact digest")
 	}
 	digest, err := hex.DecodeString(manifest.ArtifactSHA)
 	if err != nil || len(digest) != sha256.Size || manifest.Version != manifest.ArtifactSHA[:12] {
-		return "", fmt.Errorf("desired release version does not match its artifact digest")
+		return "", false, fmt.Errorf("desired release version does not match its artifact digest")
 	}
 	root := n.releaseRoot
 	if root == "" {
@@ -475,39 +622,139 @@ func (n *node) materialize(ctx context.Context, manifest sdk.ReleaseManifest) (s
 	// Keep cached trees isolated by the full digest. The public release version
 	// remains a 12-character prefix for compatibility with existing manifests.
 	dir := releaseCacheDir(root, manifest)
-	marker := filepath.Join(dir, ".artifact-sha256")
-	if b, err := os.ReadFile(marker); err == nil && strings.TrimSpace(string(b)) == manifest.ArtifactSHA {
-		return dir, nil
+	n.materializeMu.Lock()
+	defer n.materializeMu.Unlock()
+	if verifiedReleaseDir(dir, manifest.ArtifactSHA) {
+		now := time.Now()
+		_ = os.Chtimes(dir, now, now)
+		n.pruneReleaseCache(root, dir)
+		return dir, true, nil
 	}
 	artifact, err := n.control.Artifact(ctx, manifest.ArtifactSHA)
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	sum := sha256.Sum256(artifact)
 	if actual := hex.EncodeToString(sum[:]); actual != manifest.ArtifactSHA {
-		return "", fmt.Errorf("artifact digest mismatch: got %s", actual)
+		return "", false, fmt.Errorf("artifact digest mismatch: got %s", actual)
 	}
 	if err := os.MkdirAll(root, 0o750); err != nil {
-		return "", err
+		return "", false, err
 	}
 	temp, err := os.MkdirTemp(root, ".incoming-")
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if err := extractTarGz(artifact, temp); err != nil {
 		_ = os.RemoveAll(temp)
-		return "", err
+		return "", false, err
 	}
 	if err := os.WriteFile(filepath.Join(temp, ".artifact-sha256"), []byte(manifest.ArtifactSHA+"\n"), 0o640); err != nil {
 		_ = os.RemoveAll(temp)
-		return "", err
+		return "", false, err
+	}
+	if err := writeVerifiedReleaseMarker(temp, manifest.ArtifactSHA); err != nil {
+		_ = os.RemoveAll(temp)
+		return "", false, err
+	}
+	if _, err := os.Lstat(dir); err == nil && n.releaseDirInUse(dir) {
+		_ = os.RemoveAll(temp)
+		return "", false, fmt.Errorf("active release cache for %s is not verified", manifest.ArtifactSHA)
 	}
 	_ = os.RemoveAll(dir)
 	if err := os.Rename(temp, dir); err != nil {
 		_ = os.RemoveAll(temp)
-		return "", err
+		return "", false, err
 	}
-	return dir, nil
+	n.pruneReleaseCache(root, dir)
+	return dir, false, nil
+}
+
+func (n *node) releaseDirInUse(dir string) bool {
+	for _, current := range n.active {
+		if current.releaseDir == dir {
+			return true
+		}
+	}
+	return false
+}
+
+func verifiedReleaseDir(dir, digest string) bool {
+	b, err := os.ReadFile(filepath.Join(dir, ".canter-verified"))
+	return err == nil && strings.TrimSpace(string(b)) == digest
+}
+
+func writeVerifiedReleaseMarker(dir, digest string) error {
+	marker, err := os.CreateTemp(dir, ".canter-verified-")
+	if err != nil {
+		return err
+	}
+	name := marker.Name()
+	if _, err := marker.WriteString(digest + "\n"); err == nil {
+		err = marker.Sync()
+	}
+	if closeErr := marker.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return os.Rename(name, filepath.Join(dir, ".canter-verified"))
+}
+
+func (n *node) pruneReleaseCache(root, keepDir string) {
+	protected := map[string]struct{}{keepDir: {}}
+	for _, current := range n.active {
+		if current.releaseDir != "" {
+			protected[current.releaseDir] = struct{}{}
+		}
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	type verifiedEntry struct {
+		path    string
+		modTime time.Time
+	}
+	verified := make([]verifiedEntry, 0, len(entries))
+	for _, entry := range entries {
+		path := filepath.Join(root, entry.Name())
+		if strings.HasPrefix(entry.Name(), ".incoming-") {
+			if _, ok := protected[path]; !ok {
+				_ = os.RemoveAll(path)
+			}
+			continue
+		}
+		if !entry.IsDir() {
+			continue
+		}
+		marker, err := os.ReadFile(filepath.Join(path, ".canter-verified"))
+		markerDigest := strings.TrimSpace(string(marker))
+		decoded, decodeErr := hex.DecodeString(markerDigest)
+		if err != nil || decodeErr != nil || len(decoded) != sha256.Size || markerDigest != strings.ToLower(markerDigest) {
+			if _, ok := protected[path]; !ok {
+				_ = os.RemoveAll(path)
+			}
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		verified = append(verified, verifiedEntry{path: path, modTime: info.ModTime()})
+	}
+	sort.Slice(verified, func(i, j int) bool { return verified[i].modTime.After(verified[j].modTime) })
+	for index, entry := range verified {
+		if index < retainedVerifiedReleaseDirectories {
+			continue
+		}
+		if _, ok := protected[entry.path]; ok {
+			continue
+		}
+		_ = os.RemoveAll(entry.path)
+	}
 }
 
 func releaseCacheDir(root string, manifest sdk.ReleaseManifest) string {
@@ -706,6 +953,46 @@ func (n *node) writeObserved(ctx context.Context, observed sdk.ObservedRelease) 
 	n.lastObservedFingerprint = fingerprint
 	n.lastObservedAt = observed.UpdatedAt
 	return nil
+}
+
+func (n *node) proxyFor(target string) (*httputil.ReverseProxy, error) {
+	n.routingMu.Lock()
+	defer n.routingMu.Unlock()
+	if n.proxies == nil {
+		n.proxies = make(map[string]*httputil.ReverseProxy)
+	}
+	if proxy, ok := n.proxies[target]; ok {
+		return proxy, nil
+	}
+	u, err := url.Parse(target)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return nil, fmt.Errorf("invalid release target %q", target)
+	}
+	if n.proxyTransport == nil {
+		n.proxyTransport = &http.Transport{
+			Proxy:                 http.ProxyFromEnvironment,
+			MaxIdleConns:          256,
+			MaxIdleConnsPerHost:   64,
+			MaxConnsPerHost:       128,
+			IdleConnTimeout:       90 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+			ExpectContinueTimeout: time.Second,
+		}
+	}
+	proxy := httputil.NewSingleHostReverseProxy(u)
+	proxy.Transport = n.proxyTransport
+	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, err error) {
+		http.Error(w, "canter release unavailable", http.StatusBadGateway)
+	}
+	n.proxies[target] = proxy
+	return proxy, nil
+}
+
+func (n *node) removeProxy(target string) {
+	n.routingMu.Lock()
+	delete(n.proxies, target)
+	delete(n.inflight, target)
+	n.routingMu.Unlock()
 }
 
 func (n *node) acquireTarget() (string, func()) {

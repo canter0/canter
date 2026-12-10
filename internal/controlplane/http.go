@@ -279,6 +279,8 @@ func (h *HTTPServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+var nodeWatchTimeout = 15 * time.Second
+
 func (h *HTTPServer) nodeGateway(w http.ResponseWriter, r *http.Request, parts []string) {
 	if !nodeRequestIsHTTPS(r) {
 		writeError(w, http.StatusUpgradeRequired, fmt.Errorf("node gateway requires HTTPS"))
@@ -311,6 +313,39 @@ func (h *HTTPServer) nodeGateway(w http.ResponseWriter, r *http.Request, parts [
 	if err != nil {
 		writeStoreError(w, err)
 		return
+	}
+	if len(parts) == 1 && parts[0] == "watch" && r.Method == http.MethodGet {
+		since := strings.Trim(r.URL.Query().Get("since"), `"`)
+		timeout := time.NewTimer(nodeWatchTimeout)
+		defer timeout.Stop()
+		for {
+			changed := h.service.subscribeNodeWatch(node.WorkspaceID, node.System)
+			snapshot, err := h.service.NodeSnapshot(r.Context(), node)
+			if err != nil {
+				h.service.unsubscribeNodeWatch(node.WorkspaceID, node.System, changed)
+				writeStoreError(w, err)
+				return
+			}
+			etag := nodeSnapshotETag(snapshot)
+			if since == "" || etag != since {
+				h.service.unsubscribeNodeWatch(node.WorkspaceID, node.System, changed)
+				w.Header().Set("ETag", `"`+etag+`"`)
+				writeJSON(w, http.StatusOK, snapshot)
+				return
+			}
+			select {
+			case <-r.Context().Done():
+				h.service.unsubscribeNodeWatch(node.WorkspaceID, node.System, changed)
+				return
+			case <-timeout.C:
+				h.service.unsubscribeNodeWatch(node.WorkspaceID, node.System, changed)
+				w.Header().Set("ETag", `"`+etag+`"`)
+				w.WriteHeader(http.StatusNotModified)
+				return
+			case <-changed:
+				h.service.unsubscribeNodeWatch(node.WorkspaceID, node.System, changed)
+			}
+		}
 	}
 	if len(parts) == 1 && parts[0] == "snapshot" && r.Method == http.MethodGet {
 		snapshot, err := h.service.NodeSnapshot(r.Context(), node)

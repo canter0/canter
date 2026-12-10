@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -12,6 +13,86 @@ import (
 
 	"github.com/canter0/canter/sdk"
 )
+
+type nodeWatchKey struct {
+	workspaceID string
+	system      string
+}
+
+func (s *Service) subscribeNodeWatch(workspaceID, systemName string) chan struct{} {
+	key := nodeWatchKey{workspaceID: workspaceID, system: systemName}
+	ch := make(chan struct{})
+	s.nodeWatchMu.Lock()
+	if s.nodeWatchListeners == nil {
+		s.nodeWatchListeners = make(map[nodeWatchKey]map[chan struct{}]struct{})
+	}
+	if s.nodeWatchListeners[key] == nil {
+		s.nodeWatchListeners[key] = make(map[chan struct{}]struct{})
+	}
+	s.nodeWatchListeners[key][ch] = struct{}{}
+	s.nodeWatchMu.Unlock()
+	return ch
+}
+
+func (s *Service) unsubscribeNodeWatch(workspaceID, systemName string, ch chan struct{}) {
+	key := nodeWatchKey{workspaceID: workspaceID, system: systemName}
+	s.nodeWatchMu.Lock()
+	if listeners := s.nodeWatchListeners[key]; listeners != nil {
+		delete(listeners, ch)
+		if len(listeners) == 0 {
+			delete(s.nodeWatchListeners, key)
+		}
+	}
+	s.nodeWatchMu.Unlock()
+}
+
+func (s *Service) NotifyNodeChanged(workspaceID, systemName string) {
+	key := nodeWatchKey{workspaceID: workspaceID, system: systemName}
+	s.nodeWatchMu.Lock()
+	listeners := s.nodeWatchListeners[key]
+	delete(s.nodeWatchListeners, key)
+	for ch := range listeners {
+		close(ch)
+	}
+	s.nodeWatchMu.Unlock()
+}
+
+func (s *Service) NotifyNodeChangedForSystem(system sdk.System) {
+	parts := strings.Split(strings.Trim(system.Spec.M1.Prefix, "/"), "/")
+	if len(parts) == 4 && parts[0] == "workspaces" && parts[2] == "systems" && parts[3] == system.Metadata.Name {
+		s.NotifyNodeChanged(parts[1], system.Metadata.Name)
+	}
+}
+
+func nodeSnapshotETag(snapshot sdk.NodeSnapshot) string {
+	if snapshot.Generation != "" {
+		return snapshot.Generation
+	}
+	var desired any
+	if snapshot.Desired != nil {
+		desired = struct {
+			Version     string            `json:"version"`
+			ArtifactSHA string            `json:"artifactSha256"`
+			Replicas    int               `json:"replicas"`
+			Environment map[string]string `json:"environment,omitempty"`
+		}{snapshot.Desired.Version, snapshot.Desired.ArtifactSHA, snapshot.Desired.Replicas, snapshot.Desired.Environment}
+	}
+	var control any
+	if snapshot.Control != nil {
+		control = struct {
+			ID     string `json:"id"`
+			Action string `json:"action"`
+		}{snapshot.Control.ID, snapshot.Control.Action}
+	}
+	payload, _ := json.Marshal(struct {
+		Desired       any                    `json:"desired,omitempty"`
+		Control       any                    `json:"control,omitempty"`
+		RuntimePlan   *sdk.RuntimePlan       `json:"runtimePlan,omitempty"`
+		RuntimeAction *sdk.NodeRuntimeAction `json:"runtimeAction,omitempty"`
+	}{desired, control, snapshot.RuntimePlan, snapshot.RuntimeAction})
+	sum := sha256.Sum256(payload)
+	return hex.EncodeToString(sum[:])
+}
 
 type NodeGatewayEngine interface {
 	NodeSnapshot(context.Context, sdk.System) (sdk.NodeSnapshot, error)

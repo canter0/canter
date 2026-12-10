@@ -673,6 +673,9 @@ func (d *InitialDeploymentDispatcher) execute(ctx context.Context, execution Ini
 		if err != nil {
 			return "", err
 		}
+		if d.Service != nil {
+			d.Service.NotifyNodeChanged(execution.WorkspaceID, system.Metadata.Name)
+		}
 		return "desired release set to approved artifact " + staged.SHA256, nil
 	}); err != nil {
 		return err
