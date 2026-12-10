@@ -13,6 +13,7 @@ import { useDialog } from "./use-dialog";
 import { MotionPresence } from "./motion-presence";
 
 type Passkey = { id: string; name: string; createdAt: string; lastUsedAt: string | null };
+type CLIDevice = { id: string; label: string; prefix?: string; createdAt: string; lastUsedAt: string | null; expiresAt: string; revokedAt: string | null };
 type Security = {
   providers: string[];
   totp: boolean;
@@ -40,6 +41,7 @@ export function AccountSecurity() {
   const [dialog, setDialog] = useState<ActionDialog | null>(null);
   const [showReauth, setShowReauth] = useState(false);
   const [setup, setSetup] = useState<{ secret: string; qr: string } | null>(null);
+  const [cliDevices, setCLIDevices] = useState<CLIDevice[] | null>(null);
   // Keep interrupted changes only in memory; canceling the dialog discards them.
   const pendingChange = useRef<(() => Promise<void>) | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
@@ -69,6 +71,17 @@ export function AccountSecurity() {
         ? "Account security is temporarily unavailable. Please try again."
         : cause instanceof Error ? cause.message : "Could not load security settings.");
     });
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    let active = true;
+    // The browser-only device list doubles as the capability probe: a 404
+    // means this deployment does not offer CLI sign-in and the section hides.
+    canterFetch<{ devices?: CLIDevice[] }>("/cli/devices").then(result => {
+      if (!active) return;
+      const now = Date.now();
+      setCLIDevices((result.devices ?? []).filter(device => !device.revokedAt && new Date(device.expiresAt).getTime() > now));
+    }).catch(() => { if (active) setCLIDevices(null); });
     return () => { active = false; };
   }, []);
 
@@ -205,6 +218,22 @@ export function AccountSecurity() {
           <SettingRow title="Sign out other sessions"><button className={styles.button} disabled={busy || data.sessions.length < 2} onClick={() => void run(async () => { await mutate("sessions/others", {}, "DELETE"); setMessage("Other sessions signed out."); }, false)}>Sign out others</button></SettingRow>
         </div>
       </section>
+      {cliDevices !== null ? <section className={styles.section}>
+        <h2>Connected CLI devices</h2>
+        <div className={styles.card}>
+          {cliDevices.length ? cliDevices.map(device => {
+            const added = new Date(device.createdAt).toLocaleDateString();
+            const seen = device.lastUsedAt ? `Last used ${new Date(device.lastUsedAt).toLocaleString()}` : "Never used";
+            return <SettingRow key={device.id} title={device.label} description={`${device.prefix ? `${device.prefix}… · ` : ""}Added ${added} · ${seen}`}>
+              <button disabled={busy} className={styles.button} aria-label={`Sign out CLI device ${device.label}, added ${added}`} onClick={() => void run(async () => {
+                await canterFetch(`/cli/devices/${encodeURIComponent(device.id)}`, { method: "DELETE" });
+                setCLIDevices(list => (list ?? []).filter(item => item.id !== device.id));
+                setMessage("CLI device signed out.");
+              })}>Sign out</button>
+            </SettingRow>;
+          }) : <p className={security.availability}>No CLI devices are connected to this account.</p>}
+        </div>
+      </section> : null}
       <section className={styles.section}>
         <h2>Recent security activity</h2>
         <div className={styles.card}>{data.events.length ? data.events.map((event, index) => <SettingRow key={`${event.at}-${index}`} title={event.action}><time dateTime={event.at}>{new Date(event.at).toLocaleString()}</time></SettingRow>) : <p className={security.availability}>No recent security events.</p>}</div>

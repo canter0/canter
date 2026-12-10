@@ -245,6 +245,7 @@ func (h *HTTPServer) billingWebhook(w http.ResponseWriter, r *http.Request) {
 		Type string `json:"type"`
 		Data struct {
 			Object struct {
+				Mode              string `json:"mode"`
 				Customer          string `json:"customer"`
 				ID                string `json:"id"`
 				Status            string `json:"status"`
@@ -258,6 +259,13 @@ func (h *HTTPServer) billingWebhook(w http.ResponseWriter, r *http.Request) {
 	}
 	if json.Unmarshal(raw, &event) != nil || event.ID == "" {
 		writeError(w, http.StatusBadRequest, fmt.Errorf("invalid webhook event"))
+		return
+	}
+	// CLI card-setup sessions are reconciled by the bound browser session, not
+	// by subscription processing. A setup-mode completion must never reach the
+	// subscription path.
+	if event.Type == "checkout.session.completed" && event.Data.Object.Mode == "setup" {
+		writeJSON(w, http.StatusOK, map[string]bool{"received": true})
 		return
 	}
 	switch event.Type {

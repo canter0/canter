@@ -192,6 +192,7 @@ var migrationPlan = [...]schemaMigration{
 	{"101_personal_api_keys", "apply 101_personal_api_keys", claimFirst},
 	{"102_checkout_recovery", "apply 102_checkout_recovery", claimFirst},
 	{"103_acquisition_landing_paths", "apply 103_acquisition_landing_paths", claimFirst},
+	{"104_cli_device_auth", "apply 104_cli_device_auth", claimFirst},
 }
 
 func (s *Store) Migrate(ctx context.Context) error {
@@ -314,6 +315,9 @@ func (s *Store) signupVerifiedTx(ctx context.Context, tx pgx.Tx, email, password
 	}
 	workspace, err := s.createWorkspaceTx(ctx, tx, workspaceID, "default", accountID)
 	if err != nil {
+		return Account{}, Workspace{}, "", err
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO account_personal_workspaces(account_id,workspace_id) VALUES($1,$2)`, accountID, workspaceID); err != nil {
 		return Account{}, Workspace{}, "", err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO human_sessions(id,account_id,token_hash,created_at,last_seen_at,expires_at) VALUES($1,$2,$3,$4,$4,$5)`, sessionID, accountID, secretHash(token), now, now.Add(7*24*time.Hour)); err != nil {

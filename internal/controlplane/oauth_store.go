@@ -124,6 +124,9 @@ func (s *Store) signinOAuth(ctx context.Context, identity oauthIdentity, login o
 				if _, err = s.createWorkspaceTx(ctx, tx, workspaceID, "default", accountID); err != nil {
 					return "", err
 				}
+				if _, err = tx.Exec(ctx, `INSERT INTO account_personal_workspaces(account_id,workspace_id) VALUES($1,$2)`, accountID, workspaceID); err != nil {
+					return "", err
+				}
 			}
 		}
 		if persistIdentity {
