@@ -30,6 +30,8 @@ import (
 	"github.com/canter0/canter/internal/nodeclient"
 	"github.com/canter0/canter/internal/runtime/driver"
 	"github.com/canter0/canter/sdk"
+
+	"golang.org/x/sync/errgroup"
 )
 
 type process struct {
@@ -41,6 +43,9 @@ type process struct {
 	artifactDuration   time.Duration
 	bootHealthDuration time.Duration
 	cacheHit           bool
+	blobsReused        int
+	blobsFetched       int
+	bytesFetched       int64
 	done               chan struct{}
 	mu                 sync.Mutex
 	exitErr            error
@@ -52,6 +57,11 @@ type nodeControl interface {
 	PutObserved(context.Context, sdk.ObservedRelease) error
 	AckControl(context.Context, string) error
 	PutRuntimeActionResult(context.Context, string, sdk.RuntimeActionResult) error
+}
+
+type nodeCASControl interface {
+	Manifest(context.Context, string) ([]byte, error)
+	Blob(context.Context, string) ([]byte, error)
 }
 
 const (
@@ -285,7 +295,7 @@ func (n *node) reconcileSnapshot(ctx context.Context, snapshot sdk.NodeSnapshot)
 		return n.writeObserved(ctx, sdk.ObservedRelease{Phase: "waiting", Restarts: n.restarts, Message: "no desired release"})
 	}
 	d := snapshot.Desired
-	desired := sdk.ReleaseManifest{SchemaVersion: d.SchemaVersion, System: d.System, Version: d.Version, ArtifactSHA: d.ArtifactSHA, Command: d.Command, Environment: d.Environment, HealthPath: d.HealthPath, PublicPort: d.PublicPort, Replicas: d.Replicas, CapacityLease: d.CapacityLease, RequestedAt: d.RequestedAt}
+	desired := sdk.ReleaseManifest{SchemaVersion: d.SchemaVersion, System: d.System, Version: d.Version, ArtifactSHA: d.ArtifactSHA, ArtifactFormat: d.ArtifactFormat, Command: d.Command, Environment: d.Environment, HealthPath: d.HealthPath, PublicPort: d.PublicPort, Replicas: d.Replicas, CapacityLease: d.CapacityLease, RequestedAt: d.RequestedAt}
 	if desired.System != n.system || desired.SchemaVersion != "v1" {
 		return fmt.Errorf("desired release does not belong to node system")
 	}
@@ -372,7 +382,7 @@ func (n *node) reconcileReleaseFleet(ctx context.Context, desired sdk.ReleaseMan
 			n.stop(previous)
 			n.removeProxy(target)
 		}
-		log.Printf("release transition system=%s version=%s artifact_ms=0 boot_health_ms=0 cutover_ms=%d total_ms=%d cache_hit=true", n.system, desired.Version, time.Since(cutoverStart).Milliseconds(), time.Since(cutoverStart).Milliseconds())
+		log.Printf("release transition system=%s version=%s artifact_ms=0 boot_health_ms=0 cutover_ms=%d total_ms=%d cache_hit=true blobs_reused=0 blobs_fetched=0 bytes_fetched=0", n.system, desired.Version, time.Since(cutoverStart).Milliseconds(), time.Since(cutoverStart).Milliseconds())
 	}
 	return nil
 }
@@ -421,6 +431,8 @@ func (n *node) launchReplicaGroup(ctx context.Context, desired sdk.ReleaseManife
 
 func (n *node) logReleaseTimings(desired sdk.ReleaseManifest, candidates []*process, cutover, total time.Duration) {
 	var artifact, boot time.Duration
+	var bytesFetched int64
+	blobsReused, blobsFetched := 0, 0
 	cacheHit := len(candidates) > 0
 	for _, candidate := range candidates {
 		if candidate.artifactDuration > artifact {
@@ -430,8 +442,11 @@ func (n *node) logReleaseTimings(desired sdk.ReleaseManifest, candidates []*proc
 			boot = candidate.bootHealthDuration
 		}
 		cacheHit = cacheHit && candidate.cacheHit
+		blobsReused += candidate.blobsReused
+		blobsFetched += candidate.blobsFetched
+		bytesFetched += candidate.bytesFetched
 	}
-	log.Printf("release transition system=%s version=%s artifact_ms=%d boot_health_ms=%d cutover_ms=%d total_ms=%d cache_hit=%t", n.system, desired.Version, artifact.Milliseconds(), boot.Milliseconds(), cutover.Milliseconds(), total.Milliseconds(), cacheHit)
+	log.Printf("release transition system=%s version=%s artifact_ms=%d boot_health_ms=%d cutover_ms=%d total_ms=%d cache_hit=%t blobs_reused=%d blobs_fetched=%d bytes_fetched=%d", n.system, desired.Version, artifact.Milliseconds(), boot.Milliseconds(), cutover.Milliseconds(), total.Milliseconds(), cacheHit, blobsReused, blobsFetched, bytesFetched)
 }
 
 func (n *node) reapExited() int {
@@ -474,7 +489,7 @@ func (n *node) nextProcessPort(extra []*process) int {
 
 func (n *node) startRelease(ctx context.Context, desired sdk.ReleaseManifest, port int) (*process, error) {
 	artifactStart := time.Now()
-	dir, cacheHit, err := n.materializeWithStats(ctx, desired)
+	dir, materialized, err := n.materializeWithStats(ctx, desired)
 	artifactDuration := time.Since(artifactStart)
 	if err != nil {
 		return nil, err
@@ -500,7 +515,7 @@ func (n *node) startRelease(ctx context.Context, desired sdk.ReleaseManifest, po
 		logFile.Close()
 		return nil, err
 	}
-	p := &process{cmd: cmd, version: desired.Version, identity: releaseApplyIdentity(desired, n.serviceBindings), port: port, releaseDir: dir, artifactDuration: artifactDuration, cacheHit: cacheHit, done: make(chan struct{})}
+	p := &process{cmd: cmd, version: desired.Version, identity: releaseApplyIdentity(desired, n.serviceBindings), port: port, releaseDir: dir, artifactDuration: artifactDuration, cacheHit: materialized.cacheHit, blobsReused: materialized.blobsReused, blobsFetched: materialized.blobsFetched, bytesFetched: materialized.bytesFetched, done: make(chan struct{})}
 	go func() { err := cmd.Wait(); _ = logFile.Close(); p.setExit(err) }()
 	healthStart := time.Now()
 	if err := waitHealthy(ctx, port, desired.HealthPath, p); err != nil {
@@ -518,11 +533,12 @@ func (n *node) startRelease(ctx context.Context, desired sdk.ReleaseManifest, po
 func releaseApplyIdentity(manifest sdk.ReleaseManifest, serviceBindings map[string]string) string {
 	identity, _ := json.Marshal(struct {
 		ArtifactSHA     string            `json:"artifactSha256"`
+		ArtifactFormat  string            `json:"artifactFormat,omitempty"`
 		Command         []string          `json:"command"`
 		Environment     map[string]string `json:"environment,omitempty"`
 		ServiceBindings map[string]string `json:"serviceBindings,omitempty"`
 		HealthPath      string            `json:"healthPath"`
-	}{manifest.ArtifactSHA, manifest.Command, manifest.Environment, serviceBindings, manifest.HealthPath})
+	}{manifest.ArtifactSHA, manifest.ArtifactFormat, manifest.Command, manifest.Environment, serviceBindings, manifest.HealthPath})
 	sum := sha256.Sum256(identity)
 	return hex.EncodeToString(sum[:])
 }
@@ -602,18 +618,33 @@ func waitHealthy(ctx context.Context, port int, path string, process *process) e
 
 const retainedVerifiedReleaseDirectories = 5
 
+type materializeStats struct {
+	cacheHit     bool
+	blobsReused  int
+	blobsFetched int
+	bytesFetched int64
+}
+
 func (n *node) materialize(ctx context.Context, manifest sdk.ReleaseManifest) (string, error) {
 	dir, _, err := n.materializeWithStats(ctx, manifest)
 	return dir, err
 }
 
-func (n *node) materializeWithStats(ctx context.Context, manifest sdk.ReleaseManifest) (string, bool, error) {
+func (n *node) materializeWithStats(ctx context.Context, manifest sdk.ReleaseManifest) (string, materializeStats, error) {
+	stats := materializeStats{}
 	if len(manifest.ArtifactSHA) != sha256.Size*2 || manifest.ArtifactSHA != strings.ToLower(manifest.ArtifactSHA) {
-		return "", false, fmt.Errorf("desired release has an invalid artifact digest")
+		return "", stats, fmt.Errorf("desired release has an invalid artifact digest")
 	}
 	digest, err := hex.DecodeString(manifest.ArtifactSHA)
 	if err != nil || len(digest) != sha256.Size || manifest.Version != manifest.ArtifactSHA[:12] {
-		return "", false, fmt.Errorf("desired release version does not match its artifact digest")
+		return "", stats, fmt.Errorf("desired release version does not match its artifact digest")
+	}
+	format := manifest.ArtifactFormat
+	if format == "" {
+		format = "tar.gz"
+	}
+	if format != "tar.gz" && format != sdk.ArtifactFormatCASFilesV1 {
+		return "", stats, fmt.Errorf("desired release has unsupported artifact format %q", manifest.ArtifactFormat)
 	}
 	root := n.releaseRoot
 	if root == "" {
@@ -628,46 +659,259 @@ func (n *node) materializeWithStats(ctx context.Context, manifest sdk.ReleaseMan
 		now := time.Now()
 		_ = os.Chtimes(dir, now, now)
 		n.pruneReleaseCache(root, dir)
-		return dir, true, nil
-	}
-	artifact, err := n.control.Artifact(ctx, manifest.ArtifactSHA)
-	if err != nil {
-		return "", false, err
-	}
-	sum := sha256.Sum256(artifact)
-	if actual := hex.EncodeToString(sum[:]); actual != manifest.ArtifactSHA {
-		return "", false, fmt.Errorf("artifact digest mismatch: got %s", actual)
+		stats.cacheHit = true
+		return dir, stats, nil
 	}
 	if err := os.MkdirAll(root, 0o750); err != nil {
-		return "", false, err
+		return "", stats, err
 	}
 	temp, err := os.MkdirTemp(root, ".incoming-")
 	if err != nil {
-		return "", false, err
+		return "", stats, err
 	}
-	if err := extractTarGz(artifact, temp); err != nil {
-		_ = os.RemoveAll(temp)
-		return "", false, err
+	cleanupTemp := true
+	defer func() {
+		if cleanupTemp {
+			_ = os.RemoveAll(temp)
+		}
+	}()
+	if format == sdk.ArtifactFormatCASFilesV1 {
+		control, ok := n.control.(nodeCASControl)
+		if !ok {
+			return "", stats, fmt.Errorf("node control does not support content-addressed artifacts")
+		}
+		stats, err = materializeCASRelease(ctx, control, root, temp, manifest.ArtifactSHA)
+		if err != nil {
+			return "", stats, err
+		}
+	} else {
+		artifact, err := n.control.Artifact(ctx, manifest.ArtifactSHA)
+		if err != nil {
+			return "", stats, err
+		}
+		sum := sha256.Sum256(artifact)
+		if actual := hex.EncodeToString(sum[:]); actual != manifest.ArtifactSHA {
+			return "", stats, fmt.Errorf("artifact digest mismatch: got %s", actual)
+		}
+		if err := extractTarGz(artifact, temp); err != nil {
+			return "", stats, err
+		}
 	}
-	if err := os.WriteFile(filepath.Join(temp, ".artifact-sha256"), []byte(manifest.ArtifactSHA+"\n"), 0o640); err != nil {
-		_ = os.RemoveAll(temp)
-		return "", false, err
+	if err := writeFileAtomically(filepath.Join(temp, ".artifact-sha256"), []byte(manifest.ArtifactSHA+"\n"), 0o640); err != nil {
+		return "", stats, err
 	}
 	if err := writeVerifiedReleaseMarker(temp, manifest.ArtifactSHA); err != nil {
-		_ = os.RemoveAll(temp)
-		return "", false, err
+		return "", stats, err
 	}
 	if _, err := os.Lstat(dir); err == nil && n.releaseDirInUse(dir) {
-		_ = os.RemoveAll(temp)
-		return "", false, fmt.Errorf("active release cache for %s is not verified", manifest.ArtifactSHA)
+		return "", stats, fmt.Errorf("active release cache for %s is not verified", manifest.ArtifactSHA)
 	}
 	_ = os.RemoveAll(dir)
 	if err := os.Rename(temp, dir); err != nil {
-		_ = os.RemoveAll(temp)
-		return "", false, err
+		return "", stats, err
 	}
+	cleanupTemp = false
 	n.pruneReleaseCache(root, dir)
-	return dir, false, nil
+	return dir, stats, nil
+}
+
+func materializeCASRelease(ctx context.Context, control nodeCASControl, root, temp, manifestDigest string) (materializeStats, error) {
+	stats := materializeStats{}
+	manifestBytes, err := control.Manifest(ctx, manifestDigest)
+	if err != nil {
+		return stats, err
+	}
+	sum := sha256.Sum256(manifestBytes)
+	if actual := hex.EncodeToString(sum[:]); actual != manifestDigest {
+		return stats, fmt.Errorf("artifact manifest digest mismatch: got %s", actual)
+	}
+	var manifest sdk.ArtifactManifest
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		return stats, fmt.Errorf("invalid artifact manifest JSON: %w", err)
+	}
+	if err := manifest.Validate(); err != nil {
+		return stats, err
+	}
+	fetchStats, err := ensureCASBlobs(ctx, control, root, manifest)
+	stats.blobsReused += fetchStats.blobsReused
+	stats.blobsFetched += fetchStats.blobsFetched
+	stats.bytesFetched += fetchStats.bytesFetched
+	if err != nil {
+		return stats, err
+	}
+	for _, file := range manifest.Files {
+		target := filepath.Join(temp, filepath.FromSlash(file.Path))
+		if err := os.MkdirAll(filepath.Dir(target), 0o750); err != nil {
+			return stats, err
+		}
+		blobPath := casBlobPath(root, file.SHA256, file.Mode)
+		if file.Path == "application.log" {
+			// The node appends this diagnostic log after materialization. Never
+			// mutate an inode shared with the immutable CAS.
+			if err := copyFileWithMode(blobPath, target, os.FileMode(file.Mode)); err != nil {
+				return stats, fmt.Errorf("copy mutable artifact log %q: %w", file.Path, err)
+			}
+			continue
+		}
+		if err := os.Link(blobPath, target); err != nil {
+			if !errors.Is(err, syscall.EXDEV) {
+				return stats, fmt.Errorf("hardlink artifact file %q: %w", file.Path, err)
+			}
+			if err := copyFileWithMode(blobPath, target, os.FileMode(file.Mode)); err != nil {
+				return stats, fmt.Errorf("copy artifact file %q across filesystems: %w", file.Path, err)
+			}
+		}
+	}
+	return stats, nil
+}
+
+type casBlobNeed struct {
+	digest string
+	mode   uint32
+	size   int64
+}
+
+func ensureCASBlobs(ctx context.Context, control nodeCASControl, root string, manifest sdk.ArtifactManifest) (materializeStats, error) {
+	stats := materializeStats{}
+	needs := make(map[string]casBlobNeed)
+	for _, file := range manifest.Files {
+		key := file.SHA256 + ":" + strconv.FormatUint(uint64(file.Mode), 8)
+		if existing, ok := needs[key]; ok {
+			if existing.size != file.Size {
+				return stats, fmt.Errorf("artifact blob %s has inconsistent sizes", file.SHA256)
+			}
+			continue
+		}
+		needs[key] = casBlobNeed{digest: file.SHA256, mode: file.Mode, size: file.Size}
+	}
+	ordered := make([]casBlobNeed, 0, len(needs))
+	for _, need := range needs {
+		ordered = append(ordered, need)
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].digest == ordered[j].digest {
+			return ordered[i].mode < ordered[j].mode
+		}
+		return ordered[i].digest < ordered[j].digest
+	})
+	group, groupCtx := errgroup.WithContext(ctx)
+	group.SetLimit(8)
+	var mu sync.Mutex
+	for _, need := range ordered {
+		need := need
+		group.Go(func() error {
+			fetched, bytesFetched, err := ensureCASBlob(groupCtx, control, root, need)
+			if err != nil {
+				return err
+			}
+			mu.Lock()
+			if fetched {
+				stats.blobsFetched++
+				stats.bytesFetched += bytesFetched
+			} else {
+				stats.blobsReused++
+			}
+			mu.Unlock()
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return stats, err
+	}
+	return stats, nil
+}
+
+func casBlobPath(root, digest string, mode uint32) string {
+	return filepath.Join(root, "cas", "sha256", fmt.Sprintf("%s-%04o", digest, mode))
+}
+
+func ensureCASBlob(ctx context.Context, control nodeCASControl, root string, need casBlobNeed) (bool, int64, error) {
+	blobPath := casBlobPath(root, need.digest, need.mode)
+	if info, err := os.Stat(blobPath); err == nil {
+		if !info.Mode().IsRegular() || info.Size() != need.size || uint32(info.Mode().Perm()) != need.mode {
+			return false, 0, fmt.Errorf("local CAS blob %s is corrupt", need.digest)
+		}
+		return false, 0, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return false, 0, err
+	}
+	blob, err := control.Blob(ctx, need.digest)
+	if err != nil {
+		return false, 0, err
+	}
+	if int64(len(blob)) != need.size {
+		return false, 0, fmt.Errorf("blob %s size mismatch: expected %d, got %d", need.digest, need.size, len(blob))
+	}
+	sum := sha256.Sum256(blob)
+	if actual := hex.EncodeToString(sum[:]); actual != need.digest {
+		return false, 0, fmt.Errorf("blob digest mismatch: expected %s, got %s", need.digest, actual)
+	}
+	dir := filepath.Dir(blobPath)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return false, 0, err
+	}
+	temp, err := os.CreateTemp(dir, ".incoming-blob-")
+	if err != nil {
+		return false, 0, err
+	}
+	tempName := temp.Name()
+	keepTemp := false
+	defer func() {
+		if !keepTemp {
+			_ = os.Remove(tempName)
+		}
+	}()
+	if _, err := temp.Write(blob); err != nil {
+		_ = temp.Close()
+		return false, 0, err
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return false, 0, err
+	}
+	if err := temp.Close(); err != nil {
+		return false, 0, err
+	}
+	if err := os.Chmod(tempName, os.FileMode(need.mode).Perm()); err != nil {
+		return false, 0, err
+	}
+	if err := os.Rename(tempName, blobPath); err != nil {
+		return false, 0, err
+	}
+	keepTemp = true
+	return true, int64(len(blob)), nil
+}
+
+func copyFileWithMode(source, target string, mode os.FileMode) error {
+	in, err := os.Open(source)
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, copyErr := io.Copy(out, in)
+	syncErr := out.Sync()
+	closeErr := out.Close()
+	if copyErr != nil {
+		_ = os.Remove(target)
+		return copyErr
+	}
+	if syncErr != nil {
+		_ = os.Remove(target)
+		return syncErr
+	}
+	if closeErr != nil {
+		_ = os.Remove(target)
+		return closeErr
+	}
+	if err := os.Chmod(target, mode.Perm()); err != nil {
+		_ = os.Remove(target)
+		return err
+	}
+	return nil
 }
 
 func (n *node) releaseDirInUse(dir string) bool {
@@ -682,6 +926,33 @@ func (n *node) releaseDirInUse(dir string) bool {
 func verifiedReleaseDir(dir, digest string) bool {
 	b, err := os.ReadFile(filepath.Join(dir, ".canter-verified"))
 	return err == nil && strings.TrimSpace(string(b)) == digest
+}
+
+func writeFileAtomically(target string, content []byte, mode os.FileMode) error {
+	temp, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+"-")
+	if err != nil {
+		return err
+	}
+	name := temp.Name()
+	if _, err := temp.Write(content); err == nil {
+		err = temp.Sync()
+	}
+	if closeErr := temp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Chmod(name, mode.Perm()); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	if err := os.Rename(name, target); err != nil {
+		_ = os.Remove(name)
+		return err
+	}
+	return nil
 }
 
 func writeVerifiedReleaseMarker(dir, digest string) error {
@@ -720,6 +991,9 @@ func (n *node) pruneReleaseCache(root, keepDir string) {
 	}
 	verified := make([]verifiedEntry, 0, len(entries))
 	for _, entry := range entries {
+		if entry.Name() == "cas" {
+			continue
+		}
 		path := filepath.Join(root, entry.Name())
 		if strings.HasPrefix(entry.Name(), ".incoming-") {
 			if _, ok := protected[path]; !ok {

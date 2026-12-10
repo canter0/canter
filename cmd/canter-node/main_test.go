@@ -846,6 +846,16 @@ func TestReleaseHelperProcess(t *testing.T) {
 		os.Exit(2)
 	}
 	version := os.Getenv("APP_VERSION")
+	if content, err := os.ReadFile("app"); err == nil {
+		for line := range strings.Lines(string(content)) {
+			if embedded, ok := strings.CutPrefix(line, "# release-version "); ok {
+				version = strings.TrimSpace(embedded)
+			}
+		}
+	}
+	if content, err := os.ReadFile("version.txt"); err == nil && strings.TrimSpace(string(content)) != "" {
+		version = strings.TrimSpace(string(content))
+	}
 	unhealthy := os.Getenv("UNHEALTHY") == "1"
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -916,6 +926,19 @@ func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
 }
 
+func releaseHelperScript(t *testing.T) string {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err = filepath.Abs(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "#!/bin/sh\nGO_WANT_RELEASE_HELPER=1 exec " + shellQuote(executable) + " '-test.run=^TestReleaseHelperProcess$'\n"
+}
+
 func releaseHelperArtifact(t *testing.T, version string) []byte {
 	t.Helper()
 	executable, err := os.Executable()
@@ -926,7 +949,7 @@ func releaseHelperArtifact(t *testing.T, version string) []byte {
 	if err != nil {
 		t.Fatal(err)
 	}
-	script := "#!/bin/sh\nGO_WANT_RELEASE_HELPER=1 exec " + shellQuote(executable) + " '-test.run=^TestReleaseHelperProcess$'\n"
+	script := releaseHelperScript(t)
 	return archiveFiles(t,
 		releaseArchiveFile{name: "app", mode: 0o750, content: script},
 		releaseArchiveFile{name: "version.txt", mode: 0o640, content: version + "\n"},
@@ -934,9 +957,12 @@ func releaseHelperArtifact(t *testing.T, version string) []byte {
 }
 
 type releaseArtifactControl struct {
-	mu        sync.Mutex
-	artifacts map[string][]byte
-	reads     map[string]int
+	mu           sync.Mutex
+	artifacts    map[string][]byte
+	reads        map[string]int
+	casManifests map[string][]byte
+	casBlobs     map[string][]byte
+	blobReads    map[string]int
 }
 
 func (f *releaseArtifactControl) Snapshot(context.Context) (sdk.NodeSnapshot, error) {
@@ -951,6 +977,42 @@ func (f *releaseArtifactControl) Artifact(_ context.Context, digest string) ([]b
 	}
 	f.reads[digest]++
 	return append([]byte(nil), artifact...), nil
+}
+func (f *releaseArtifactControl) Manifest(_ context.Context, digest string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	manifest, ok := f.casManifests[digest]
+	if !ok {
+		return nil, fmt.Errorf("unknown manifest %s", digest)
+	}
+	return append([]byte(nil), manifest...), nil
+}
+func (f *releaseArtifactControl) Blob(_ context.Context, digest string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	blob, ok := f.casBlobs[digest]
+	if !ok {
+		return nil, fmt.Errorf("unknown blob %s", digest)
+	}
+	if f.blobReads == nil {
+		f.blobReads = make(map[string]int)
+	}
+	f.blobReads[digest]++
+	return append([]byte(nil), blob...), nil
+}
+func (f *releaseArtifactControl) resetBlobReads() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.blobReads = make(map[string]int)
+}
+func (f *releaseArtifactControl) totalBlobReads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	total := 0
+	for _, count := range f.blobReads {
+		total += count
+	}
+	return total
 }
 func (f *releaseArtifactControl) PutObserved(context.Context, sdk.ObservedRelease) error { return nil }
 func (f *releaseArtifactControl) AckControl(context.Context, string) error               { return nil }
@@ -1111,5 +1173,243 @@ func TestFastReconcileZeroDowntimeAndRollback(t *testing.T) {
 	}
 	if rollbackLatency >= 600*time.Millisecond {
 		t.Fatalf("rollback exceeded 600ms gate: %v", rollbackLatency)
+	}
+}
+
+func writeCASFixtureFile(t *testing.T, root, name string, content []byte, mode os.FileMode) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, content, mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func casReleaseFixtureDir(t *testing.T, version string) string {
+	t.Helper()
+	root := t.TempDir()
+	app := releaseHelperScript(t) + "# release-version " + version + "\n"
+	writeCASFixtureFile(t, root, "app", []byte(app), 0o750)
+	for index := 0; index < 10; index++ {
+		content := make([]byte, 1<<20)
+		for offset := range content {
+			content[offset] = byte((offset + index*31) % 251)
+		}
+		writeCASFixtureFile(t, root, fmt.Sprintf("assets/asset-%02d.bin", index), content, 0o640)
+	}
+	return root
+}
+
+func stageCASReleaseFixture(t *testing.T, control *releaseArtifactControl, root string) sdk.ReleaseManifest {
+	t.Helper()
+	artifactManifest, canonical, digest, byDigest, err := sdk.BuildArtifactManifest(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control.mu.Lock()
+	if control.casManifests == nil {
+		control.casManifests = make(map[string][]byte)
+	}
+	if control.casBlobs == nil {
+		control.casBlobs = make(map[string][]byte)
+	}
+	control.casManifests[digest] = append([]byte(nil), canonical...)
+	control.mu.Unlock()
+	if len(artifactManifest.Files) != 11 {
+		t.Fatalf("CAS fixture has %d files, want 11", len(artifactManifest.Files))
+	}
+	for blobDigest, localPath := range byDigest {
+		content, err := os.ReadFile(localPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		control.mu.Lock()
+		control.casBlobs[blobDigest] = content
+		control.mu.Unlock()
+	}
+	return sdk.ReleaseManifest{SchemaVersion: "v1", System: "fast-reconcile", Version: digest[:12], ArtifactSHA: digest, ArtifactFormat: sdk.ArtifactFormatCASFilesV1, Command: []string{"./app"}, Environment: map[string]string{"APP_VERSION": "fixture"}, HealthPath: "/healthz", Replicas: 1}
+}
+
+func activeCASStats(n *node) (blobsReused, blobsFetched int, bytesFetched int64) {
+	for _, replica := range n.active {
+		blobsReused += replica.blobsReused
+		blobsFetched += replica.blobsFetched
+		bytesFetched += replica.bytesFetched
+	}
+	return blobsReused, blobsFetched, bytesFetched
+}
+
+func TestFastReconcileCASDeltaSync(t *testing.T) {
+	control := &releaseArtifactControl{artifacts: make(map[string][]byte), reads: make(map[string]int), casManifests: make(map[string][]byte), casBlobs: make(map[string][]byte), blobReads: make(map[string]int)}
+	v1Manifest := stageCASReleaseFixture(t, control, casReleaseFixtureDir(t, "v1"))
+	v2Manifest := stageCASReleaseFixture(t, control, casReleaseFixtureDir(t, "v2"))
+	releaseRoot := t.TempDir()
+	n := &node{control: control, system: "fast-reconcile", publicPort: 8080, inflight: make(map[string]int), releaseRoot: releaseRoot}
+	t.Cleanup(func() {
+		for _, replica := range n.active {
+			n.stop(replica)
+		}
+	})
+	ctx := context.Background()
+	if err := n.reconcileReleaseFleet(ctx, v1Manifest); err != nil {
+		t.Fatalf("initial CAS v1 release: %v", err)
+	}
+	proxyServer := httptest.NewServer(n)
+	defer proxyServer.Close()
+	client := &http.Client{Transport: &http.Transport{MaxIdleConns: 64, MaxIdleConnsPerHost: 32, IdleConnTimeout: 10 * time.Second}, Timeout: 2 * time.Second}
+
+	var attempts, non200, transportErrors, invalidBodies atomic.Int64
+	stopLoad := make(chan struct{})
+	var loadWG sync.WaitGroup
+	for worker := 0; worker < 4; worker++ {
+		loadWG.Add(1)
+		go func(worker int) {
+			defer loadWG.Done()
+			time.Sleep(time.Duration(worker) * 4 * time.Millisecond)
+			ticker := time.NewTicker(15 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopLoad:
+					return
+				case <-ticker.C:
+				}
+				attempts.Add(1)
+				response, err := client.Get(proxyServer.URL + "/")
+				if err != nil {
+					transportErrors.Add(1)
+					continue
+				}
+				body, err := io.ReadAll(response.Body)
+				_ = response.Body.Close()
+				if err != nil {
+					transportErrors.Add(1)
+					continue
+				}
+				if response.StatusCode != http.StatusOK {
+					non200.Add(1)
+					continue
+				}
+				if value := string(body); value != "v1" && value != "v2" {
+					invalidBodies.Add(1)
+				}
+			}
+		}(worker)
+	}
+	var stopOnce sync.Once
+	stopGenerator := func() {
+		stopOnce.Do(func() {
+			close(stopLoad)
+			loadWG.Wait()
+		})
+	}
+	defer stopGenerator()
+	time.Sleep(250 * time.Millisecond)
+
+	control.resetBlobReads()
+	warmStart := time.Now()
+	warmErr := n.reconcileReleaseFleet(ctx, v2Manifest)
+	warmLatency := time.Since(warmStart)
+	if warmErr != nil {
+		stopGenerator()
+		t.Fatalf("warm CAS v1 -> v2 release: %v", warmErr)
+	}
+	response, err := client.Get(proxyServer.URL + "/")
+	if err != nil {
+		stopGenerator()
+		t.Fatalf("post-cutover probe: %v", err)
+	}
+	body, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if err != nil || response.StatusCode != http.StatusOK || string(body) != "v2" {
+		stopGenerator()
+		t.Fatalf("post-cutover probe status=%d body=%q err=%v", response.StatusCode, body, err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	stopGenerator()
+
+	blobsReused, blobsFetched, bytesFetched := activeCASStats(n)
+	t.Logf("CAS delta sync: attempts=%d non_200=%d transport_errors=%d invalid_bodies=%d blobs_reused=%d blobs_fetched=%d bytes_fetched=%d warm_deploy=%v blob_reads=%d", attempts.Load(), non200.Load(), transportErrors.Load(), invalidBodies.Load(), blobsReused, blobsFetched, bytesFetched, warmLatency, control.totalBlobReads())
+	if non200.Load() != 0 || transportErrors.Load() != 0 || invalidBodies.Load() != 0 {
+		t.Fatalf("load test observed non_200=%d transport_errors=%d invalid_bodies=%d", non200.Load(), transportErrors.Load(), invalidBodies.Load())
+	}
+	if attempts.Load() < 40 {
+		t.Fatalf("load generator produced only %d attempts", attempts.Load())
+	}
+	if blobsFetched != 1 {
+		t.Fatalf("v2 fetched %d blobs, want exactly 1", blobsFetched)
+	}
+	if blobsReused != 10 {
+		t.Fatalf("v2 reused %d blobs, want 10 unchanged asset blobs", blobsReused)
+	}
+	if bytesFetched < 1 || bytesFetched > 4096 {
+		t.Fatalf("v2 fetched %d bytes, want only the small changed executable blob", bytesFetched)
+	}
+	if control.totalBlobReads() != 1 {
+		t.Fatalf("control plane served %d blobs during v2 deploy, want 1", control.totalBlobReads())
+	}
+	if warmLatency >= 2*time.Second {
+		t.Fatalf("CAS warm deploy exceeded 2s gate: %v", warmLatency)
+	}
+	for index := 0; index < 10; index++ {
+		name := filepath.Join("assets", fmt.Sprintf("asset-%02d.bin", index))
+		v1Info, err := os.Stat(filepath.Join(releaseCacheDir(releaseRoot, v1Manifest), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v2Info, err := os.Stat(filepath.Join(releaseCacheDir(releaseRoot, v2Manifest), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(v1Info, v2Info) {
+			t.Fatalf("asset %s is not hardlink-shared between v1 and v2", name)
+		}
+		if v2Info.Mode().Perm() != 0o640 {
+			t.Fatalf("asset %s mode = %o, want 640", name, v2Info.Mode().Perm())
+		}
+	}
+}
+
+func TestMaterializeCASVerifiedCacheSkipsControlPlaneReads(t *testing.T) {
+	source := t.TempDir()
+	writeCASFixtureFile(t, source, "app", []byte("#!/bin/sh\n"), 0o750)
+	artifactManifest, canonical, digest, byDigest, err := sdk.BuildArtifactManifest(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifactManifest.Files) != 1 {
+		t.Fatal("fixture did not build")
+	}
+	control := &releaseArtifactControl{casManifests: map[string][]byte{digest: canonical}, casBlobs: make(map[string][]byte)}
+	for blobDigest, localPath := range byDigest {
+		content, err := os.ReadFile(localPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		control.casBlobs[blobDigest] = content
+	}
+	releaseRoot := t.TempDir()
+	n := &node{control: control, system: "fast-reconcile", releaseRoot: releaseRoot}
+	manifest := sdk.ReleaseManifest{SchemaVersion: "v1", System: "fast-reconcile", Version: digest[:12], ArtifactSHA: digest, ArtifactFormat: sdk.ArtifactFormatCASFilesV1, Command: []string{"./app"}, HealthPath: "/healthz", Replicas: 1}
+	firstDir, firstStats, err := n.materializeWithStats(context.Background(), manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstStats.cacheHit || firstStats.blobsFetched != 1 {
+		t.Fatalf("first materialize stats=%+v", firstStats)
+	}
+	control.casManifests = nil
+	control.casBlobs = nil
+	secondDir, secondStats, err := n.materializeWithStats(context.Background(), manifest)
+	if err != nil {
+		t.Fatalf("verified cache did not satisfy second materialize: %v", err)
+	}
+	if secondDir != firstDir || !secondStats.cacheHit || secondStats.blobsFetched != 0 || secondStats.bytesFetched != 0 {
+		t.Fatalf("second dir=%q stats=%+v, want cache hit without fetches", secondDir, secondStats)
 	}
 }

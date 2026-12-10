@@ -187,6 +187,14 @@ func (c *Client) Artifact(ctx context.Context, digest string) ([]byte, error) {
 	return c.request(ctx, http.MethodGet, c.endpoint("artifacts", digest), nil, 512<<20)
 }
 
+func (c *Client) Manifest(ctx context.Context, digest string) ([]byte, error) {
+	return c.request(ctx, http.MethodGet, c.endpoint("manifests", digest), nil, 16<<20)
+}
+
+func (c *Client) Blob(ctx context.Context, digest string) ([]byte, error) {
+	return c.request(ctx, http.MethodGet, c.endpoint("blobs", digest), nil, 512<<20)
+}
+
 func (c *Client) PutObserved(ctx context.Context, observed sdk.ObservedRelease) error {
 	_, err := c.request(ctx, http.MethodPut, c.endpoint("observed"), observed, 256<<10)
 	return err

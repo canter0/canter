@@ -357,6 +357,30 @@ func (h *HTTPServer) nodeGateway(w http.ResponseWriter, r *http.Request, parts [
 		writeJSON(w, http.StatusOK, snapshot)
 		return
 	}
+	if len(parts) == 2 && parts[0] == "manifests" && r.Method == http.MethodGet {
+		manifest, err := h.service.NodeManifest(r.Context(), node, parts[1])
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(manifest)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(manifest)
+		return
+	}
+	if len(parts) == 2 && parts[0] == "blobs" && r.Method == http.MethodGet {
+		blob, err := h.service.NodeBlob(r.Context(), node, parts[1])
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Length", fmt.Sprintf("%d", len(blob)))
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(blob)
+		return
+	}
 	if len(parts) == 2 && parts[0] == "artifacts" && r.Method == http.MethodGet {
 		artifact, err := h.service.NodeArtifact(r.Context(), node, parts[1])
 		if err != nil {

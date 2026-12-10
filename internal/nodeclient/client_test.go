@@ -26,6 +26,10 @@ func TestClientUsesScopedBearerAndTypedRoutes(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(sdk.NodeSnapshot{SchemaVersion: "v1", System: "api", Generation: "one"})
 		case "/v1/node/artifacts/abc":
 			_, _ = w.Write([]byte("artifact"))
+		case "/v1/node/manifests/def":
+			_, _ = w.Write([]byte("manifest"))
+		case "/v1/node/blobs/ghi":
+			_, _ = w.Write([]byte("blob"))
 		case "/v1/node/observed":
 			_ = json.NewDecoder(r.Body).Decode(&observed)
 			_ = json.NewEncoder(w).Encode(map[string]bool{"accepted": true})
@@ -49,6 +53,14 @@ func TestClientUsesScopedBearerAndTypedRoutes(t *testing.T) {
 	b, err := client.Artifact(t.Context(), "abc")
 	if err != nil || string(b) != "artifact" {
 		t.Fatalf("artifact=%q err=%v", b, err)
+	}
+	b, err = client.Manifest(t.Context(), "def")
+	if err != nil || string(b) != "manifest" {
+		t.Fatalf("manifest=%q err=%v", b, err)
+	}
+	b, err = client.Blob(t.Context(), "ghi")
+	if err != nil || string(b) != "blob" {
+		t.Fatalf("blob=%q err=%v", b, err)
 	}
 	if err := client.PutObserved(t.Context(), sdk.ObservedRelease{SchemaVersion: "v1", System: "api"}); err != nil {
 		t.Fatal(err)

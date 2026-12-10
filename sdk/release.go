@@ -15,18 +15,19 @@ import (
 )
 
 type ReleaseManifest struct {
-	SchemaVersion string            `json:"schemaVersion"`
-	System        string            `json:"system"`
-	Version       string            `json:"version"`
-	ArtifactKey   string            `json:"artifactKey,omitempty"`
-	ArtifactSHA   string            `json:"artifactSha256"`
-	Command       []string          `json:"command"`
-	Environment   map[string]string `json:"environment,omitempty"`
-	HealthPath    string            `json:"healthPath"`
-	PublicPort    int               `json:"publicPort"`
-	Replicas      int               `json:"replicas"`
-	CapacityLease *CapacityLease    `json:"capacityLease,omitempty"`
-	RequestedAt   time.Time         `json:"requestedAt"`
+	SchemaVersion  string            `json:"schemaVersion"`
+	System         string            `json:"system"`
+	Version        string            `json:"version"`
+	ArtifactKey    string            `json:"artifactKey,omitempty"`
+	ArtifactSHA    string            `json:"artifactSha256"`
+	ArtifactFormat string            `json:"artifactFormat,omitempty"`
+	Command        []string          `json:"command"`
+	Environment    map[string]string `json:"environment,omitempty"`
+	HealthPath     string            `json:"healthPath"`
+	PublicPort     int               `json:"publicPort"`
+	Replicas       int               `json:"replicas"`
+	CapacityLease  *CapacityLease    `json:"capacityLease,omitempty"`
+	RequestedAt    time.Time         `json:"requestedAt"`
 }
 
 type CapacityLease struct {

@@ -71,11 +71,12 @@ func nodeSnapshotETag(snapshot sdk.NodeSnapshot) string {
 	var desired any
 	if snapshot.Desired != nil {
 		desired = struct {
-			Version     string            `json:"version"`
-			ArtifactSHA string            `json:"artifactSha256"`
-			Replicas    int               `json:"replicas"`
-			Environment map[string]string `json:"environment,omitempty"`
-		}{snapshot.Desired.Version, snapshot.Desired.ArtifactSHA, snapshot.Desired.Replicas, snapshot.Desired.Environment}
+			Version        string            `json:"version"`
+			ArtifactSHA    string            `json:"artifactSha256"`
+			ArtifactFormat string            `json:"artifactFormat,omitempty"`
+			Replicas       int               `json:"replicas"`
+			Environment    map[string]string `json:"environment,omitempty"`
+		}{snapshot.Desired.Version, snapshot.Desired.ArtifactSHA, snapshot.Desired.ArtifactFormat, snapshot.Desired.Replicas, snapshot.Desired.Environment}
 	}
 	var control any
 	if snapshot.Control != nil {
@@ -97,6 +98,8 @@ func nodeSnapshotETag(snapshot sdk.NodeSnapshot) string {
 type NodeGatewayEngine interface {
 	NodeSnapshot(context.Context, sdk.System) (sdk.NodeSnapshot, error)
 	NodeArtifact(context.Context, sdk.System, string, string) ([]byte, error)
+	NodeManifest(context.Context, sdk.System, string) ([]byte, error)
+	NodeBlob(context.Context, sdk.System, string) ([]byte, error)
 	PutNodeObserved(context.Context, sdk.System, sdk.ObservedRelease) error
 	PutNodeControlAck(context.Context, sdk.System, string, time.Time) error
 	PutNodeRuntimeActionResult(context.Context, sdk.System, sdk.RuntimeActionResult) error
@@ -173,6 +176,42 @@ func (s *Service) NodeArtifact(ctx context.Context, node NodeInstallation, diges
 		return nil, lookupErr
 	}
 	return s.NodeGateway.NodeArtifact(ctx, system, digest, ownedKey)
+}
+
+func validNodeObjectDigest(digest string) bool {
+	if len(digest) != sha256.Size*2 || digest != strings.ToLower(digest) {
+		return false
+	}
+	_, err := hex.DecodeString(digest)
+	return err == nil
+}
+
+func (s *Service) NodeManifest(ctx context.Context, node NodeInstallation, digest string) ([]byte, error) {
+	if s.NodeGateway == nil {
+		return nil, fmt.Errorf("node gateway engine is unavailable")
+	}
+	if !validNodeObjectDigest(digest) {
+		return nil, fmt.Errorf("invalid manifest digest")
+	}
+	system, err := s.nodeSystem(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	return s.NodeGateway.NodeManifest(ctx, system, digest)
+}
+
+func (s *Service) NodeBlob(ctx context.Context, node NodeInstallation, digest string) ([]byte, error) {
+	if s.NodeGateway == nil {
+		return nil, fmt.Errorf("node gateway engine is unavailable")
+	}
+	if !validNodeObjectDigest(digest) {
+		return nil, fmt.Errorf("invalid blob digest")
+	}
+	system, err := s.nodeSystem(ctx, node)
+	if err != nil {
+		return nil, err
+	}
+	return s.NodeGateway.NodeBlob(ctx, system, digest)
 }
 
 func (s *Service) PutNodeObserved(ctx context.Context, node NodeInstallation, observed sdk.ObservedRelease) error {

@@ -103,6 +103,12 @@ func (f *fakeStore) Get(_ context.Context, key string, target any) error {
 	}
 	return json.Unmarshal(payload, target)
 }
+func (f *fakeStore) Exists(_ context.Context, key string) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	_, found := f.objects[key]
+	return found
+}
 func (f *fakeStore) GetBytes(_ context.Context, key string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

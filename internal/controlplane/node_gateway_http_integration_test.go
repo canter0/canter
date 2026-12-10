@@ -37,6 +37,12 @@ func (f *fakeNodeGatewayEngine) setGeneration(generation string) {
 func (f *fakeNodeGatewayEngine) NodeArtifact(context.Context, sdk.System, string, string) ([]byte, error) {
 	return []byte("artifact"), nil
 }
+func (f *fakeNodeGatewayEngine) NodeManifest(context.Context, sdk.System, string) ([]byte, error) {
+	return []byte(`{"schemaVersion":"v1","format":"cas-files-v1","files":[{"path":"app","mode":493,"size":0,"sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"}]}`), nil
+}
+func (f *fakeNodeGatewayEngine) NodeBlob(context.Context, sdk.System, string) ([]byte, error) {
+	return []byte("blob"), nil
+}
 func (f *fakeNodeGatewayEngine) PutNodeObserved(_ context.Context, _ sdk.System, value sdk.ObservedRelease) error {
 	f.observed = value
 	return nil
@@ -99,6 +105,19 @@ func TestNodeGatewayTLSExchangeAndScopedRequests(t *testing.T) {
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK || response.Header.Get("ETag") != `"generation-one"` {
 		t.Fatalf("snapshot HTTP %d etag=%q", response.StatusCode, response.Header.Get("ETag"))
+	}
+	objectDigest := strings.Repeat("a", 64)
+	for _, objectPath := range []string{"manifests", "blobs"} {
+		request, _ = http.NewRequestWithContext(ctx, http.MethodGet, server.URL+"/v1/node/"+objectPath+"/"+objectDigest, nil)
+		request.Header.Set("Authorization", "Bearer "+credential.NodeToken)
+		response, err = server.Client().Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = response.Body.Close()
+		if response.StatusCode != http.StatusOK {
+			t.Fatalf("%s HTTP %d", objectPath, response.StatusCode)
+		}
 	}
 	observed := `{"schemaVersion":"v1","system":"gateway-api","phase":"running","restarts":0,"publicPort":8080,"healthy":true,"updatedAt":"2026-09-01T00:00:00Z"}`
 	request, _ = http.NewRequestWithContext(ctx, http.MethodPut, server.URL+"/v1/node/observed", strings.NewReader(observed))
