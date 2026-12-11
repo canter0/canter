@@ -20,7 +20,6 @@ import { SystemDetail } from "./system-detail";
 import { BillingSettings } from "./billing-settings";
 import { EmbeddedAppSurface } from "./embedded-app-surface";
 import { ActionFeed } from "./action-feed";
-import { GitHubRepositories } from "./github-repositories";
 import { SandboxDashboard } from "./sandbox-dashboard";
 import { SandboxWorkbench } from "./sandbox-workbench";
 import { SuperSandboxDashboard } from "./super-sandbox-dashboard";
@@ -29,7 +28,7 @@ import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./operator-workspace.module.css";
 
 type Lists = { systems?: SystemRecord[]; installations?: Installation[]; initialDeployments?: InitialDeploymentSummary[]; changes?: ChangeSummary[]; actions?: WorkspaceAction[] };
-export function OperatorSurfaceView({ surface, workspaceId, onSelect, conversationId, githubResult, busy, onDeploy, computerChrome, onUseApp, openRequest, onOpenRun }: { onOpenRun?: (runId: string) => Promise<void>; openRequest?: number; onUseApp?: (prompt:string)=>void; computerChrome?: {close:()=>void;expand:()=>void;wide:boolean}; surface: OperatorSurface; workspaceId: string; onSelect: (surface: OperatorSurface) => void; conversationId?: string; githubResult?: string; busy: boolean; onDeploy: (repository: string) => Promise<void> }) {
+export function OperatorSurfaceView({ surface, workspaceId, onSelect, conversationId, githubResult, computerChrome, onUseApp, openRequest, onOpenRun }: { onOpenRun?: (runId: string) => Promise<void>; openRequest?: number; onUseApp?: (prompt:string)=>void; computerChrome?: {close:()=>void;expand:()=>void;wide:boolean}; surface: OperatorSurface; workspaceId: string; onSelect: (surface: OperatorSurface) => void; conversationId?: string; githubResult?: string }) {
   const [data, setData] = useState<Lists | null>(null);
   const [error, setError] = useState("");
   const [retry, setRetry] = useState(0);
@@ -55,7 +54,7 @@ export function OperatorSurfaceView({ surface, workspaceId, onSelect, conversati
   }, [surface.kind, workspaceId, retry]);
   return <EmbeddedAppSurface workspaceId={workspaceId}><div className={styles.embedded} key={surfaceKey(surface)}>
     {surface.kind === "file" || surface.kind === "repository-changes" ? <RepositoryCode surface={surface} workspaceId={workspaceId} onSelect={onSelect} /> : null}
-    {surface.kind === "github" ? <GitHubRepositories workspaceId={workspaceId} conversationId={conversationId} result={githubResult} busy={busy} onDeploy={onDeploy} /> : null}
+    {surface.kind === "github" ? <button className={styles.pickerTrigger} aria-haspopup="dialog" onClick={() => onSelect({kind:"github"})}>Choose a repository</button> : null}
     {surface.kind==="wren-messaging" ? <WrenMessagingPanel workspaceId={workspaceId} conversationId={conversationId}/>:null}
     {surface.kind==="wren-projects" ? <WrenProjectsPanel workspaceId={workspaceId} conversationId={conversationId}/>:null}
     {surface.kind==="wren-extensions" ? <WrenExtensionsPanel workspaceId={workspaceId} conversationId={conversationId} installationId={surface.id} catalogSlug={surface.catalogSlug} openRequest={openRequest} onUse={onUseApp} githubResult={githubResult}/>:null}
