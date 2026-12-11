@@ -41,7 +41,7 @@ import type { SpotlightCommand } from "@/lib/spotlight";
 import { shortcutLabel } from "@/lib/a-shortcuts";
 import { useWorkspace } from "./workspace-context";
 import { useSessionTabs } from "./session-tabs-context";
-import { WorkspaceIcon } from "./workspace-icon";
+import { WorkspaceIcon, type WorkspaceIconName } from "./workspace-icon";
 import { OperatorSurfaceView } from "./operator-surface";
 import { canterFetch, CanterAPIError } from "@/lib/canter-api";
 import { conversationBase, conversationMessages, isSurface, surfaceKey, surfaceLabels, type ConversationDetail, type OperatorEvent, type OperatorRun, type OperatorSurface } from "@/lib/operator-api";
@@ -55,6 +55,13 @@ import { appendDashboardRequestText, commitDashboardRequestToDraft, composerOrig
 import { displayName } from "@/lib/display-name";
 import { type WrenLifecycle, wrenLifecycleEvent } from "@/lib/wren-lifecycle";
 import styles from "./operator-workspace.module.css";
+
+const viewIcons = {
+  compute: "cloudServer", storage: "stack", apps: "apps", deployments: "pipeline", activity: "activity",
+  sandboxes: "sandboxTerminal", "super-sandboxes": "sandboxCollection", computer: "desktop",
+  "wren-responsibility": "agent", "wren-projects": "folder", "wren-memory": "bookmark",
+  "wren-skills": "terminal", "wren-extensions": "apps", "wren-members": "profile", "wren-library": "file",
+} as const satisfies Record<string, WorkspaceIconName>;
 
 const welcomeFallback = "Welcome to Canter. Work with people and Wrens—AI teammates you shape around what you need.\n\nCreate your first Wren, or skip to a general conversation. GitHub is optional when you want to work with code.";
 const computeWelcomeFallback = "Welcome to Canter. Ask for what you need in chat, then inspect your Sandboxes and CI work as it happens.\n\nStart a conversation, or connect GitHub when you want to work with code.";
@@ -947,20 +954,16 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
           </div>)}</div>}
           <div className={styles.surfaceTools}>
             {wrenWorkspace ? <button type="button" className={`${styles.surfaceTool} ${styles.mobilePanelReturn}`} aria-label="Back to conversation" title="Back to conversation" onClick={closePanel}><WorkspaceIcon name="right" style={{transform:"rotate(180deg)"}} width="16" height="16" /><span>Chat</span></button> : null}
-            <div ref={viewMenuAnchor} className={styles.menuAnchor}><button type="button" className={styles.surfaceTool} aria-label="Open workspace view" aria-haspopup="menu" aria-expanded={viewMenu} onClick={() => setViewMenu(!viewMenu)}><WorkspaceIcon name="plus" width="17" height="17" /></button><MotionPresence open={viewMenu}><div className={styles.viewMenu} role="menu" aria-label="Workspace views" onKeyDown={moveMenuFocus}>{(wrenWorkspace ? (["computer", "wren-responsibility", "wren-projects", "wren-memory", "wren-skills", "wren-extensions", "wren-members", "wren-library", ...(data?.products?.some(product => product.id === "sandboxes" && product.enabled) ? ["sandboxes" as const, "super-sandboxes" as const] : [])] as const) : (["compute", "storage", "github", "apps", "deployments", "activity", ...(data?.products?.some(product => product.id === "sandboxes" && product.enabled) ? ["sandboxes" as const, "super-sandboxes" as const] : [])] as const)).map(kind => <button type="button" role="menuitem" tabIndex={-1} key={kind} onClick={() => { openSurface({kind}); setViewMenu(false); }}>{kind === "github" ? "GitHub repositories" : surfaceLabels[kind]}</button>)}{wrenWorkspace && onEditWren ? <button type="button" role="menuitem" tabIndex={-1} onClick={() => { setViewMenu(false); onEditWren(); }}>{room ? "Room settings" : "Wren settings"}</button> : null}</div></MotionPresence></div>
+            <div ref={viewMenuAnchor} className={styles.menuAnchor}><button type="button" className={styles.surfaceTool} aria-label="Open workspace view" aria-haspopup="menu" aria-expanded={viewMenu} onClick={() => setViewMenu(!viewMenu)}><WorkspaceIcon name="plus" width="17" height="17" /></button><MotionPresence open={viewMenu}><div className={styles.viewMenu} role="menu" aria-label="Workspace views" onKeyDown={moveMenuFocus}>{(wrenWorkspace ? (["computer", "wren-responsibility", "wren-projects", "wren-memory", "wren-skills", "wren-extensions", "wren-members", "wren-library", ...(data?.products?.some(product => product.id === "sandboxes" && product.enabled) ? ["sandboxes" as const, "super-sandboxes" as const] : [])] as const) : (["compute", "storage", "github", "apps", "deployments", "activity", ...(data?.products?.some(product => product.id === "sandboxes" && product.enabled) ? ["sandboxes" as const, "super-sandboxes" as const] : [])] as const)).map(kind => <button type="button" role="menuitem" tabIndex={-1} key={kind} onClick={() => { openSurface({kind}); setViewMenu(false); }}>
+              {kind === "github" ? <ProviderIcon provider="github" /> : <WorkspaceIcon name={viewIcons[kind]} width="16" height="16" />}
+              {kind === "github" ? "GitHub repositories" : surfaceLabels[kind]}
+            </button>)}{wrenWorkspace && onEditWren ? <button type="button" role="menuitem" tabIndex={-1} onClick={() => { setViewMenu(false); onEditWren(); }}><WorkspaceIcon name="settings" width="16" height="16" />{room ? "Room settings" : "Wren settings"}</button> : null}</div></MotionPresence></div>
             <button type="button" className={styles.surfaceTool} hidden={overlayPanel} aria-label={wide ? "Restore split view" : "Expand workspace view"} aria-pressed={wide} onClick={() => setWide(!wide)}><WorkspaceIcon name={wide ? "collapse" : "expand"} width="17" height="17" /></button>
           </div>
         </div>
         <div className={styles.surfaceContent}>
           {!wrenWorkspace && inspector ? <div className={styles.inspectorContent} hidden={!inspecting}><WrenWorkNavigation.Provider value={openSurface}>{inspector}</WrenWorkNavigation.Provider></div> : null}
-          {opened.length && workspace ? opened.map((surface, index) => <div key={surfaceKey(surface)} role="tabpanel" id={`${panelId}-view-${index}`} aria-labelledby={`${panelId}-tab-${index}`} hidden={(!wrenWorkspace && inspecting) || !selected || surfaceKey(selected) !== surfaceKey(surface)}>{wrenWorkspace && surface.kind === "wren-artifact" || (!inspecting || wrenWorkspace) && showPanel && selected && surfaceKey(selected) === surfaceKey(surface) ? <OperatorSurfaceView onOpenRun={openRunReply} computerChrome={wrenWorkspace?{close:closePanel,expand:()=>setWide(!wide),wide}:undefined} surface={surface} workspaceId={workspace} onSelect={openSurface} conversationId={id} githubResult={githubResult} busy={sending || !data?.agent.available} onUseApp={prompt=>{editDraft(appendDashboardRequestText(draft,prompt));if(overlayPanel)closePanel();requestAnimationFrame(()=>requestAnimationFrame(()=>{composer.current?.focus();composer.current?.setSelectionRange(composer.current.value.length,composer.current.value.length);}));}} onDeploy={async repository => { await send(undefined, repository); }} /> : null}</div>) : <div className={styles.surfacePlaceholder} hidden={inspecting}>
-            <div className={styles.surfaceHints}>
-              <div><WorkspaceIcon name="apps" /><p>Apps<span>Apps your agent opens</span></p></div>
-              <div><WorkspaceIcon name="file" /><p>Files<span>Code and files it works with</span></p></div>
-              <div><WorkspaceIcon name="check" /><p>Changes<span>Proposals ready for your review</span></p></div>
-              <div><WorkspaceIcon name="activity" /><p>Activity<span>Actions and results as it works</span></p></div>
-            </div>
-          </div>}
+          {opened.length && workspace ? opened.map((surface, index) => <div key={surfaceKey(surface)} role="tabpanel" id={`${panelId}-view-${index}`} aria-labelledby={`${panelId}-tab-${index}`} hidden={(!wrenWorkspace && inspecting) || !selected || surfaceKey(selected) !== surfaceKey(surface)}>{wrenWorkspace && surface.kind === "wren-artifact" || (!inspecting || wrenWorkspace) && showPanel && selected && surfaceKey(selected) === surfaceKey(surface) ? <OperatorSurfaceView onOpenRun={openRunReply} computerChrome={wrenWorkspace?{close:closePanel,expand:()=>setWide(!wide),wide}:undefined} surface={surface} workspaceId={workspace} onSelect={openSurface} conversationId={id} githubResult={githubResult} busy={sending || !data?.agent.available} onUseApp={prompt=>{editDraft(appendDashboardRequestText(draft,prompt));if(overlayPanel)closePanel();requestAnimationFrame(()=>requestAnimationFrame(()=>{composer.current?.focus();composer.current?.setSelectionRange(composer.current.value.length,composer.current.value.length);}));}} onDeploy={async repository => { await send(undefined, repository); }} /> : null}</div>) : null}
         </div>
       </aside>
       {wrenWorkspace && workspace ? <WrenContextDialog open={inspecting || configurationOpen} title={!inspecting&&configuration ? `${wren?.name ?? room?.name ?? "Conversation"} · ${surfaceLabels[configuration.kind]}` : `${wren?.name ?? room?.name ?? "Conversation"} · Settings`} onClose={closeConfiguration}>

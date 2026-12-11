@@ -65,12 +65,6 @@
 .surface[data-empty="true"] { background: var(--paper); }
 .surfaceToolbar { display: flex; align-items: center; height: 46px; flex-shrink: 0; position: relative; padding: 0 44px 0 9px; border-bottom: 1px solid #ffffff08; background: var(--surface-raised); }
 .surfaceContent { overflow: hidden; flex: 1; min-height: 0; }
-.surfacePlaceholder { display: grid; place-items: center; min-height: 100%; padding: 32px 28px 60px; }
-.surfaceHints { display: grid; gap: 24px; width: min(100%, 280px); }
-.surfaceHints > div { display: flex; align-items: flex-start; gap: 13px; }
-.surfaceHints svg { flex-shrink: 0; margin-top: 3px; color: #777; }
-.surfaceHints p { color: #aaa; font-size: 14px; line-height: 1.5; }
-.surfaceHints span { display: block; margin-top: 2px; color: #717171; font-size: 12px; }
 .embedded { container-type: inline-size; min-width: 0; }
 .embedded > section { min-height: auto; padding: 28px 24px; overflow: visible; }
 .embedded > section > div { min-width: 0; }
@@ -239,7 +233,8 @@
 .surfaceTools { display: flex; align-items: center; gap: 1px; flex-shrink: 0; }
 .surfaceTool { display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--radius-control); color: #aaa; }
 .viewMenu { position: absolute; top: calc(100% + 9px); right: 0; z-index: 40; width: 204px; padding: var(--menu-inset); background: #242424; border: 1px solid #424242; border-radius: var(--radius-menu); box-shadow: 0 12px 40px #0008; }
-.viewMenu button { display: block; width: 100%; text-align: left; min-height: 36px; padding: 9px; border-radius: var(--radius-menu-item); font-size: 13px; }
+.viewMenu button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; min-height: 36px; padding: 9px; border-radius: var(--radius-menu-item); font-size: 13px; }
+.viewMenu button svg { flex: none; width: 16px; height: 16px; }
 .viewMenu button:hover, .viewMenu button:focus-visible { background: #333; }
 .workspace[data-wide="true"] { grid-template-columns: minmax(0,0fr) minmax(0,1fr); gap: 0; }
 .workspace[data-wide="true"] .conversationPane { visibility: hidden; }
@@ -427,7 +422,7 @@
 .workspace[data-wren="true"] .surfaceTool { color:rgb(var(--ui-text-secondary)); }
 .workspace[data-wren="true"] .inspectorTitle { font-size:12px; color:rgb(var(--ui-text-secondary)); }
 .inspectorContent { height:100%; overflow:auto; overscroll-behavior:contain; }
-.workspace[data-wren="true"] :is(.surfacePlaceholder,.inspectorContent)[hidden] { display:none; }
+.workspace[data-wren="true"] .inspectorContent[hidden] { display:none; }
 .workspace[data-wren="true"] .replyContext { border-radius:10px; margin:0 0 10px; font-size:12px; }
 .workspace[data-wren="true"] .embedded > section { padding:24px var(--wren-panel-inset) 32px; }
 .workspace[data-wren="true"] .conversation[hidden],.workCanvas[hidden] { display:none; }
