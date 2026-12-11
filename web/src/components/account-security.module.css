@@ -1,4 +1,12 @@
 .rowActions { display: flex; align-items: center; gap: 12px; }
+div.browserGroup { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; min-height: 44px; padding-block: 2px; }
+.browserToggle { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; border-radius: 6px; color: rgb(var(--ui-text-primary)); font-size: 13px; cursor: pointer; text-align: left; }
+.browserToggle svg { flex: none; color: rgb(var(--ui-text-secondary)); transform: rotate(-90deg); }
+.browserToggle[aria-expanded="true"] svg { transform: none; }
+.browserToggle:hover { text-decoration: underline; text-underline-offset: 3px; }
+.browserToggle:focus-visible { outline: 2px solid rgb(var(--ui-text-secondary)); outline-offset: 2px; }
+.otherBrowsers { border-inline-start: 1px solid rgb(var(--ui-border-primary)); }
+.browserScope { padding: 4px 0 8px; margin-block: 0; color: rgb(var(--ui-text-secondary)); font-size: 12px; line-height: 1.5; }
 .availability { padding: 16px 0; color: #aaa; font-size: 12px; line-height: 1.6; }
 .passkeyRow { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 52px; padding: 6px 0; border-bottom: 1px solid #323232; }
 .passkeyRow:last-child { border-bottom: 0; }
@@ -38,5 +46,5 @@
 .dialogError { margin: 18px 0 0; }
 @keyframes appear { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 @media(max-width: 480px) { .dialog { padding: 20px; } .codes { gap: 8px; padding: 12px; font-size: 11px; } }
-@media(pointer: coarse) { .iconButton { width: 44px; height: 44px; } .menu button { min-height: 44px; } }
+@media(pointer: coarse) { .iconButton { width: 44px; height: 44px; } .menu button { min-height: 44px; } .browserToggle { min-height: 44px; } }
 @media(prefers-reduced-motion: reduce) { .dialog[open] { animation: none; } }

@@ -1,4 +1,5 @@
 "use client";
+import { hasLikelyPromptSecret } from "@/lib/prompt-secrets";
 import { useCallback, useEffect, useLayoutEffect, useId, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { appendDictationDraft } from "@/lib/wren-dictation";
 import { useWrenDictation } from "./use-wren-dictation";
@@ -106,6 +107,7 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
   const closeMenu = useCallback(() => setMenu(null), []);
   const changeModelMenu = useCallback((open: boolean) => setMenu(open ? "model" : null), []);
   const hintId = useId();
+  const warningId = useId();
   const uploadHintId = useId();
   const contextLabelId = useId();
   usePopover(menu === "context", contextMenu, closeMenu);
@@ -163,6 +165,8 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
     } finally { readLock.current = false; setReading(false); }
   }
   const canSend = ready && !disabled && !reading && !dictation.busy && (!!draft.trim() || attachments.length > 0);
+  const secretWarning = hasLikelyPromptSecret(draft);
+  const sendNormally = () => { if (canSend && !sending && !secretWarning) onSend(); };
   const showStop = running && !canSend;
   const statusHint = sending ? "Sending…" : stopping ? "Requesting stop…" : running && (draft || attachments.length) ? "Send another message while work continues." : "";
   const showHint = !!statusHint || (!hintDismissed && !draft);
@@ -170,12 +174,13 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
   const attachmentFull = attachments.length >= attachmentLimits.count || attachedBytes >= attachmentLimits.totalMB * 1048576;
   return <div className={styles.promptCard} data-operator-composer data-dragging={dragging} data-sending={sending} data-running={running} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = sending || attachmentFull ? "none" : "copy"; setDragging(!sending); } }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }} onDrop={event => { setDragging(false); const files = transferredFiles(event.dataTransfer); if (files.length) { event.preventDefault(); void attach(files); } }}>
     {mention && wrenPicker ? <WrenMentionPicker wrens={wrens} shared={sharedConversation} query={mention.query} blockedConversation={sharedConversation && mention.category === "conversations"} inputRef={inputRef} onPick={pickWrenMention} onClose={() => setMentionDismissed(true)}/> : mention ? <GitHubMentionPicker workspaceId={data?.workspace.id} query={mention.query} category={mention.category} systems={(data?.systems ?? []).map(item => item.contract.metadata.name)} deployments={data?.initialDeployments ?? []} conversations={sharedConversation ? [] : data?.conversations ?? []} inputRef={inputRef} onPick={pickMention} onClose={() => setMentionDismissed(true)} /> : null}
-    <form className={styles.promptForm} data-has-apps={appsEnabled||undefined} aria-busy={sending || reading || dictation.busy} onSubmit={event => { event.preventDefault(); if (canSend) onSend(); }}>
+    <form className={styles.promptForm} data-has-apps={appsEnabled||undefined} aria-busy={sending || reading || dictation.busy} onSubmit={event => { event.preventDefault(); sendNormally(); }}>
       <div className={styles.composerInput}>
       {attachments.length ? <OperatorAttachments items={attachments} disabled={sending || reading} onRemove={id => onAttachments(attachments.filter(item => item.id !== id))} /> : null}
       {reading ? <p className={styles.attachmentStatus} role="status">Preparing attachments…</p> : null}
-      <textarea ref={inputRef} aria-label={recipient ? `Message ${recipient}` : "Message Canter"} aria-controls={mention ? "context-mention-picker" : undefined} aria-haspopup="dialog" placeholder={placeholder??(replying ? "Reply to message…" : recipient ? `Message ${recipient}…` : "Ask Canter anything…")} aria-describedby={showHint ? hintId : undefined} rows={1} value={draft} readOnly={sending} maxLength={20000} onChange={event => { onChange(event.target.value); setCaret(event.target.selectionStart); setMentionDismissed(false); }} onSelect={event => setCaret(event.currentTarget.selectionStart)} onPaste={event => { const files = transferredFiles(event.clipboardData); if (files.length) { event.preventDefault(); void attach(files); } }} onKeyDown={event => { if (event.defaultPrevented) return; if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!event.repeat && canSend) onSend(); } }} />
+      <textarea ref={inputRef} aria-label={recipient ? `Message ${recipient}` : "Message Canter"} aria-controls={mention ? "context-mention-picker" : undefined} aria-haspopup="dialog" placeholder={placeholder??(replying ? "Reply to message…" : recipient ? `Message ${recipient}…` : "Ask Canter anything…")} aria-describedby={[showHint && hintId, secretWarning && warningId].filter(Boolean).join(" ") || undefined} rows={1} value={draft} readOnly={sending} maxLength={20000} onChange={event => { onChange(event.target.value); setCaret(event.target.selectionStart); setMentionDismissed(false); }} onSelect={event => setCaret(event.currentTarget.selectionStart)} onPaste={event => { const files = transferredFiles(event.clipboardData); if (files.length) { event.preventDefault(); void attach(files); } }} onKeyDown={event => { if (event.defaultPrevented) return; if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!event.repeat) sendNormally(); } }} />
       {context ? <button className={styles.contextPill} type="button" aria-label="Remove context" title="Remove context" onClick={onClearContext}><WorkspaceIcon name={context.kind === "conversation" ? "message" : "file"} width="13" height="13" />{context.kind === "conversation" ? data?.conversations.find(item => item.id === context.id)?.title ?? "Conversation" : context.path?.split("/").at(-1) ?? context.repository ?? context.system ?? surfaceLabels[context.kind]}<WorkspaceIcon name="close" width="12" height="12" /></button> : null}
+      {secretWarning ? <p id={warningId} className={styles.attachmentStatus} role="status">This message may contain a secret. Remove it before sending, or choose Send anyway. <button type="button" className={styles.secretOverride} disabled={!canSend || sending} onClick={() => { if (canSend && !sending) onSend(); }}>Send anyway</button></p> : null}
       </div>
       <div className={styles.promptToolbar}><div className={styles.promptControls}>
         <div ref={contextMenu} className={styles.composerAddAnchor}><button ref={addButton} type="button" className={`${shared.iconButton} ${styles.composerAdd}`} aria-label="Attach files or add context" title="Attach files or add context" aria-haspopup="menu" aria-expanded={menu === "context"} disabled={sending} onClick={() => setMenu(menu === "context" ? null : "context")}><WorkspaceIcon name="plus" /></button>
@@ -201,7 +206,7 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
       </div><div className={styles.promptControls}>
         <WrenDictationControl dictation={dictation}/>
         {running && canSend ? <button type="button" className={styles.stopCircle} aria-label={stopping ? "Requesting stop" : stopLabel} title={`${stopLabel} · Completed operations remain saved`} disabled={!ready || stopping} onClick={onStop}><span /></button> : null}
-        <button type={showStop ? "button" : "submit"} className={styles.primaryAction} data-stop={showStop} aria-label={showStop ? stopping ? "Requesting stop" : stopLabel : sending ? "Sending message" : "Send message"} title={showStop ? `${stopLabel} · Completed operations remain saved` : "Send message · Enter"} disabled={showStop ? !ready || stopping : !canSend} onClick={showStop ? onStop : undefined}>
+        <button type={showStop ? "button" : "submit"} className={styles.primaryAction} data-stop={showStop} aria-label={showStop ? stopping ? "Requesting stop" : stopLabel : sending ? "Sending message" : "Send message"} title={showStop ? `${stopLabel} · Completed operations remain saved` : "Send message · Enter"} disabled={showStop ? !ready || stopping : !canSend || sending || secretWarning} onClick={showStop ? onStop : undefined}>
           <span className={styles.actionGlyph} data-visible={!showStop}><WorkspaceIcon name="arrow" width="18" height="18" /></span>
           <span className={styles.actionGlyph} data-visible={showStop}><span className={styles.stopSquare} /></span>
         </button></div></div>

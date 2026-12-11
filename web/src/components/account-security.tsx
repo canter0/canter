@@ -42,12 +42,17 @@ export function AccountSecurity() {
   const [showReauth, setShowReauth] = useState(false);
   const [setup, setSetup] = useState<{ secret: string; qr: string } | null>(null);
   const [cliDevices, setCLIDevices] = useState<CLIDevice[] | null>(null);
+  const [showOtherBrowsers, setShowOtherBrowsers] = useState(false);
+  const otherBrowserList = useId();
+  const activeSessionsHeading = useRef<HTMLHeadingElement>(null);
+  const otherBrowsersToggle = useRef<HTMLButtonElement>(null);
   // Keep interrupted changes only in memory; canceling the dialog discards them.
   const pendingChange = useRef<(() => Promise<void>) | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const passkeyButton = useRef<HTMLButtonElement>(null);
   const authenticatorActions = useRef<HTMLDivElement>(null);
   const returnToAuthenticator = useRef(false);
+  const initialHashHandled = useRef(false);
   useEffect(() => {
     if (!dialog && !busy && returnFocus.current) {
       const fallback = returnToAuthenticator.current ? authenticatorActions.current?.querySelector("button") : passkeyButton.current;
@@ -73,6 +78,16 @@ export function AccountSecurity() {
     });
     return () => { active = false; };
   }, []);
+  useEffect(() => {
+    if (initialHashHandled.current || !data) return;
+    const hash = window.location.hash;
+    if (hash !== "#active-sessions" && hash !== "#cli-devices") return;
+    const target = document.getElementById(hash.slice(1));
+    if (target) {
+      initialHashHandled.current = true;
+      target.scrollIntoView();
+    }
+  }, [data, cliDevices]);
   useEffect(() => {
     let active = true;
     // The browser-only device list doubles as the capability probe: a 404
@@ -158,6 +173,19 @@ export function AccountSecurity() {
   }
   function saved(text: string) { closeDialog(); setMessage(text); }
 
+  const currentBrowser = data?.sessions.find(session => session.current);
+  const otherBrowsers = data?.sessions.filter(session => !session.current) ?? [];
+  function signOutBrowser(id?: string) {
+    const all = id === undefined;
+    const last = otherBrowsers.length === 1;
+    if (busyRef.current) return;
+    (all || last ? activeSessionsHeading.current : otherBrowsersToggle.current)?.focus({ preventScroll: true });
+    void run(async () => {
+      await mutate(`sessions/${all ? "others" : encodeURIComponent(id)}`, {}, "DELETE");
+      if (all || last) setShowOtherBrowsers(false);
+      setMessage(all ? "Other browsers signed out." : "Session signed out.");
+    }, false);
+  }
   const title = showReauth ? "Confirm your identity"
     : dialog?.kind === "password" ? data?.hasPassword ? "Change password" : "Add a password"
     : dialog?.kind === "add-passkey" ? "Add a passkey"
@@ -204,21 +232,24 @@ export function AccountSecurity() {
           {!data.passkeysAvailable ? <p className={security.availability}>Passkey setup is temporarily unavailable.</p> : null}
         </div>
       </section>
-      <section className={styles.section}>
-        <h2>Active sessions</h2>
+      <section id="active-sessions" className={styles.section}>
+        <h2 ref={activeSessionsHeading} tabIndex={-1}>Active sessions</h2>
         <div className={styles.card}>
-          {data.sessions.map(session => {
-            const label = sessionDeviceLabel(session.userAgent);
-            const seen = new Date(session.lastSeenAt).toLocaleString();
-            const where = session.ip || "Location unavailable";
-            return <SettingRow key={session.id} title={session.current ? `This browser · ${label}` : label} description={`${where} · Active ${seen}${session.userAgent ? ` · ${session.userAgent}` : ""}`}>
-              {session.current ? <span className={styles.badge}>Current</span> : <button disabled={busy} className={styles.button} aria-label={`Sign out ${label}, ${where}, active ${seen}`} onClick={() => void run(async () => { await mutate(`sessions/${session.id}`, {}, "DELETE"); setMessage("Session signed out."); }, false)}>Sign out</button>}
-            </SettingRow>;
-          })}
-          <SettingRow title="Sign out other sessions"><button className={styles.button} disabled={busy || data.sessions.length < 2} onClick={() => void run(async () => { await mutate("sessions/others", {}, "DELETE"); setMessage("Other sessions signed out."); }, false)}>Sign out others</button></SettingRow>
+          {currentBrowser ? <BrowserSessionRow session={currentBrowser} disabled={busy} onSignOut={signOutBrowser} /> : null}
+          {otherBrowsers.length ? <>
+            <div className={`${styles.row} ${security.browserGroup}`}>
+              <button type="button" ref={otherBrowsersToggle} className={security.browserToggle} aria-expanded={showOtherBrowsers} aria-controls={otherBrowserList} onClick={() => setShowOtherBrowsers(value => !value)}>
+                <WorkspaceIcon name="down" width="14" height="14" />
+                {otherBrowsers.length} other {otherBrowsers.length === 1 ? "browser" : "browsers"}
+              </button>
+              <button type="button" className={styles.button} disabled={busy} onClick={() => signOutBrowser()}>Sign out other browsers</button>
+            </div>
+            <div className={security.otherBrowsers} id={otherBrowserList} hidden={!showOtherBrowsers}>{otherBrowsers.map(session => <BrowserSessionRow key={session.id} session={session} disabled={busy} onSignOut={signOutBrowser} />)}</div>
+          </> : <p className={security.browserScope}>No other browsers signed in.</p>}
+          <p className={security.browserScope}>This browser stays signed in. {cliDevices !== null ? <><a className="rule-link" href="#cli-devices" onClick={event => { event.preventDefault(); document.getElementById("cli-devices")?.scrollIntoView(); }}>CLI devices</a>, </> : "CLI devices, "}<Link className="rule-link" href="/app/account/api-keys">API keys</Link>, and <Link className="rule-link" href="/app/settings/agent">connected agents</Link> are not affected.</p>
         </div>
       </section>
-      {cliDevices !== null ? <section className={styles.section}>
+      {cliDevices !== null ? <section id="cli-devices" className={styles.section}>
         <h2>Connected CLI devices</h2>
         <div className={styles.card}>
           {cliDevices.length ? cliDevices.map(device => {
@@ -325,6 +356,15 @@ function SecurityDialog({ title, children, busy, dismissible, focusKey, onClose 
     <header><h2 id={id} tabIndex={-1}>{title}</h2>{dismissible ? <button type="button" disabled={busy} className={security.iconButton} aria-label="Close dialog" onClick={close}><WorkspaceIcon name="close" /></button> : null}</header>
     {children}
   </dialog>;
+}
+
+function BrowserSessionRow({ session, disabled, onSignOut }: { session: Security["sessions"][number]; disabled: boolean; onSignOut: (id: string) => void }) {
+  const label = sessionDeviceLabel(session.userAgent);
+  const seen = new Date(session.lastSeenAt).toLocaleString();
+  const where = session.ip || "Location unavailable";
+  return <SettingRow title={session.current ? `This browser · ${label}` : label} description={`${where} · Active ${seen}${session.userAgent ? ` · ${session.userAgent}` : ""}`}>
+    {session.current ? <span className={styles.badge}>Current</span> : <button disabled={disabled} className={styles.button} aria-label={`Sign out ${label}, ${where}, active ${seen}`} onClick={() => onSignOut(session.id)}>Sign out</button>}
+  </SettingRow>;
 }
 
 function PasskeyRow({ passkey, disabled, onRename, onRemove }: { passkey: Passkey; disabled: boolean; onRename: () => void; onRemove: () => void }) {

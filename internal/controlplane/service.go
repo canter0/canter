@@ -404,7 +404,7 @@ func (s *Service) AuthorizeChange(ctx context.Context, workspaceID, systemName, 
 		return sdk.Change{}, err
 	}
 	if base := current.Plan.BaseRevision; base.SystemRevision != 0 && (base.SystemRevision != record.Revision || base.WorkspaceRevision != workspace.Revision) {
-		return sdk.Change{}, fmt.Errorf("%w: change base revision is stale", ErrConflict)
+		return sdk.Change{}, fmt.Errorf("%w: change base revision is stale", errDeploymentApprovalStale)
 	}
 	change, err := s.Engine.AuthorizeChange(sdk.WithActor(ctx, actor), record.Contract, changeID, digest)
 	if err != nil {
@@ -490,7 +490,7 @@ func (d *Dispatcher) runOne(parent context.Context, execution Execution) {
 		}
 		if err == nil {
 			if base := change.Plan.BaseRevision; base.SystemRevision != 0 && (base.SystemRevision != record.Revision || base.WorkspaceRevision != workspace.Revision) {
-				err = fmt.Errorf("%w: change base revision is stale", ErrConflict)
+				err = fmt.Errorf("%w: change base revision is stale", errDeploymentApprovalStale)
 			}
 		}
 		if err == nil && change.Plan.Impact.MonthlyCostDeltaCents > 0 {

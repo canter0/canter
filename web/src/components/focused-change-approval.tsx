@@ -6,11 +6,17 @@ import { useEffect, useState } from "react";
 import { CanterAPIError, canterFetch, type ChangeApprovalResult, type ChangeApprovalReview } from "@/lib/canter-api";
 
 export function FocusedChangeApproval({ token }: { token: string }) {
+  return <FocusedChangeApprovalContent key={token} token={token} />;
+}
+
+function FocusedChangeApprovalContent({ token }: { token: string }) {
   const router = useRouter();
   const [review, setReview] = useState<ChangeApprovalReview | null>(null);
   const [result, setResult] = useState<ChangeApprovalResult | null>(null);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [stale, setStale] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
   const reviewPath = `/approve/change/${encodeURIComponent(token)}`;
 
   useEffect(() => {
@@ -24,21 +30,30 @@ export function FocusedChangeApproval({ token }: { token: string }) {
           router.replace(`/sign-in?next=${encodeURIComponent(reviewPath)}`);
           return;
         }
-        if (!cancelled) setError(cause instanceof Error ? cause.message : "This review route is unavailable.");
+        if (!cancelled) {
+          if (cause instanceof CanterAPIError && cause.status === 404) {
+            setUnavailable(true);
+            setError("This approval link is no longer available. It may have expired or already been used.");
+          } else setError(cause instanceof Error ? cause.message : "This review route is unavailable.");
+        }
       }
     })();
     return () => { cancelled = true; };
   }, [reviewPath, router, token]);
 
   async function approve() {
-    if (!review || !review.canApprove || pending) return;
+    if (!review || !review.canApprove || pending || stale || unavailable) return;
     setPending(true);
     setError("");
     try {
       const accepted = await canterFetch<ChangeApprovalResult>(`/change-approvals/${encodeURIComponent(token)}/approve`, { method: "POST", body: "{}" });
       setResult(accepted);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Canter could not record this approval.");
+      if (cause instanceof CanterAPIError && cause.status === 404) {
+        setUnavailable(true);
+        setError("This approval link is no longer available. It may have expired or already been used.");
+      } else if (cause instanceof CanterAPIError && cause.code === "deployment_approval_stale") setStale(true);
+      else setError(cause instanceof Error ? cause.message : "Canter could not record this approval.");
     } finally {
       setPending(false);
     }
@@ -78,6 +93,7 @@ export function FocusedChangeApproval({ token }: { token: string }) {
               <h1 className="display mt-4 max-w-[780px] text-[clamp(34px,4.2vw,58px)] leading-[1.02] tracking-[-0.04em]">{change?.summary ?? (error ? "This review route cannot be used." : "Loading exact Change.")}</h1>
             </div>
             {error ? <div role="alert" className="mt-8 border-l-2 border-[var(--ink)] pl-4 leading-5">{error}</div> : null}
+            {stale ? <div role="alert" className="mt-8 border-l-2 border-[var(--ink)] pl-4 leading-5">This change is based on an outdated version. Ask your agent to draft a new proposal. <Link href="/app/changes">Review deployment proposals</Link></div> : null}
             {review ? <div className="mt-10 grid gap-x-16 gap-y-12 lg:grid-cols-[1.15fr_1fr]">
               <div>
                 <div className="meta border-b border-[var(--rule)] pb-3">EXECUTION PLAN · {change?.operations?.length ?? 0} STEPS</div>
@@ -88,7 +104,7 @@ export function FocusedChangeApproval({ token }: { token: string }) {
                 {assessment.map(([key, value]) => <div key={key} className="flex min-h-12 items-center justify-between gap-8 border-b border-[var(--rule)] py-3"><span>{key}</span><span className={`max-w-[270px] break-all text-right text-[var(--muted)] ${key === "digest" ? "text-[9px]" : ""}`}>{value}</span></div>)}
               </div>
             </div> : null}
-            {review ? <div className="mt-14 flex flex-col items-start justify-between gap-6 border-t border-[var(--ink)] pt-7 sm:flex-row sm:items-center"><p className="max-w-[520px] text-[var(--muted)]">This route can authorize and enqueue only the digest shown above. It cannot grant the agent broader permission and cannot be replayed.</p><button onClick={() => void approve()} disabled={pending || !review.canApprove} className="h-11 min-w-[230px] bg-[var(--ink)] px-6 text-[var(--paper)] disabled:opacity-50">{pending ? "Recording…" : review.canApprove ? "Approve + apply exact Change" : "Approval unavailable"}</button></div> : null}
+            {review && !stale && !unavailable ? <div className="mt-14 flex flex-col items-start justify-between gap-6 border-t border-[var(--ink)] pt-7 sm:flex-row sm:items-center"><p className="max-w-[520px] text-[var(--muted)]">This route can authorize and enqueue only the digest shown above. It cannot grant the agent broader permission and cannot be replayed.</p><button onClick={() => void approve()} disabled={pending || !review.canApprove} className="h-11 min-w-[230px] bg-[var(--ink)] px-6 text-[var(--paper)] disabled:opacity-50">{pending ? "Recording…" : review.canApprove ? "Approve + apply exact Change" : "Approval unavailable"}</button></div> : null}
           </>
         )}
       </section>

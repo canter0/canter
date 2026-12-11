@@ -200,6 +200,7 @@
 .attachmentError button { display: grid; place-items: center; flex: none; width: 28px; height: 28px; border-radius: 6px; }
 .attachmentError button:hover { background: #ffffff0d; }
 .attachmentStatus { margin-bottom: 6px; color: var(--muted); font-size: 12px; }
+.secretOverride { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
 .attachments { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0 5px; }
 .attachment { position: relative; display: flex; border: 1px solid #ffffff12; border-radius: 12px; max-width: 220px; min-width: 0; background: #282828; }
 .attachmentPreview { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 5px 36px 5px 5px; text-align: left; border-radius: inherit; }

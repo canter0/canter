@@ -900,11 +900,17 @@ func (s *Store) Workspace(ctx context.Context, id string) (Workspace, error) {
 }
 
 func (s *Store) Audit(ctx context.Context, workspaceID string, actor sdk.ActorRef, action, subject string, metadata any) error {
+	return s.auditWith(ctx, s.pool, workspaceID, actor, action, subject, metadata)
+}
+
+func (s *Store) auditWith(ctx context.Context, q interface {
+	Exec(context.Context, string, ...any) (pgconn.CommandTag, error)
+}, workspaceID string, actor sdk.ActorRef, action, subject string, metadata any) error {
 	id, _ := newID("evt_")
 	raw, err := json.Marshal(metadata)
 	if err != nil {
 		return err
 	}
-	_, err = s.pool.Exec(ctx, `INSERT INTO audit_events(id,workspace_id,actor_kind,actor_id,session_id,action,subject,metadata,occurred_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, workspaceID, actor.Kind, actor.ID, actor.SessionID, action, subject, raw, s.now())
+	_, err = q.Exec(ctx, `INSERT INTO audit_events(id,workspace_id,actor_kind,actor_id,session_id,action,subject,metadata,occurred_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, workspaceID, actor.Kind, actor.ID, actor.SessionID, action, subject, raw, s.now())
 	return err
 }

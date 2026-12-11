@@ -9,6 +9,10 @@ test('audit action strings map to readable phrases', () => {
  assert.equal(auditActionPhrase('memory.deleted'), 'deleted organization note');
  assert.equal(auditActionPhrase('invite.revoked'), 'revoked invitation');
  assert.equal(auditActionPhrase('execution.queued'), 'queued execution');
+ assert.equal(auditActionPhrase('ci.github.connected'), 'connected GitHub for CI');
+ assert.equal(auditActionPhrase('app.access.installed'), 'installed');
+ assert.equal(auditActionPhrase('app.access.updated'), 'updated access to');
+ assert.equal(auditActionPhrase('app.access.revoked'), 'revoked access to');
 });
 test('unknown actions degrade to words instead of dots', () => {
  assert.equal(auditActionPhrase('something.else-happened'), 'something else happened');

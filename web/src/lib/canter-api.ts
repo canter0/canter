@@ -203,6 +203,7 @@ export type InitialDeploymentOperation = {
 
 export type InitialDeploymentDetail = InitialDeploymentSummary & {
   schemaVersion: string;
+  replacementDeploymentId?: string;
   workspaceId: string;
   draftedBy: ActorRef;
   authorization?: ExactAuthorization;

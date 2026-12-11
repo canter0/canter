@@ -1249,7 +1249,15 @@ func (h *HTTPServer) initialDeployments(w http.ResponseWriter, r *http.Request, 
 			writeStoreError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, publicInitialDeployment(deployment))
+		var replacement string
+		if deployment.Phase == "failed" && isInitialDeploymentStaleFailure(deployment.Failure) {
+			replacement, _ = h.service.Store.replacementInitialDeploymentID(r.Context(), deployment)
+		}
+		response := struct {
+			InitialDeployment
+			ReplacementDeploymentID string `json:"replacementDeploymentId,omitempty"`
+		}{publicInitialDeployment(deployment), replacement}
+		writeJSON(w, http.StatusOK, response)
 		return
 	}
 	if len(parts) == 2 && parts[1] == "authorize" && r.Method == http.MethodPost {
@@ -1522,6 +1530,9 @@ func writeJSON(w http.ResponseWriter, status int, value any) {
 }
 func writeError(w http.ResponseWriter, status int, err error) {
 	detail := map[string]any{"message": err.Error()}
+	if errors.Is(err, errDeploymentApprovalStale) {
+		detail["code"] = "deployment_approval_stale"
+	}
 	var unsupported *computeclass.UnsupportedClassError
 	if errors.As(err, &unsupported) {
 		detail["code"] = computeclass.UnsupportedCode
