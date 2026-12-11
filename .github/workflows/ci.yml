@@ -41,6 +41,8 @@ jobs:
           echo "CI scope: $kind"
 
   ci-tools:
+    needs: scope
+    if: needs.scope.outputs.kind != 'web'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -50,6 +52,8 @@ jobs:
       - run: bash -n scripts/canter-ci-public-benchmark.sh
 
   sdks:
+    needs: scope
+    if: needs.scope.outputs.kind != 'web'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -140,6 +144,26 @@ jobs:
             echo "::error::The required Go suites ended with $GO_SUITES_RESULT"
             exit 1
           fi
+
+  release-runtime:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: bash scripts/package-release-runtime.sh "$RUNNER_TEMP/runtime.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runtime-${{ github.sha }}
+          path: ${{ runner.temp }}/runtime.tar.gz
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
 
   web:
     runs-on: ubuntu-latest
