@@ -9,10 +9,10 @@ Canter is infrastructure you can talk to — but more precisely, infrastructure 
 
 <Cards>
   <Card title="CLI" href="/docs/cli">
-    `go install github.com/canter0/canter-cli/cmd/canter@latest` — use an API key for your own requests or connect an agent with device authorization.
+    `curl -fsSL https://canter.dev/install | sh` — use an API key for your own requests or connect an agent with device authorization.
   </Card>
   <Card title="Go SDK" href="/docs/sdk">
-    `go get github.com/canter0/canter-sdk-go` — the typed client: bootstrap, inspect Systems, draft Changes, evaluate policies, request approvals.
+    `curl -fsSL https://canter.dev/install/sdk | sh` — run inside your Go module to add the typed client.
   </Card>
   <Card title="MCP endpoint" href="/docs/general/protocol">
     `https://canter.dev/api/canter/mcp` — Streamable HTTP, discoverable from the machine contract at `/.well-known/canter`.

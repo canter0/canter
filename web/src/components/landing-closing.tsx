@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { AgentOnboardingPrompt } from "./agent-onboarding-prompt";
+import { CLIInstallCommand } from "./cli-install-command";
 import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./landing-closing.module.css";
 
@@ -8,7 +8,7 @@ export function LandingGetStarted() {
     <section className={styles.section} id="get-started" aria-labelledby="get-started-title">
       <div className={styles.content}>
         <h2 id="get-started-title">Get started with Canter.</h2>
-        <AgentOnboardingPrompt className={styles.onboarding} />
+        <CLIInstallCommand className={styles.onboarding} />
         <Link className={styles.account} href="/create-account">
           Create an account <WorkspaceIcon name="external" width={17} height={17} />
         </Link>

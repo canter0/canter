@@ -8,10 +8,10 @@ description: Install the Canter CLI or Go SDK.
 The CLI is the fastest way to connect a terminal-based agent (or yourself) to Canter. It handles device authorization, credential files, token rotation, and the MCP bridge.
 
 ```sh
-go install github.com/canter0/canter-cli/cmd/canter@latest
+curl -fsSL https://canter.dev/install | sh
 ```
 
-Verify:
+The [CLI installer](/install) installs `canter` into `~/.local/bin` by default. Add that directory to your `PATH`, then verify:
 
 ```sh
 canter version
@@ -22,16 +22,18 @@ canter discover
 
 ## Go SDK
 
-For agents and automation written in Go:
+Run the [SDK installer](/install/sdk) from the Go module that will use Canter:
 
 ```sh
-go get github.com/canter0/canter-sdk-go
+curl -fsSL https://canter.dev/install/sdk | sh
 ```
 
 ```go
 client, err := canter.New("https://canter.dev", nil)
 if err != nil { /* handle */ }
 ```
+
+If you prefer Go tooling, use `go install github.com/canter0/canter-cli/cmd/canter@latest` for the CLI or `go get github.com/canter0/canter-sdk-go@v0.2.0` for the SDK.
 
 The client never follows redirects while carrying bearer or refresh credentials, and deliberately exposes no raw VM, object-storage, or provider-credential API.
 
