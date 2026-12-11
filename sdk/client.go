@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/canter0/canter/internal/model"
 	"github.com/canter0/canter/internal/provider/compute"
@@ -22,6 +24,7 @@ type Client struct {
 	model                 modelProvider
 	compute               computeProvider
 	m1                    objectStore
+	sshHostKeyProbe       func(context.Context, string) (string, error)
 	createReconcileGrace  time.Duration
 	managedLookupInterval time.Duration
 }
@@ -52,6 +55,7 @@ type objectStore interface {
 	PutJSONIfMatch(context.Context, string, string, any) (string, bool, error)
 	Get(context.Context, string, any) error
 	GetBytes(context.Context, string) ([]byte, error)
+	GetOptionalBytesLimited(context.Context, string, int64) ([]byte, bool, error)
 	GetJSONVersion(context.Context, string, any) (bool, string, error)
 	GetOptional(context.Context, string, any) (bool, error)
 	PresignPut(context.Context, string, time.Duration) (string, error)
@@ -103,6 +107,10 @@ func (p *BootProof) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// BootEvidenceSelfReported marks readiness evidence that came only from the
+// guest-written compatibility proof object. It is a signal, not attestation.
+const BootEvidenceSelfReported = "self-reported"
+
 type State struct {
 	Sandbox         string          `json:"sandbox"`
 	Phase           string          `json:"phase"`
@@ -111,6 +119,7 @@ type State struct {
 	Resources       []Resource      `json:"resources"`
 	Attempts        []Attempt       `json:"attempts,omitempty"`
 	ProofKeys       []string        `json:"proofKeys"`
+	BootEvidence    string          `json:"bootEvidence,omitempty"`
 	CreatedAt       time.Time       `json:"createdAt"`
 	DestroyedAt     *time.Time      `json:"destroyedAt,omitempty"`
 	Failure         string          `json:"failure,omitempty"`
@@ -335,6 +344,19 @@ func (c *Client) createIntent(ctx context.Context, spec Spec, key string, replac
 	}
 	if err != nil {
 		return State{}, err
+	}
+	if pin := spec.Spec.Compute.NetworkID; pin != "" {
+		found := false
+		for _, id := range networkIDs {
+			if id == pin {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return State{}, fmt.Errorf("pinned compute network %q is unavailable or ineligible", pin)
+		}
+		networkIDs = []string{pin}
 	}
 	return c.createResolvedIntent(ctx, spec, key, replacing, etag, shape, imageID, networkIDs)
 }
@@ -873,6 +895,7 @@ func (c *Client) persistCreationReady(ctx context.Context, key, operationID stri
 		}
 		current.CreationIntent.Phase = "ready"
 		current.Phase = "ready"
+		current.BootEvidence = BootEvidenceSelfReported
 		current.Failure = ""
 		return true, nil
 	})
@@ -891,6 +914,10 @@ func (c *Client) recordCreationFailure(ctx context.Context, key string, state *S
 			return false, &lifecycleFenceError{message: fmt.Sprintf("compute operation %s cannot record a boot failure for %s in phase %s", operationID, resource.Name, resource.Phase)}
 		}
 		current.Failure = cause.Error()
+		var guestFailure *bootstrapFailure
+		if errors.As(cause, &guestFailure) && current.BootEvidence == "" {
+			current.BootEvidence = BootEvidenceSelfReported
+		}
 		if terminal {
 			current.Phase = "failed"
 			current.CreationIntent.Phase = "failed"
@@ -1326,7 +1353,22 @@ func bootScript(spec Spec, proofURL string) string {
 }
 
 type proofStore interface {
-	GetOptional(context.Context, string, any) (bool, error)
+	GetOptionalBytesLimited(context.Context, string, int64) ([]byte, bool, error)
+}
+
+const maxBootProofBytes = 64 << 10
+
+// readBootProofOptional gives boot proofs a dedicated small object budget;
+// generic state JSON keeps its separate larger limit.
+func readBootProofOptional(ctx context.Context, store proofStore, key string, proof *BootProof) (bool, error) {
+	data, found, err := store.GetOptionalBytesLimited(ctx, key, maxBootProofBytes)
+	if err != nil || !found {
+		return found, err
+	}
+	if err := json.Unmarshal(data, proof); err != nil {
+		return true, err
+	}
+	return true, nil
 }
 
 // errBootProofExpired means the proof never arrived and its signed upload URL
@@ -1371,7 +1413,7 @@ func waitForProofInterval(ctx context.Context, store proofStore, key, sandbox st
 			return &bootProofWaitEnded{cause: err, missing: missing}
 		}
 		var proof BootProof
-		found, err := store.GetOptional(ctx, key, &proof)
+		found, err := readBootProofOptional(ctx, store, key, &proof)
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return &bootProofWaitEnded{cause: ctxErr, missing: err == nil && !found}
 		}
@@ -1413,13 +1455,73 @@ func classifyProof(proof BootProof, sandbox string) error {
 		return nil
 	case proof.Status == "failed" && proof.ExitCode >= 1 && proof.ExitCode <= 255:
 		message := "bootstrap reported failure"
-		if decoded, decodeErr := base64.StdEncoding.DecodeString(proof.MessageBase64); decodeErr == nil && strings.TrimSpace(string(decoded)) != "" {
-			message = strings.TrimSpace(string(decoded))
+		if decoded, decodeErr := base64.StdEncoding.DecodeString(proof.MessageBase64); decodeErr == nil {
+			if sanitized := sanitizeProofText(string(decoded), 512); sanitized != "" {
+				message = sanitized
+			}
 		}
-		return &bootstrapFailure{cause: fmt.Errorf("compute bootstrap failed on %s with exit code %d: %s", proof.Hostname, proof.ExitCode, message)}
+		hostname := sanitizeProofText(proof.Hostname, 128)
+		if hostname == "" {
+			hostname = "unknown host"
+		}
+		return &bootstrapFailure{cause: fmt.Errorf("compute bootstrap failed on %s with exit code %d: %s", hostname, proof.ExitCode, message)}
 	default:
 		return fmt.Errorf("compute boot proof is malformed or belongs to a different sandbox")
 	}
+}
+
+// sanitizeProofText renders untrusted proof content as compact printable
+// text. Invalid UTF-8 bytes become U+FFFD. Control, format, and other
+// non-printable runes are rendered as ASCII escapes rather than copied, so
+// ANSI/OSC sequences and carriage-return overwrite cannot reach a terminal or
+// be persisted into UI state. The result is capped at maxBytes, including the
+// truncation marker.
+func sanitizeProofText(value string, maxBytes int) string {
+	if maxBytes < 1 {
+		return ""
+	}
+	value = strings.TrimSpace(value)
+	const truncation = "..."
+	bodyLimit := maxBytes - len(truncation)
+	if bodyLimit < 0 {
+		bodyLimit = maxBytes
+	}
+	var clean strings.Builder
+	truncated := false
+	for len(value) > 0 {
+		r, size := utf8.DecodeRuneInString(value)
+		var rendered string
+		switch {
+		case r == utf8.RuneError && size == 1:
+			rendered = "\uFFFD"
+		case r == '\n':
+			rendered = `\n`
+		case r == '\r':
+			rendered = `\r`
+		case r == '\t':
+			rendered = `\t`
+		case unicode.IsControl(r) || !unicode.IsPrint(r):
+			if r <= 0xff {
+				rendered = fmt.Sprintf(`\x%02x`, r)
+			} else if r <= 0xffff {
+				rendered = fmt.Sprintf(`\u%04x`, r)
+			} else {
+				rendered = fmt.Sprintf(`\U%08x`, r)
+			}
+		default:
+			rendered = string(r)
+		}
+		if clean.Len()+len(rendered) > bodyLimit {
+			truncated = true
+			break
+		}
+		clean.WriteString(rendered)
+		value = value[size:]
+	}
+	if truncated && bodyLimit+len(truncation) <= maxBytes {
+		clean.WriteString(truncation)
+	}
+	return clean.String()
 }
 
 // bootProofLifetime bounds the signed proof upload URL to the caller's own

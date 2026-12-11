@@ -11,13 +11,19 @@ import (
 )
 
 const (
-	firecrackerVersion = "1.16.1"
-	firecrackerURL     = "https://github.com/firecracker-microvm/firecracker/releases/download/v1.16.1/firecracker-v1.16.1-x86_64.tgz"
-	firecrackerSHA256  = "382a02a869e4d6d5cb14c40577f9545e8458021ea8b0b2d3fc10ec14d9c242e6"
+	firecrackerVersion = "1.18.0"
+	firecrackerURL     = "https://github.com/firecracker-microvm/firecracker/releases/download/v1.18.0/firecracker-v1.18.0-x86_64.tgz"
+	// The digest is the upstream firecracker-v1.18.0-x86_64.tgz.sha256.txt
+	// release asset and was also verified by measuring the downloaded artifact.
+	firecrackerSHA256 = "1ac8eec866dd5eea14efecf6323e22b23eea24054545338a5b34bc5bca6623cd"
 
-	ubuntuSnapshot = "20260105T000000Z"
-	rootfsURL      = "https://cloud-images.ubuntu.com/minimal/releases/noble/release-20260105/ubuntu-24.04-minimal-cloudimg-amd64-root.tar.xz"
-	rootfsSHA256   = "7f953b2129fb2752c79b575fe9a9180170bbfe6ee12186a9f732d2208b5df849"
+	ubuntuSnapshot           = "20261206T000000Z"
+	mysqlServerVersion       = "8.0.46-0ubuntu0.24.04.5"
+	linuxImageVirtualVersion = "6.8.0-155.155"
+	rootfsURL                = "https://cloud-images.ubuntu.com/minimal/releases/noble/release-20261203/ubuntu-24.04-minimal-cloudimg-amd64-root.tar.xz"
+	// The digest is the published SHA256SUMS entry for release-20261203 and was
+	// also verified by measuring the downloaded artifact.
+	rootfsSHA256 = "7ef68ddc7d1f2a6d630debcb7744f4721f6b3ae44a7dd6d40de49fdb488e6574"
 )
 
 //go:embed bootstrap.sh
@@ -93,6 +99,8 @@ func renderBootstrap() string {
 		"@@FIRECRACKER_URL@@", firecrackerURL,
 		"@@FIRECRACKER_SHA256@@", firecrackerSHA256,
 		"@@UBUNTU_SNAPSHOT@@", ubuntuSnapshot,
+		"@@MYSQL_SERVER_VERSION@@", mysqlServerVersion,
+		"@@LINUX_IMAGE_VIRTUAL_VERSION@@", linuxImageVirtualVersion,
 		"@@ROOTFS_URL@@", rootfsURL,
 		"@@ROOTFS_SHA256@@", rootfsSHA256,
 	)
