@@ -1,11 +1,19 @@
 ---
 title: Authentication
-description: Device authorization, credential files, and token rotation for agent installations.
+description: Sign in to the Canter CLI in your browser or authorize a separate agent installation.
 ---
 
-For your own CLI or SDK requests, create a key in [Settings → API keys](/app/account/api-keys), set `CANTER_API_KEY`, and run `canter auth whoami`. To give an agent its own identity and permissions, connect it as a separate installation using the device flow.
+## Sign in to the CLI
+
+Run `canter login` and approve the sign-in in your browser. Follow any first-time setup prompts, then run `canter auth whoami` to check your account and workspaces.
+
+If the terminal can't open a browser, run `canter login --no-browser` and enter the displayed code at the URL it prints. Run `canter logout` to revoke and remove the saved CLI login.
+
+For direct API requests that need a personal API key, create one in [Settings → API keys](/app/account/api-keys). A key isn't needed for browser sign-in.
 
 ## The flow
+
+To give an agent its own identity and permissions, authorize a separate installation using the device flow.
 
 1. The agent POSTs to `/api/canter/v1/device/authorizations` with a name, harness, and authority — `inspect` and `draft`, with `applyMode: human-approval-required`.
 2. It receives a `userCode` and `verificationUri` for **you**, plus a sensitive single-use `deviceCode` it keeps to itself. You sign in and authorize.
@@ -18,7 +26,7 @@ Refresh tokens rotate on every use. A replayed token is dead. If you roll your o
 
 ## With the CLI
 
-The CLI persists credentials to an explicit file, written atomically with mode `0600`:
+`canter connect` writes the agent's credentials atomically to an explicit file with mode `0600`:
 
 ```sh
 canter connect --env-file .canter/agent.env --name 'Codex on my Mac'

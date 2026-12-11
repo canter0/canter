@@ -11,14 +11,20 @@ curl -fsSL https://canter.dev/install | sh
 
 ## Authenticate
 
-Create a key in [Settings → API keys](https://canter.dev/app/account/api-keys), set `CANTER_API_KEY` in your environment, and try:
+Run `canter login` and approve the sign-in in your browser. You don't need to create an API key or set any environment variables.
 
 ```sh
+canter login
 canter auth whoami
+```
+
+Then list sandboxes using a workspace ID from `canter auth whoami`:
+
+```sh
 canter sandbox list --workspace WORKSPACE_ID
 ```
 
-Browser sign-in for the CLI is planned. If you're setting up an agent, use [`canter connect`](/docs/cli/commands#connect) instead.
+If you're signing in from a terminal without a browser, run `canter login --no-browser` and enter the displayed code at the URL it prints. To give an agent its own installation, use [`canter connect`](/docs/cli/commands#connect) instead.
 
 ## The command set
 
@@ -26,10 +32,11 @@ Full flags and examples: [command reference](/docs/cli/commands).
 
 | Command | Purpose |
 | --- | --- |
+| `login` / `logout` | Sign in through the browser or revoke the saved CLI login |
 | `discover` | Read the machine contract — no credentials needed |
 | `connect` | Device authorization into a credential file |
 | `refresh` | Rotate credentials under lock |
-| `auth whoami` | Check which account an API key belongs to |
+| `auth whoami` | Check the signed-in account and its workspaces |
 | `whoami` | Check which agent installation is connected |
 | `bootstrap` | Print the workspace rehydration document |
 | `mcp` | Print Streamable HTTP MCP configuration |
