@@ -6,7 +6,7 @@ import { canterFetch, CanterAPIError } from "@/lib/canter-api";
 import { requestSignOut, clearLocalSessionData, signOutUnconfirmedHref } from "@/lib/sign-out";
 import { validCLIFlowID, trustedCallbackURL } from "@/lib/cli-activate-flow";
 
-type Activation = { email: string; recentAuth: boolean };
+type Activation = { email: string; recentAuth: boolean; needsPersonalWorkspace: boolean };
 type Approval = { requestId: string; status: string; checkoutUrl?: string; callbackUrl?: string };
 type Phase =
   | "loading"      // confirming the browser session
@@ -83,6 +83,7 @@ function bindingGone(status: number): boolean {
 export function CLIActivate({ flow, checkout, request }: { flow: string; checkout: string; request: string }) {
   const [phase, setPhase] = useState<Phase>("loading");
   const [email, setEmail] = useState("");
+  const [needsPersonalWorkspace, setNeedsPersonalWorkspace] = useState(false);
   const [code, setCode] = useState("");
   const [requestId, setRequestId] = useState("");
   const [pendingCheckout, setPendingCheckout] = useState<string | null>(null);
@@ -206,6 +207,7 @@ export function CLIActivate({ flow, checkout, request }: { flow: string; checkou
       .then(activation => {
         if (!active || cancelled.current) return;
         setEmail(activation.email);
+        setNeedsPersonalWorkspace(activation.needsPersonalWorkspace === true);
         if (resume) {
           // Resumed bindings are checked by the bound status API; nothing
           // auto-redirects from a reload, back navigation, return or cancel.
@@ -220,7 +222,7 @@ export function CLIActivate({ flow, checkout, request }: { flow: string; checkou
           }
         } else if (!activation.recentAuth) {
           goReauth();
-        } else if (request) {
+        } else if (request && !activation.needsPersonalWorkspace) {
           // Automatic same-machine handoff: the opaque request selects the
           // device request; approval needs a fresh session but no typed code.
           setPhase("approving");
@@ -291,17 +293,26 @@ export function CLIActivate({ flow, checkout, request }: { flow: string; checkou
     event.preventDefault();
     if (busy) return;
     const userCode = code.trim();
-    if (!userCode) {
+    if (!request && !userCode) {
       setError("Enter the code shown in your terminal.");
       return;
     }
     setBusy(true);
     setError("");
     try {
-      const result = await canterFetch<Approval>("/cli/activation/approve", { method: "POST", body: JSON.stringify({ userCode }) });
+      const selector = request ? { requestId: request } : { userCode };
+      const result = await canterFetch<Approval>("/cli/activation/approve", {
+        method: "POST",
+        body: JSON.stringify({ ...selector, createPersonalWorkspace: needsPersonalWorkspace }),
+      });
       if (cancelled.current) return;
+      if (request && result.requestId !== request) {
+        endUnresumable();
+        return;
+      }
       if (validCLIFlowID(result.requestId ?? "")) {
         setRequestId(result.requestId);
+        if (request) persistFlow(result.requestId);
         replaceFlow(result.requestId);
       }
       if (!applyStatus(result, true)) setPhase("working");
@@ -311,7 +322,7 @@ export function CLIActivate({ flow, checkout, request }: { flow: string; checkou
         if (cause.status === 401) { goSignIn(); return; }
         if (cause.status === 410) setError("This sign-in request expired. Run canter login again.");
         else if (cause.status === 503) setError("Card setup is not available right now. Try again later.");
-        else if (cause.status === 409 && cause.message) setError(cause.message);
+        else if ((cause.status === 409 || cause.status === 429) && cause.message) setError(cause.message);
         else setError("The code could not be approved. Check it and try again.");
       } else {
         setError("The code could not be approved. Check it and try again.");
@@ -418,11 +429,14 @@ export function CLIActivate({ flow, checkout, request }: { flow: string; checkou
         {phase === "entry" ? <button type="button" className="underline" disabled={busy} onClick={() => void switchAccount()}>Use a different account</button> : null}
       </p>
       {phase === "entry" ? <form onSubmit={approve}>
-        <label className="mb-1 block text-[13px] text-[#aaa]" htmlFor="cli-code">Code shown in your terminal</label>
-        <input id="cli-code" value={code} onChange={event => setCode(event.target.value)} autoComplete="one-time-code" inputMode="text" autoFocus
-          className="mb-3 w-full rounded-md border border-[#2a2a2a] bg-[#1b1b1b] px-3 py-2 text-[16px] tracking-[0.2em] text-[#e5e5e5]" />
+        {!request ? <>
+          <label className="mb-1 block text-[13px] text-[#aaa]" htmlFor="cli-code">Code shown in your terminal</label>
+          <input id="cli-code" value={code} onChange={event => setCode(event.target.value)} autoComplete="one-time-code" inputMode="text" autoFocus
+            className="mb-3 w-full rounded-md border border-[#2a2a2a] bg-[#1b1b1b] px-3 py-2 text-[16px] tracking-[0.2em] text-[#e5e5e5]" />
+        </> : null}
+        {needsPersonalWorkspace ? <p className="mb-3 text-[13px] text-[#aaa]">Create a personal workspace for CLI billing before continuing to card setup.</p> : null}
         <p className="mb-4 text-[13px] text-[#aaa]">If your personal workspace has no confirmed card, our payment provider will ask you to add one. You will not be charged and your plan does not change.</p>
-        <button type="submit" disabled={busy} className="w-full rounded-md bg-[#e5e5e5] px-3 py-2 text-[14px] font-medium text-[#131313] disabled:opacity-60">{busy ? "Confirming…" : "Confirm and continue"}</button>
+        <button type="submit" disabled={busy} className="w-full rounded-md bg-[#e5e5e5] px-3 py-2 text-[14px] font-medium text-[#131313] disabled:opacity-60">{busy ? "Confirming…" : needsPersonalWorkspace ? "Create personal workspace and continue" : "Confirm and continue"}</button>
       </form> : <div className="text-center">
         <p role="status" className="text-[14px] text-[#aaa]">Waiting for the card step…</p>
         {error ? <button type="button" disabled={busy} onClick={() => { setError(""); setPollEpoch(n => n + 1); }} className="mt-3 text-[13px] text-[#aaa] underline">Check again</button> : null}
