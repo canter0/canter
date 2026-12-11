@@ -141,9 +141,9 @@
 @media (min-width: 1500px) { .workspace[data-has-surface="true"] { grid-template-columns: minmax(0,.72fr) minmax(0,1.28fr); } }
 @media (prefers-reduced-motion: reduce) { .workspace, .surface { transition: none; } .surface { transform: none; } }
 
-.conversationWelcome { position: absolute; inset: 0 24px 112px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; opacity: 0; visibility: hidden; filter: blur(5px); transform: translateY(-6px); pointer-events: none; transition: opacity 220ms ease, filter 280ms var(--ease-out), transform 280ms var(--ease-out), visibility 0s 280ms; }
-.conversationWelcome[data-visible="true"] { opacity: 1; visibility: visible; filter: none; transform: none; transition-delay: 0s; pointer-events: auto; }
-.conversationWelcome p { margin: 14px 0 0; color: var(--ink); font-size: 17px; }
+/* Keep the wordmark anchored where it sat above the greeting and shortcuts. */
+.conversationWelcome { position: absolute; inset: 0 24px 112px; padding-block-end: 91.5px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; opacity: 0; visibility: hidden; filter: blur(5px); transform: translateY(-6px); pointer-events: none; transition: opacity 220ms ease, filter 280ms var(--ease-out), transform 280ms var(--ease-out), visibility 0s 280ms; }
+.conversationWelcome[data-visible="true"] { opacity: 1; visibility: visible; filter: none; transform: none; transition-delay: 0s; }
 .startBrand { margin: 0; font-size: 32px; }
 .turn[data-live="true"] > .message, .message[data-arriving="true"] { animation: messageArrive 340ms cubic-bezier(0.22,1,0.36,1) both; }
 @keyframes messageArrive { from { opacity: 0; filter: blur(5px); transform: translateY(7px); } to { opacity: 1; filter: none; transform: none; } }
@@ -271,27 +271,21 @@
 .attachments[data-draft] .attachment[data-image="true"] img { background: #191919; }
 .attachments[data-draft] .removeAttachment { inset: 3px 3px auto auto; border: 0; }
 
-.starters { display: flex; justify-content: center; gap: 8px; flex-wrap: wrap; margin: 16px 0 0; }
-.starters button { padding: 8px 12px; border: 1px solid #393939; border-radius: 20px; color: #aaa; font-size: 12px; }
-.starters button:hover { color: #eee; background: #252525; border-color: #555; }
-
 /* Conversation interactions respect the system motion preference. */
 .promptCard:focus-within .promptForm { border-color: #69716c; box-shadow: 0 2px 5px #0002, 0 0 0 2px #c7c7c714, 0 0 18px #c7c7c712; }
 .promptCard[data-sending="true"] .promptForm { border-color: #969696; }
-.promptToolbar button, .starters button { transition: background var(--motion-fast), color var(--motion-fast), opacity var(--motion-fast); }
-.promptToolbar button:active:not(:disabled):not(.primaryAction), .starters button:active { background-color: #3a3a3a; }
-.starters button:hover { border-color: #666; }
-.starters button:focus-visible { outline: 2px solid #999; outline-offset: 3px; }
+.promptToolbar button { transition: background var(--motion-fast), color var(--motion-fast), opacity var(--motion-fast); }
+.promptToolbar button:active:not(:disabled):not(.primaryAction) { background-color: #3a3a3a; }
 .turn { animation: none; }
 @keyframes conversationEnter { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
-  .conversation::before, .promptCard, .promptToolbar button, .starters button, .workChevron, .workLogReveal, .composerHintReveal { transition: none; }
-  .promptCard[data-sending="true"], .startBrand, .starters, .turn { animation: none; }
+  .conversation::before, .promptCard, .promptToolbar button, .workChevron, .workLogReveal, .composerHintReveal { transition: none; }
+  .promptCard[data-sending="true"], .startBrand, .turn { animation: none; }
   .operations, .toolRow, .toolIcon > svg { animation: none; }
-  .starters button:hover, .starters button:active, .promptToolbar button:active:not(:disabled) { transform: none; }
+  .promptToolbar button:active:not(:disabled) { transform: none; }
 }
 
-@media(pointer: coarse) { .surfaceTool, .panelClose, .panelToggle, .closeTab, .stopCircle { min-width: 36px; min-height: 36px; } .starters button { min-height: 40px; } }
+@media(pointer: coarse) { .surfaceTool, .panelClose, .panelToggle, .closeTab, .stopCircle { min-width: 36px; min-height: 36px; } .conversationWelcome { padding-block-end: 95.5px; } }
 @media(max-width: 600px) { .composerHint > span:first-child { display: none; } .startBrand { font-size: 32px; } }
 @media (max-width: 760px) {
   .transcript { padding-inline: 20px; }

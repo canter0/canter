@@ -891,8 +891,6 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
         <section hidden={wrenWorkspace && workOpen} className={styles.conversation} aria-label={room ? `${room.name} shared conversation` : wren ? `Conversation with ${wren.name}` : "Canter conversation"} data-scrolled={hasEarlierMessages}>
           <div className={styles.conversationWelcome} data-visible={showConversationWelcome} aria-hidden={!showConversationWelcome} inert={!showConversationWelcome}>
             <div className={styles.startBrand}><span className="wordmark">canter</span></div>
-            <p>What can I help with?</p>
-            <div className={styles.starters} aria-label="Try a workspace action"><button onClick={() => suggestPrompt("compute")}>Plan a VPS</button><button onClick={() => suggestPrompt("storage")}>Create a bucket</button><button onClick={() => openSurface({kind:"github"})}>Connect GitHub</button></div>
           </div>
           <div className={styles.transcript} ref={transcript} tabIndex={0} role="region" aria-label="Conversation messages" onWheel={event => { if (event.deltaY < 0) followScroll.current = false; }} onTouchMove={() => { followScroll.current = false; }} onKeyDown={event => { if (["ArrowUp", "PageUp", "Home"].includes(event.key)) followScroll.current = false; }} onScroll={() => { const element = transcript.current; if (element) { const gap = element.scrollHeight - element.scrollTop - element.clientHeight; setShowScroll(!followScroll.current && gap >= 80); setHasEarlierMessages(element.scrollTop > 1); if (gap <= 4) followScroll.current = true; } }}>
             <div ref={transcriptContent}>
