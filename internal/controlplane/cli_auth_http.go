@@ -178,7 +178,18 @@ func (h *HTTPServer) cliActivation(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"email": p.Account.Email, "recentAuth": h.recentAuth(r.Context(), p)})
+	var needsPersonalWorkspace bool
+	err = h.service.Store.pool.QueryRow(r.Context(),
+		`SELECT NOT EXISTS(SELECT 1 FROM account_personal_workspaces WHERE account_id=$1)`, p.Account.ID).Scan(&needsPersonalWorkspace)
+	if err != nil {
+		writeStoreError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"email":                  p.Account.Email,
+		"recentAuth":             h.recentAuth(r.Context(), p),
+		"needsPersonalWorkspace": needsPersonalWorkspace,
+	})
 }
 
 // cliApprove binds a pending device request to the signed-in account, session
@@ -196,8 +207,9 @@ func (h *HTTPServer) cliApprove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		UserCode  string `json:"userCode"`
-		RequestID string `json:"requestId"`
+		UserCode                string `json:"userCode"`
+		RequestID               string `json:"requestId"`
+		CreatePersonalWorkspace bool   `json:"createPersonalWorkspace"`
 	}
 	if !decodeLimit(w, r, &in, 8192) {
 		return
@@ -241,7 +253,7 @@ func (h *HTTPServer) cliApprove(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusPreconditionRequired, fmt.Errorf("confirm your identity again before approving this device"))
 		return
 	}
-	d, err := store.approveCLIDeviceTx(ctx, tx, a, p.Actor.SessionID, in.UserCode, in.RequestID)
+	d, err := store.approveCLIDeviceTx(ctx, tx, a, p.Actor.SessionID, in.UserCode, in.RequestID, in.CreatePersonalWorkspace)
 	if err != nil {
 		var codeErr cliUserCodeError
 		if errors.As(err, &codeErr) {

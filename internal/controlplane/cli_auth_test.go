@@ -579,6 +579,104 @@ func TestCLIAuthApprovalGuards(t *testing.T) {
 	}
 }
 
+func TestCLIAuthExistingAccountCreatesPersonalWorkspaceWithConsent(t *testing.T) {
+	gateway, stripe := newCLIStripeFixture(t)
+	fx := cliAuthTestFixture(t, gateway)
+	ctx := context.Background()
+	for _, stmt := range []string{
+		`DELETE FROM account_personal_workspaces WHERE account_id='owner'`,
+		`INSERT INTO workspace_billing(workspace_id, customer_id) VALUES('ws','cus_existing')`,
+	} {
+		if _, err := fx.store.pool.Exec(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	getActivation := func(want bool) {
+		t.Helper()
+		rec := requestJSON(t, fx.h, http.MethodGet, "/v1/cli/activation", nil, fx.cookie)
+		var out struct {
+			NeedsPersonalWorkspace *bool `json:"needsPersonalWorkspace"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK ||
+			out.NeedsPersonalWorkspace == nil || *out.NeedsPersonalWorkspace != want {
+			t.Fatalf("activation needsPersonalWorkspace=%t: %d %s", want, rec.Code, rec.Body.String())
+		}
+	}
+	getActivation(true)
+	manualSecret, manualCode := fx.start(t)
+	if status, _ := fx.approve(t, fx.cookie, manualCode); status != http.StatusConflict {
+		t.Fatalf("approval without consent: %d", status)
+	}
+
+	// A rejected request must not create a workspace even with consent.
+	rec := requestJSON(t, fx.h, http.MethodPost, "/v1/cli/activation/approve",
+		map[string]any{"userCode": "ZZZZ-ZZZZ", "createPersonalWorkspace": true}, fx.cookie)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("invalid request with consent: %d %s", rec.Code, rec.Body.String())
+	}
+	getActivation(true)
+
+	deviceCode, requestID := fx.startAuto(t, 12345, cliTestBrowserState)
+	rec = requestJSON(t, fx.h, http.MethodPost, "/v1/cli/activation/approve",
+		map[string]any{"requestId": requestID, "createPersonalWorkspace": true}, fx.cookie)
+	var approval map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &approval); err != nil || rec.Code != http.StatusOK ||
+		approval["status"] != "pending_card" || approval["requestId"] != requestID {
+		t.Fatalf("automatic approval with consent: %d %s", rec.Code, rec.Body.String())
+	}
+	if checkoutURL, ok := approval["checkoutUrl"].(string); !ok || checkoutURL == "" {
+		t.Fatal("automatic approval did not return a Stripe setup URL")
+	}
+	if status, pending := fx.poll(t, manualSecret); status != http.StatusOK || pending["status"] != "pending_identity" {
+		t.Fatalf("unrelated manual request was changed: %d %+v", status, pending)
+	}
+	getActivation(false)
+
+	// A later approval may carry stale consent. It must use the same
+	// association instead of creating another workspace.
+	rec = requestJSON(t, fx.h, http.MethodPost, "/v1/cli/activation/approve",
+		map[string]any{"userCode": manualCode, "createPersonalWorkspace": true}, fx.cookie)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("approval with stale consent: %d %s", rec.Code, rec.Body.String())
+	}
+	var workspace, role, customer string
+	var owned int
+	if err := fx.store.pool.QueryRow(ctx, `
+		SELECT p.workspace_id,m.role,b.customer_id,
+		       (SELECT count(*) FROM memberships WHERE account_id='owner' AND role='owner')
+		FROM account_personal_workspaces p
+		JOIN memberships m ON m.account_id=p.account_id AND m.workspace_id=p.workspace_id
+		JOIN workspace_billing b ON b.workspace_id='ws'
+		WHERE p.account_id='owner'`).Scan(&workspace, &role, &customer, &owned); err != nil {
+		t.Fatal(err)
+	}
+	if workspace == "ws" || workspace == "other" || role != "owner" || customer != "cus_existing" || owned != 2 {
+		t.Fatalf("workspace=%q role=%q prior billing=%q owned=%d", workspace, role, customer, owned)
+	}
+	stripe.mu.Lock()
+	setupOnNewCustomer := len(stripe.createForms) > 0
+	for _, form := range stripe.createForms {
+		if form.Get("mode") != "setup" || form.Get("customer") == "cus_existing" {
+			setupOnNewCustomer = false
+		}
+	}
+	stripe.mu.Unlock()
+	if !setupOnNewCustomer {
+		t.Fatal("checkout must save a card on the new personal workspace's customer")
+	}
+
+	stripe.completeSession(t, requestID)
+	status, ready := fx.status(t, fx.cookie, requestID)
+	callback, ok := ready["callbackUrl"].(string)
+	if status != http.StatusOK || ready["status"] != "ready" || !ok {
+		t.Fatalf("approved existing account did not reach ready: %d %+v", status, ready)
+	}
+	status, redeemed := fx.pollWithCode(t, deviceCode, cliParseCallbackURL(t, callback, 12345, cliTestBrowserState))
+	if token, ok := redeemed["token"].(string); status != http.StatusOK || !ok || !strings.HasPrefix(token, cliTokenPrefix) {
+		t.Fatalf("existing account did not redeem a CLI token: status %d", status)
+	}
+}
+
 func TestCLIAuthCancelAndConcurrentRedeem(t *testing.T) {
 	gateway, stripe := newCLIStripeFixture(t)
 	fx := cliAuthTestFixture(t, gateway)

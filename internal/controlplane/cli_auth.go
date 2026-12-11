@@ -341,7 +341,7 @@ func (s *Store) redeemCLIDevice(ctx context.Context, requestID, browserCode stri
 // ApproveCLIDeviceTx binds a pending request to the approving account, session
 // and personal workspace inside the caller's transaction. The account row and
 // session were already locked and rechecked by the handler.
-func (s *Store) approveCLIDeviceTx(ctx context.Context, tx pgx.Tx, a authAccount, sessionID, userCode, requestID string) (cliDeviceRequest, error) {
+func (s *Store) approveCLIDeviceTx(ctx context.Context, tx pgx.Tx, a authAccount, sessionID, userCode, requestID string, createPersonalWorkspace bool) (cliDeviceRequest, error) {
 	var d cliDeviceRequest
 	var err error
 	if requestID != "" {
@@ -391,7 +391,12 @@ func (s *Store) approveCLIDeviceTx(ctx context.Context, tx pgx.Tx, a authAccount
 	var workspace string
 	err = tx.QueryRow(ctx, `SELECT apw.workspace_id FROM account_personal_workspaces apw WHERE apw.account_id=$1`, a.ID).Scan(&workspace)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return cliDeviceRequest{}, errCLIPersonalMissing
+		if !createPersonalWorkspace {
+			return cliDeviceRequest{}, errCLIPersonalMissing
+		}
+		// The locked account row serializes concurrent approvals. Create a
+		// dedicated personal workspace only after explicit browser consent.
+		workspace, err = s.createCLIPersonalWorkspaceTx(ctx, tx, a.ID)
 	}
 	if err != nil {
 		return cliDeviceRequest{}, err
@@ -409,6 +414,27 @@ func (s *Store) approveCLIDeviceTx(ctx context.Context, tx pgx.Tx, a authAccount
 	}
 	d.State, d.AccountID, d.SessionID, d.WorkspaceID, d.AuthVersion = "pending_card", a.ID, sessionID, workspace, a.Version
 	return d, nil
+}
+
+func (s *Store) createCLIPersonalWorkspaceTx(ctx context.Context, tx pgx.Tx, accountID string) (string, error) {
+	var owned int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM memberships WHERE account_id=$1 AND role='owner'`, accountID).Scan(&owned); err != nil {
+		return "", err
+	}
+	if owned >= 10 {
+		return "", fmt.Errorf("%w: creating a personal workspace requires room under the 10 owned workspace limit", ErrCapacity)
+	}
+	workspaceID, err := newID("wrk_")
+	if err != nil {
+		return "", err
+	}
+	if _, err = s.createWorkspaceTx(ctx, tx, workspaceID, "Personal", accountID); err != nil {
+		return "", err
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO account_personal_workspaces(account_id,workspace_id) VALUES($1,$2)`, accountID, workspaceID); err != nil {
+		return "", err
+	}
+	return workspaceID, nil
 }
 
 // cliDeviceForAccount reads a request bound to the given account.
