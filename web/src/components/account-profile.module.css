@@ -1,0 +1,57 @@
+.menuIdentity { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px; border-bottom: 1px solid rgb(var(--ui-border-secondary)); margin-bottom: 6px; }
+.menuIdentity > div { min-width: 0; flex: 1; overflow-wrap: anywhere; }
+.menuIdentity small { display: block; color: var(--text-secondary); }
+.menuIdentity p { width: 100%; margin: 0; overflow-wrap: anywhere; }
+.avatarWrap { position: relative; display: inline-flex; flex: none; vertical-align: middle; }
+.avatar { display: grid; place-items: center; width: 100%; height: 100%; overflow: hidden; border: 1px solid rgb(var(--ui-border-primary)); border-radius: 50%; background: rgb(var(--ui-tint-primary)); color: var(--ink); }
+.avatar img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.presenceDot { position: absolute; right: -1px; bottom: -1px; width: 10px; height: 10px; border: 2px solid rgb(var(--ui-bg-elevated)); border-radius: 50%; background: #77bc86; }
+.presenceDot[data-presence="away"] { background: #d7b269; }
+.presenceDot[data-presence="dnd"] { background: #e18282; }
+.presenceDot[data-presence="invisible"] { background: #777; }
+.editor { display: flex; flex-direction: column; gap: 22px; padding: 18px; border: 1px solid rgb(var(--ui-border-secondary)); border-radius: 10px; background: rgb(var(--ui-bg-elevated)); }
+.photoRow { display: flex; align-items: center; gap: 18px; padding-bottom: 4px; }
+.photoActions { display: flex; align-items: center; gap: 12px; margin-bottom: 7px; }
+.textButton { color: var(--text-secondary); font-size: 12px; }
+.textButton:hover { color: var(--ink); }
+.fileInput { display: none; }
+.hint { margin: 0; color: var(--text-secondary); font-size: 12px; font-weight: 400; line-height: 1.5; }
+.fieldGrid { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: 18px; }
+.field { display: flex; flex-direction: column; gap: 7px; min-width: 0; font-size: 13px; }
+.field input, .field textarea, .field select { width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid rgb(var(--ui-border-primary)); border-radius: 6px; background: rgb(var(--ui-bg-page)); color: var(--ink); font: inherit; line-height: 1.5; }
+.field textarea { resize: vertical; min-height: 88px; }
+.field select { min-height: 40px; }
+.field :is(input,textarea,select):focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
+.usernameInput { display: flex; align-items: center; min-width: 0; padding-left: 10px; border: 1px solid rgb(var(--ui-border-primary)); border-radius: 6px; background: rgb(var(--ui-bg-page)); color: var(--text-secondary); }
+.usernameInput input { border: 0; padding-left: 3px; background: transparent; }
+.usernameInput:focus-within { outline: 1px solid var(--focus); outline-offset: 1px; }
+.usernameInput input:focus-visible { outline: none; }
+.saveRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-top: 2px; }
+@media (max-width: 600px) { .fieldGrid { grid-template-columns: minmax(0,1fr); gap: 18px; } .editor { padding: 16px; } }
+.presenceControl { position: relative; min-width: 0; }
+.presenceTrigger { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 42px; padding: 10px 8px; border: 0; border-radius: 6px; background: transparent; color: var(--text-secondary); font: inherit; text-align: left; }
+.presenceTrigger:hover, .presenceTrigger[aria-expanded="true"] { background: rgb(var(--ui-tint-secondary)); color: var(--ink); }
+.presenceTrigger[aria-disabled="true"] { opacity: .6; cursor: default; }
+.presenceTrigger > svg:last-child { margin-left: auto; }
+.presenceTrigger[aria-expanded="true"] > svg:last-child { rotate: 180deg; }
+.presenceIcon { flex: none; }
+.presenceIcon[data-presence="online"] { color: #77bc86; }
+.presenceIcon[data-presence="away"] { color: #d7b269; }
+.presenceIcon[data-presence="dnd"] { color: #e18282; }
+.presenceIcon[data-presence="invisible"] { color: #969696; }
+.presenceMenu { position: absolute; z-index: 100; left: 0; right: 0; bottom: calc(100% + 5px); padding: 5px; border: 1px solid rgb(var(--ui-border-primary)); border-radius: 9px; background: rgb(var(--ui-bg-wash)); box-shadow: 0 8px 24px #0006; }
+.presenceMenu button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 40px; padding: 8px; border: 0; border-radius: 5px; background: transparent; color: var(--text-secondary); font: inherit; text-align: left; }
+.presenceMenu button:hover, .presenceMenu button:focus-visible { background: rgb(var(--ui-tint-secondary)); color: var(--ink); outline: none; }
+.presenceMenu button[aria-checked="true"] { color: var(--ink); }
+.presenceMenu button > svg:last-child:not(:first-child) { margin-left: auto; }
+.field .presenceControl { border: 1px solid rgb(var(--ui-border-primary)); border-radius: 6px; background: rgb(var(--ui-bg-page)); }
+.presenceTrigger:focus-visible { outline: 1px solid var(--focus); outline-offset: 1px; }
+.summaryIdentity { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; }
+.editDialog { width: min(620px, calc(100vw - 32px)); max-height: calc(100dvh - 40px); margin: auto; padding: 0; overflow-y: auto; border: 1px solid rgb(var(--ui-border-primary)); border-radius: 14px; background: rgb(var(--ui-bg-elevated)); color: var(--ink); }
+.editDialog::backdrop { background: #0008; backdrop-filter: blur(3px); }
+.dialogHeader { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 22px 24px 18px; }
+.dialogHeader h2 { margin: 0; font-size: 18px; font-weight: 500; }
+.dialogHeader button { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 6px; color: var(--text-secondary); }
+.dialogHeader button:hover { background: rgb(var(--ui-tint-secondary)); }
+.editDialog .editor { padding: 0 24px 24px; border: 0; border-radius: 0; }
+.editDialog .photoRow { gap: 20px; padding-bottom: 6px; }

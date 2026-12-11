@@ -8,6 +8,8 @@ import { MotionPresence } from "./motion-presence";
 import { WorkspaceIcon } from "./workspace-icon";
 import { WrenMark } from "./wren-mark";
 import { useWorkspace } from "./workspace-context";
+import { AccountAvatar } from "./account-avatar";
+import { profileName } from "@/lib/account-profile";
 import { quicknavFooterItems, quicknavItems, type QuicknavItem } from "../lib/quicknav-items";
 import styles from "./quicknav.module.css";
 
@@ -18,7 +20,7 @@ export function Quicknav({ className = "", inert, onNavigate, account }: { class
   const pathname = usePathname();
   const { data } = useWorkspace();
   const items = quicknavItems(data?.products);
-  const accountName = data?.account.email.split("@")[0] || "Account";
+  const accountName = data?.account ? profileName(data.account) : "Account";
   return <nav className={`${styles.rail} ${className}`} aria-label="Quicknav" inert={inert}>
     <div className={styles.group}>{items.map(item => <RailItem key={item.href} item={item} pathname={pathname} onNavigate={onNavigate} />)}</div>
     <div className={`${styles.group} ${styles.footer}`}>{quicknavFooterItems.map(item => <RailItem key={item.href} item={item} pathname={pathname} onNavigate={onNavigate} />)}
@@ -28,6 +30,8 @@ export function Quicknav({ className = "", inert, onNavigate, account }: { class
 }
 
 function ProfileAvatar({ name }: { name: string }) {
+  const { data } = useWorkspace();
+  if (data?.account) return <AccountAvatar account={data.account} status />;
   return <span className={styles.avatar} aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>;
 }
 

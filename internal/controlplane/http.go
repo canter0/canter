@@ -256,6 +256,8 @@ func (h *HTTPServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 			h.meInvites(w, r, parts[3:])
 		} else if len(parts) >= 3 && parts[2] == "api-keys" {
 			h.personalAPIKeys(w, r, parts[3:])
+		} else if len(parts) >= 3 && parts[2] == "profile" {
+			h.meProfile(w, r, parts[3:])
 		} else {
 			writeError(w, http.StatusNotFound, ErrNotFound)
 		}
@@ -475,6 +477,14 @@ func (h *HTTPServer) me(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeStoreError(w, err)
 		return
+	}
+	if r.Header.Get("Authorization") == "" {
+		profile, err := h.service.Store.accountProfile(r.Context(), p.Account.ID)
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		p.Account.Profile = &profile
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"account": p.Account, "workspaces": workspaces, "onboardingComplete": complete})
 }

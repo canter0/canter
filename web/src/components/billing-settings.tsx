@@ -9,6 +9,8 @@ import { MotionNav } from "./motion-nav";
 import { ContentTransition } from "./site-motion";
 import { MorphLabel } from "./conversation-motion";
 import { SettingsShell } from "@/components/settings-shell";
+import { CanterSelect } from "./canter-select";
+import { selectWorkspace, workspaceDisplayName } from "@/lib/workspace-selection";
 import settings from "@/components/settings.module.css";
 import { useWorkspace } from "@/components/workspace-context";
 import { canterFetch } from "@/lib/canter-api";
@@ -64,6 +66,23 @@ function WorkspaceBillingSettings({ workspaceID, workspaceName, initialPlan, che
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [switching, setSwitching] = useState(false);
+  const { data } = useWorkspace();
+  const embeddedWorkspace = useSurfaceWorkspace();
+  const organizations = data?.workspaces ?? (data ? [data.workspace] : []);
+  const scopeName = workspaceName ?? workspaceDisplayName(organizations.find(org => org.id === workspaceID)?.name);
+  async function switchBillingWorkspace(id: string) {
+    if (switching || busy || id === workspaceID || !organizations.some(org => org.id === id)) return;
+    setSwitching(true);
+    try {
+      await selectWorkspace(id);
+      // Drop the previous checkout parameters and in-memory billing state together.
+      window.location.replace("/app/billing?view=plans");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not switch billing organization.");
+      setSwitching(false);
+    }
+  }
   const paymentRequest = useRef<AbortController | null>(null);
   const [reload, setReload] = useState(0);
   const [pollEndedAttempt, setPollEndedAttempt] = useState("");
@@ -147,7 +166,10 @@ function WorkspaceBillingSettings({ workspaceID, workspaceName, initialPlan, che
   const planName = currentPlan === "pro" ? "Pro" : "Pay as you go";
   const money = (cents: number) => (cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   const title = view === "plans" ? "Plans" : view === "invoices" ? "Invoices" : "Usage";
-  return <SettingsShell active={title} title={title} description={view === "plans" ? "Manage usage billing and your saved payment method." : view === "invoices" ? "Finalized invoices and payment details for your workspace." : "Your current plan, usage credit, and spending history."}><div className={styles.page}>
+  const scope = view === "plans" && scopeName ? (!embeddedWorkspace && organizations.length > 1
+    ? <CanterSelect className="canter-select-compact" ariaLabel={`Billing organization: ${scopeName}`} value={workspaceID ?? ""} options={organizations.map(org => ({ value: org.id, label: workspaceDisplayName(org.name) }))} disabled={busy || switching} onChange={id => void switchBillingWorkspace(id)} />
+    : <span className={settings.badge}>{scopeName}</span>) : undefined;
+  return <SettingsShell active={title} title={title} titleAction={scope} description={view === "plans" ? "Manage usage billing and your saved payment method." : view === "invoices" ? "Finalized invoices and payment details for your workspace." : "Your current plan, usage credit, and spending history."}><div className={styles.page} inert={switching}>
     {view === "usage" ? <MotionNav name="billing-usage" className={styles.tabs} role="tablist" label="Usage views">{(["overview", "history"] as const).map(tab => <button key={tab} id={`${viewID}-${tab}-tab`} role="tab" aria-selected={usageTab === tab} aria-controls={`${viewID}-${tab}`} tabIndex={usageTab === tab ? 0 : -1} onClick={() => startTransition(() => setUsageTab(tab))} onKeyDown={event => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
@@ -155,7 +177,7 @@ function WorkspaceBillingSettings({ workspaceID, workspaceName, initialPlan, che
       startTransition(() => setUsageTab(next)); document.getElementById(`${viewID}-${next}-tab`)?.focus();
     }}>{tab === "overview" ? "Overview" : "Usage history"}</button>)}</MotionNav> : null}
     {checkoutUnavailable ? <p className={styles.notice} role="status">This checkout belongs to an organization you can no longer manage.</p> : null}
-    {workspaceName ? <p className={styles.notice}>Billing for {workspaceName}</p> : null}
+    {workspaceName && view !== "plans" ? <p className={styles.notice}>Billing for {workspaceName}</p> : null}
     {state?.providerUnavailable ? <p className={styles.notice} role="status">Live payment details are temporarily unavailable. <button onClick={() => setReload(value => value + 1)}>Refresh</button></p> : null}
     {attempt && canManage && state?.checkoutEnabled && (attempt.status === "open" || attempt.status === "expired" || checking || attempt.status === "needs_review") ? <div className={styles.notice} role="status">
       {attempt.status === "open" ? <>Your {attempt.planId === "pro" ? "Pro" : "Pay as you go"} checkout is open. <button disabled={busy} onClick={() => openPayment("checkout", attempt.planId, attempt.id)}>Resume checkout</button></> :

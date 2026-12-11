@@ -8,9 +8,10 @@ import (
 )
 
 type Account struct {
-	ID        string    `json:"id"`
-	Email     string    `json:"email"`
-	CreatedAt time.Time `json:"createdAt"`
+	Profile   *AccountProfile `json:"profile,omitempty"`
+	ID        string          `json:"id"`
+	Email     string          `json:"email"`
+	CreatedAt time.Time       `json:"createdAt"`
 }
 
 type Workspace struct {
