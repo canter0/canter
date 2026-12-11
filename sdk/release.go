@@ -15,18 +15,19 @@ import (
 )
 
 type ReleaseManifest struct {
-	SchemaVersion string            `json:"schemaVersion"`
-	System        string            `json:"system"`
-	Version       string            `json:"version"`
-	ArtifactKey   string            `json:"artifactKey,omitempty"`
-	ArtifactSHA   string            `json:"artifactSha256"`
-	Command       []string          `json:"command"`
-	Environment   map[string]string `json:"environment,omitempty"`
-	HealthPath    string            `json:"healthPath"`
-	PublicPort    int               `json:"publicPort"`
-	Replicas      int               `json:"replicas"`
-	CapacityLease *CapacityLease    `json:"capacityLease,omitempty"`
-	RequestedAt   time.Time         `json:"requestedAt"`
+	SchemaVersion  string            `json:"schemaVersion"`
+	System         string            `json:"system"`
+	Version        string            `json:"version"`
+	ArtifactKey    string            `json:"artifactKey,omitempty"`
+	ArtifactSHA    string            `json:"artifactSha256"`
+	ArtifactFormat string            `json:"artifactFormat,omitempty"`
+	Command        []string          `json:"command"`
+	Environment    map[string]string `json:"environment,omitempty"`
+	HealthPath     string            `json:"healthPath"`
+	PublicPort     int               `json:"publicPort"`
+	Replicas       int               `json:"replicas"`
+	CapacityLease  *CapacityLease    `json:"capacityLease,omitempty"`
+	RequestedAt    time.Time         `json:"requestedAt"`
 }
 
 type CapacityLease struct {
@@ -229,6 +230,7 @@ func (c *Client) PublishStagedRelease(ctx context.Context, system System, input 
 	if err := c.m1.PutJSON(ctx, desiredKey(system), manifest); err != nil {
 		return ReleaseManifest{}, fmt.Errorf("set desired release: %w", err)
 	}
+	c.notifyNodeStateChanged(system)
 	return manifest, nil
 }
 
@@ -240,6 +242,7 @@ func (c *Client) PublishRelease(ctx context.Context, system System, input Publis
 	if err := c.m1.PutJSON(ctx, desiredKey(system), manifest); err != nil {
 		return ReleaseManifest{}, fmt.Errorf("set desired release: %w", err)
 	}
+	c.notifyNodeStateChanged(system)
 	return manifest, nil
 }
 
@@ -332,6 +335,7 @@ func (c *Client) RollbackRelease(ctx context.Context, system System, version str
 	if err := c.m1.PutJSON(ctx, desiredKey(system), manifest); err != nil {
 		return ReleaseManifest{}, err
 	}
+	c.notifyNodeStateChanged(system)
 	return manifest, nil
 }
 
@@ -340,6 +344,7 @@ func (c *Client) RestartRelease(ctx context.Context, system System) (RuntimeCont
 	if err := c.m1.PutJSON(ctx, controlKey(system), control); err != nil {
 		return RuntimeControl{}, err
 	}
+	c.notifyNodeStateChanged(system)
 	return control, nil
 }
 

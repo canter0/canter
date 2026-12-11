@@ -13,17 +13,18 @@ import (
 // NodeDesiredRelease is the provider-neutral desired state returned to a node.
 // ArtifactKey intentionally never crosses the control-plane boundary.
 type NodeDesiredRelease struct {
-	SchemaVersion string            `json:"schemaVersion"`
-	System        string            `json:"system"`
-	Version       string            `json:"version"`
-	ArtifactSHA   string            `json:"artifactSha256"`
-	Command       []string          `json:"command"`
-	Environment   map[string]string `json:"environment,omitempty"`
-	HealthPath    string            `json:"healthPath"`
-	PublicPort    int               `json:"publicPort"`
-	Replicas      int               `json:"replicas"`
-	CapacityLease *CapacityLease    `json:"capacityLease,omitempty"`
-	RequestedAt   time.Time         `json:"requestedAt"`
+	SchemaVersion  string            `json:"schemaVersion"`
+	System         string            `json:"system"`
+	Version        string            `json:"version"`
+	ArtifactSHA    string            `json:"artifactSha256"`
+	ArtifactFormat string            `json:"artifactFormat,omitempty"`
+	Command        []string          `json:"command"`
+	Environment    map[string]string `json:"environment,omitempty"`
+	HealthPath     string            `json:"healthPath"`
+	PublicPort     int               `json:"publicPort"`
+	Replicas       int               `json:"replicas"`
+	CapacityLease  *CapacityLease    `json:"capacityLease,omitempty"`
+	RequestedAt    time.Time         `json:"requestedAt"`
 }
 
 type NodeRuntimeAction struct {
@@ -67,7 +68,7 @@ func (c *Client) NodeSnapshot(ctx context.Context, system System) (NodeSnapshot,
 		if replicas < 1 {
 			replicas = 1
 		}
-		out.Desired = &NodeDesiredRelease{SchemaVersion: desired.SchemaVersion, System: desired.System, Version: desired.Version, ArtifactSHA: desired.ArtifactSHA, Command: append([]string(nil), desired.Command...), Environment: cloneStrings(desired.Environment), HealthPath: desired.HealthPath, PublicPort: desired.PublicPort, Replicas: replicas, CapacityLease: desired.CapacityLease, RequestedAt: desired.RequestedAt}
+		out.Desired = &NodeDesiredRelease{SchemaVersion: desired.SchemaVersion, System: desired.System, Version: desired.Version, ArtifactSHA: desired.ArtifactSHA, ArtifactFormat: desired.ArtifactFormat, Command: append([]string(nil), desired.Command...), Environment: cloneStrings(desired.Environment), HealthPath: desired.HealthPath, PublicPort: desired.PublicPort, Replicas: replicas, CapacityLease: desired.CapacityLease, RequestedAt: desired.RequestedAt}
 	}
 	var control RuntimeControl
 	if found, err := c.m1.GetOptional(ctx, controlKey(system), &control); err != nil {
@@ -144,6 +145,55 @@ func (c *Client) NodeArtifact(ctx context.Context, system System, digest, ownedK
 	sum := sha256.Sum256(b)
 	if hex.EncodeToString(sum[:]) != digest {
 		return nil, fmt.Errorf("artifact digest mismatch")
+	}
+	return b, nil
+}
+
+// NodeManifest returns a content-addressed CAS manifest and verifies it against
+// the requested immutable digest before crossing the trust boundary.
+func (c *Client) NodeManifest(ctx context.Context, system System, digest string) ([]byte, error) {
+	if err := system.Validate(); err != nil {
+		return nil, err
+	}
+	key, err := ControlPlaneManifestKey(digest)
+	if err != nil {
+		return nil, err
+	}
+	b, err := c.readArtifactBytes(ctx, key, 16<<20)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(b)
+	if hex.EncodeToString(sum[:]) != digest {
+		return nil, fmt.Errorf("manifest digest mismatch")
+	}
+	var manifest ArtifactManifest
+	if err := json.Unmarshal(b, &manifest); err != nil {
+		return nil, fmt.Errorf("invalid artifact manifest JSON: %w", err)
+	}
+	if err := manifest.Validate(); err != nil {
+		return nil, err
+	}
+	return b, nil
+}
+
+// NodeBlob returns a verified content-addressed file blob. Content addressing
+// makes the digest itself the capability-independent integrity proof.
+func (c *Client) NodeBlob(ctx context.Context, system System, digest string) ([]byte, error) {
+	if err := system.Validate(); err != nil {
+		return nil, err
+	}
+	key, err := ControlPlaneBlobKey(digest)
+	if err != nil {
+		return nil, err
+	}
+	b, err := c.m1.GetBytes(ctx, key)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(b)
+	if hex.EncodeToString(sum[:]) != digest {
+		return nil, fmt.Errorf("blob digest mismatch")
 	}
 	return b, nil
 }

@@ -24,6 +24,26 @@ type Client struct {
 	m1                    objectStore
 	createReconcileGrace  time.Duration
 	managedLookupInterval time.Duration
+	nodeStateHookMu       sync.RWMutex
+	nodeStateHook         func(System)
+}
+
+// SetNodeStateChangeHook installs an in-process notification hook for
+// mutations that can change a node's desired snapshot. Production control
+// planes use it to wake long-polling nodes; local SDK use remains unaffected.
+func (c *Client) SetNodeStateChangeHook(hook func(System)) {
+	c.nodeStateHookMu.Lock()
+	c.nodeStateHook = hook
+	c.nodeStateHookMu.Unlock()
+}
+
+func (c *Client) notifyNodeStateChanged(system System) {
+	c.nodeStateHookMu.RLock()
+	hook := c.nodeStateHook
+	c.nodeStateHookMu.RUnlock()
+	if hook != nil {
+		hook(system)
+	}
 }
 
 type modelProvider interface {

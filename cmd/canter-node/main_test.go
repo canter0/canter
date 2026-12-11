@@ -7,8 +7,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -87,6 +89,71 @@ func archiveHeaders(t *testing.T, headers ...tar.Header) []byte {
 		t.Fatal(err)
 	}
 	return out.Bytes()
+}
+
+type testHTTPStatusError struct{ code int }
+
+func (e testHTTPStatusError) Error() string   { return fmt.Sprintf("status %d", e.code) }
+func (e testHTTPStatusError) StatusCode() int { return e.code }
+
+type watchFallbackControl struct {
+	fakeNodeControl
+	snapshots atomic.Int32
+}
+
+func (f *watchFallbackControl) Watch(context.Context, string) (sdk.NodeSnapshot, string, bool, error) {
+	return sdk.NodeSnapshot{}, "", false, testHTTPStatusError{code: http.StatusNotFound}
+}
+func (f *watchFallbackControl) Snapshot(ctx context.Context) (sdk.NodeSnapshot, error) {
+	f.snapshots.Add(1)
+	return f.fakeNodeControl.Snapshot(ctx)
+}
+
+func TestNodeRunFallsBackToPollingWhenWatchIsUnsupported(t *testing.T) {
+	control := &watchFallbackControl{fakeNodeControl: fakeNodeControl{snapshot: sdk.NodeSnapshot{SchemaVersion: "v1", System: "api"}}}
+	n := &node{control: control, system: "api", publicPort: 8080, inflight: make(map[string]int), drivers: driver.NewRegistry()}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(30*time.Millisecond, cancel)
+	if err := n.run(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("run err=%v", err)
+	}
+	if control.snapshots.Load() < 1 {
+		t.Fatal("polling fallback did not reconcile from snapshots")
+	}
+}
+
+type watchPushControl struct {
+	fakeNodeControl
+	watches   atomic.Int32
+	snapshots atomic.Int32
+}
+
+func (f *watchPushControl) Watch(ctx context.Context, since string) (sdk.NodeSnapshot, string, bool, error) {
+	if f.watches.Add(1) == 1 {
+		return sdk.NodeSnapshot{SchemaVersion: "v1", System: "api", Generation: "one"}, "one", true, nil
+	}
+	<-ctx.Done()
+	return sdk.NodeSnapshot{}, since, false, ctx.Err()
+}
+func (f *watchPushControl) Snapshot(ctx context.Context) (sdk.NodeSnapshot, error) {
+	f.snapshots.Add(1)
+	return f.fakeNodeControl.Snapshot(ctx)
+}
+
+func TestNodeRunReconcilesSnapshotReturnedByWatch(t *testing.T) {
+	control := &watchPushControl{}
+	n := &node{control: control, system: "api", publicPort: 8080, inflight: make(map[string]int), drivers: driver.NewRegistry()}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(30*time.Millisecond, cancel)
+	if err := n.run(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("run err=%v", err)
+	}
+	if control.watches.Load() < 2 {
+		t.Fatalf("watch did not continue after first snapshot: watches=%d", control.watches.Load())
+	}
+	if control.snapshots.Load() != 0 {
+		t.Fatalf("watch-driven reconcile refetched snapshot %d times", control.snapshots.Load())
+	}
 }
 
 func TestRouteSwitchDrainsPreviousTarget(t *testing.T) {
@@ -171,11 +238,12 @@ func TestReplicaLogsStopGrowingAtConfiguredLimit(t *testing.T) {
 }
 
 func TestReconcileReleaseFleetStartsAndRoutesExactReplicaCount(t *testing.T) {
-	nextPID := 200
+	var nextPID atomic.Int32
+	nextPID.Store(200)
 	n := &node{inflight: make(map[string]int)}
 	n.startReplica = func(_ context.Context, desired sdk.ReleaseManifest, port int) (*process, error) {
-		nextPID++
-		return &process{cmd: &exec.Cmd{Process: &os.Process{Pid: nextPID}}, version: desired.Version, identity: releaseApplyIdentity(desired, nil), port: port, done: make(chan struct{})}, nil
+		pid := nextPID.Add(1)
+		return &process{cmd: &exec.Cmd{Process: &os.Process{Pid: int(pid)}}, version: desired.Version, identity: releaseApplyIdentity(desired, nil), port: port, done: make(chan struct{})}, nil
 	}
 	desired := sdk.ReleaseManifest{Version: "release-two", Command: []string{"./app"}, HealthPath: "/health", Replicas: 3}
 	if err := n.reconcileReleaseFleet(t.Context(), desired); err != nil {
@@ -192,6 +260,34 @@ func TestReconcileReleaseFleetStartsAndRoutesExactReplicaCount(t *testing.T) {
 	}
 	if len(seen) != 3 {
 		t.Fatalf("ready replicas were not all placed in rotation: %#v", seen)
+	}
+}
+
+func TestReconcileReleaseFleetLaunchesReplicasConcurrently(t *testing.T) {
+	n := &node{inflight: make(map[string]int)}
+	allStarted := make(chan struct{})
+	releaseStarts := make(chan struct{})
+	var started atomic.Int32
+	var closeOnce sync.Once
+	n.startReplica = func(_ context.Context, desired sdk.ReleaseManifest, port int) (*process, error) {
+		if started.Add(1) == 3 {
+			closeOnce.Do(func() { close(allStarted) })
+		}
+		<-releaseStarts
+		return &process{cmd: &exec.Cmd{Process: &os.Process{Pid: 400 + port}}, version: desired.Version, identity: releaseApplyIdentity(desired, nil), port: port, done: make(chan struct{})}, nil
+	}
+	desired := sdk.ReleaseManifest{Version: "parallel", Command: []string{"./app"}, HealthPath: "/health", Replicas: 3}
+	result := make(chan error, 1)
+	go func() { result <- n.reconcileReleaseFleet(t.Context(), desired) }()
+	select {
+	case <-allStarted:
+	case <-time.After(300 * time.Millisecond):
+		close(releaseStarts)
+		t.Fatalf("only %d of 3 replicas started before blocking", started.Load())
+	}
+	close(releaseStarts)
+	if err := <-result; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -624,6 +720,46 @@ func TestExtractTarGzRejectsDuplicatePathsAndCapsEntries(t *testing.T) {
 	}
 }
 
+func TestReleaseCacheRetainsFiveVerifiedDirectoriesAndProtectsActive(t *testing.T) {
+	root := t.TempDir()
+	base := time.Now().Add(-time.Hour)
+	paths := make([]string, 0, 7)
+	for index := 0; index < 7; index++ {
+		digest := fmt.Sprintf("%064x", index+1)
+		dir := filepath.Join(root, digest[:12]+"-"+digest)
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeVerifiedReleaseMarker(dir, digest); err != nil {
+			t.Fatal(err)
+		}
+		stamp := base.Add(time.Duration(index) * time.Second)
+		if err := os.Chtimes(dir, stamp, stamp); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, dir)
+	}
+	n := &node{active: []*process{{releaseDir: paths[1]}}}
+	n.pruneReleaseCache(root, "")
+	for index, dir := range paths {
+		_, err := os.Stat(dir)
+		switch index {
+		case 0:
+			if !os.IsNotExist(err) {
+				t.Fatalf("oldest unused release was retained: err=%v", err)
+			}
+		case 1:
+			if err != nil {
+				t.Fatalf("active release was pruned: %v", err)
+			}
+		default:
+			if index >= 2 && err != nil {
+				t.Fatalf("recent release %d was pruned: %v", index, err)
+			}
+		}
+	}
+}
+
 func TestMaterializeRejectsUntrustedVersionBeforeFilesystemMutation(t *testing.T) {
 	root := t.TempDir()
 	victim := filepath.Join(filepath.Dir(root), filepath.Base(root)+"-victim")
@@ -697,5 +833,583 @@ func TestReleaseProcessEnvironmentProtectsRuntimeOwnedValues(t *testing.T) {
 	}
 	if got["APPLICATION_MODE"] != "production" || got["PATH"] != "/usr/bin" || got["DUPLICATE"] != "second" {
 		t.Fatalf("ordinary environment values were not preserved: %#v", got)
+	}
+}
+
+func TestReleaseHelperProcess(t *testing.T) {
+	if os.Getenv("GO_WANT_RELEASE_HELPER") != "1" {
+		return
+	}
+	port, err := strconv.Atoi(os.Getenv("PORT"))
+	if err != nil || port < 1 {
+		fmt.Fprintln(os.Stderr, "helper requires a valid PORT")
+		os.Exit(2)
+	}
+	version := os.Getenv("APP_VERSION")
+	if content, err := os.ReadFile("app"); err == nil {
+		for line := range strings.Lines(string(content)) {
+			if embedded, ok := strings.CutPrefix(line, "# release-version "); ok {
+				version = strings.TrimSpace(embedded)
+			}
+		}
+	}
+	if content, err := os.ReadFile("version.txt"); err == nil && strings.TrimSpace(string(content)) != "" {
+		version = strings.TrimSpace(string(content))
+	}
+	unhealthy := os.Getenv("UNHEALTHY") == "1"
+	mux := http.NewServeMux()
+	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		if marker := os.Getenv("HEALTH_MARK_FILE"); marker != "" {
+			if file, err := os.OpenFile(marker, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+				_, _ = file.WriteString("x")
+				_ = file.Close()
+			}
+		}
+		if unhealthy {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(version))
+	})
+	if unhealthy {
+		go func() {
+			time.Sleep(150 * time.Millisecond)
+			os.Exit(12)
+		}()
+	}
+	listener, err := net.Listen("tcp4", "127.0.0.1:"+strconv.Itoa(port))
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if err := http.Serve(listener, mux); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(3)
+	}
+	os.Exit(0)
+}
+
+type releaseArchiveFile struct {
+	name    string
+	mode    int64
+	content string
+}
+
+func archiveFiles(t *testing.T, files ...releaseArchiveFile) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	gz := gzip.NewWriter(&out)
+	tw := tar.NewWriter(gz)
+	for _, file := range files {
+		if err := tw.WriteHeader(&tar.Header{Name: file.name, Mode: file.mode, Size: int64(len(file.content)), Typeflag: tar.TypeReg}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write([]byte(file.content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := gz.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
+}
+
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+
+func releaseHelperScript(t *testing.T) string {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err = filepath.Abs(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return "#!/bin/sh\nGO_WANT_RELEASE_HELPER=1 exec " + shellQuote(executable) + " '-test.run=^TestReleaseHelperProcess$'\n"
+}
+
+func releaseHelperArtifact(t *testing.T, version string) []byte {
+	t.Helper()
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	executable, err = filepath.Abs(executable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := releaseHelperScript(t)
+	return archiveFiles(t,
+		releaseArchiveFile{name: "app", mode: 0o750, content: script},
+		releaseArchiveFile{name: "version.txt", mode: 0o640, content: version + "\n"},
+	)
+}
+
+type releaseArtifactControl struct {
+	mu           sync.Mutex
+	artifacts    map[string][]byte
+	reads        map[string]int
+	casManifests map[string][]byte
+	casBlobs     map[string][]byte
+	blobReads    map[string]int
+}
+
+func (f *releaseArtifactControl) Snapshot(context.Context) (sdk.NodeSnapshot, error) {
+	return sdk.NodeSnapshot{SchemaVersion: "v1", System: "fast-reconcile"}, nil
+}
+func (f *releaseArtifactControl) Artifact(_ context.Context, digest string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	artifact, ok := f.artifacts[digest]
+	if !ok {
+		return nil, fmt.Errorf("unknown artifact %s", digest)
+	}
+	f.reads[digest]++
+	return append([]byte(nil), artifact...), nil
+}
+func (f *releaseArtifactControl) Manifest(_ context.Context, digest string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	manifest, ok := f.casManifests[digest]
+	if !ok {
+		return nil, fmt.Errorf("unknown manifest %s", digest)
+	}
+	return append([]byte(nil), manifest...), nil
+}
+func (f *releaseArtifactControl) Blob(_ context.Context, digest string) ([]byte, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	blob, ok := f.casBlobs[digest]
+	if !ok {
+		return nil, fmt.Errorf("unknown blob %s", digest)
+	}
+	if f.blobReads == nil {
+		f.blobReads = make(map[string]int)
+	}
+	f.blobReads[digest]++
+	return append([]byte(nil), blob...), nil
+}
+func (f *releaseArtifactControl) resetBlobReads() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.blobReads = make(map[string]int)
+}
+func (f *releaseArtifactControl) totalBlobReads() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	total := 0
+	for _, count := range f.blobReads {
+		total += count
+	}
+	return total
+}
+func (f *releaseArtifactControl) PutObserved(context.Context, sdk.ObservedRelease) error { return nil }
+func (f *releaseArtifactControl) AckControl(context.Context, string) error               { return nil }
+func (f *releaseArtifactControl) PutRuntimeActionResult(context.Context, string, sdk.RuntimeActionResult) error {
+	return nil
+}
+func (f *releaseArtifactControl) artifactReads(digest string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.reads[digest]
+}
+
+func fastReconcileManifest(artifact []byte, version string, unhealthy bool, healthMarker string) sdk.ReleaseManifest {
+	digest := sha256.Sum256(artifact)
+	sha := hex.EncodeToString(digest[:])
+	environment := map[string]string{"APP_VERSION": version}
+	if unhealthy {
+		environment["UNHEALTHY"] = "1"
+		environment["HEALTH_MARK_FILE"] = healthMarker
+	}
+	return sdk.ReleaseManifest{SchemaVersion: "v1", System: "fast-reconcile", Version: sha[:12], ArtifactSHA: sha, Command: []string{"./app"}, Environment: environment, HealthPath: "/healthz", Replicas: 2}
+}
+
+func TestFastReconcileZeroDowntimeAndRollback(t *testing.T) {
+	artifacts := make(map[string][]byte)
+	manifests := make(map[string]sdk.ReleaseManifest)
+	healthMarker := filepath.Join(t.TempDir(), "v3-health-probes")
+	for _, version := range []string{"v1", "v2", "v3"} {
+		artifact := releaseHelperArtifact(t, version)
+		manifest := fastReconcileManifest(artifact, version, version == "v3", healthMarker)
+		artifacts[manifest.ArtifactSHA] = artifact
+		manifests[version] = manifest
+	}
+	control := &releaseArtifactControl{artifacts: artifacts, reads: make(map[string]int)}
+	n := &node{control: control, system: "fast-reconcile", publicPort: 8080, inflight: make(map[string]int), releaseRoot: t.TempDir()}
+	t.Cleanup(func() {
+		for _, replica := range n.active {
+			n.stop(replica)
+		}
+	})
+	ctx := context.Background()
+	if err := n.reconcileReleaseFleet(ctx, manifests["v1"]); err != nil {
+		t.Fatalf("initial v1 release: %v", err)
+	}
+	proxyServer := httptest.NewServer(n)
+	defer proxyServer.Close()
+
+	var attempts, non200, transportErrors, invalidBodies atomic.Int64
+	stopLoad := make(chan struct{})
+	var loadWG sync.WaitGroup
+	client := &http.Client{Transport: &http.Transport{MaxIdleConns: 64, MaxIdleConnsPerHost: 32, IdleConnTimeout: 10 * time.Second}, Timeout: 2 * time.Second}
+	for worker := 0; worker < 4; worker++ {
+		loadWG.Add(1)
+		go func(worker int) {
+			defer loadWG.Done()
+			time.Sleep(time.Duration(worker) * 5 * time.Millisecond)
+			ticker := time.NewTicker(20 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopLoad:
+					return
+				case <-ticker.C:
+				}
+				attempts.Add(1)
+				response, err := client.Get(proxyServer.URL + "/")
+				if err != nil {
+					transportErrors.Add(1)
+					continue
+				}
+				body, err := io.ReadAll(response.Body)
+				_ = response.Body.Close()
+				if err != nil {
+					transportErrors.Add(1)
+					continue
+				}
+				if response.StatusCode != http.StatusOK {
+					non200.Add(1)
+					continue
+				}
+				if value := string(body); value != "v1" && value != "v2" {
+					invalidBodies.Add(1)
+				}
+			}
+		}(worker)
+	}
+	var stopOnce sync.Once
+	stopGenerator := func() {
+		stopOnce.Do(func() {
+			close(stopLoad)
+			loadWG.Wait()
+		})
+	}
+	defer stopGenerator()
+
+	time.Sleep(250 * time.Millisecond)
+	warmStart := time.Now()
+	warmErr := n.reconcileReleaseFleet(ctx, manifests["v2"])
+	warmLatency := time.Since(warmStart)
+	if warmErr != nil {
+		stopGenerator()
+		t.Fatalf("warm v1 -> v2 release: %v", warmErr)
+	}
+	proxyVersion := func(want string) {
+		response, err := client.Get(proxyServer.URL + "/")
+		if err != nil {
+			t.Fatalf("version probe: %v", err)
+		}
+		body, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if err != nil || response.StatusCode != http.StatusOK || string(body) != want {
+			t.Fatalf("version probe status=%d body=%q err=%v, want %s", response.StatusCode, body, err, want)
+		}
+	}
+	proxyVersion("v2")
+
+	unhealthyStart := time.Now()
+	unhealthyErr := n.reconcileReleaseFleet(ctx, manifests["v3"])
+	unhealthyLatency := time.Since(unhealthyStart)
+	if unhealthyErr == nil {
+		stopGenerator()
+		t.Fatal("unhealthy v3 release was accepted")
+	}
+	if marker, err := os.ReadFile(healthMarker); err != nil || len(marker) == 0 {
+		stopGenerator()
+		t.Fatalf("v3 health endpoint was not probed: bytes=%d err=%v", len(marker), err)
+	}
+	if len(n.active) != manifests["v2"].Replicas {
+		stopGenerator()
+		t.Fatalf("unhealthy release changed active fleet: active=%d", len(n.active))
+	}
+	proxyVersion("v2")
+
+	rollbackStart := time.Now()
+	rollbackErr := n.reconcileReleaseFleet(ctx, manifests["v1"])
+	rollbackLatency := time.Since(rollbackStart)
+	if rollbackErr != nil {
+		stopGenerator()
+		t.Fatalf("rollback v2 -> v1 release: %v", rollbackErr)
+	}
+	proxyVersion("v1")
+	time.Sleep(250 * time.Millisecond)
+	stopGenerator()
+
+	v1Reads := control.artifactReads(manifests["v1"].ArtifactSHA)
+	t.Logf("fast reconcile load test: attempts=%d non_200=%d transport_errors=%d invalid_bodies=%d warm_deploy=%v unhealthy_reject=%v rollback=%v v1_artifact_reads=%d", attempts.Load(), non200.Load(), transportErrors.Load(), invalidBodies.Load(), warmLatency, unhealthyLatency, rollbackLatency, v1Reads)
+	if non200.Load() != 0 || transportErrors.Load() != 0 || invalidBodies.Load() != 0 {
+		t.Fatalf("load test observed non_200=%d transport_errors=%d invalid_bodies=%d", non200.Load(), transportErrors.Load(), invalidBodies.Load())
+	}
+	if attempts.Load() < 75 {
+		t.Fatalf("load generator produced only %d attempts", attempts.Load())
+	}
+	if v1Reads != 1 {
+		t.Fatalf("rollback refetched v1 artifact: reads=%d", v1Reads)
+	}
+	if warmLatency >= 2*time.Second {
+		t.Fatalf("warm deploy exceeded 2s gate: %v", warmLatency)
+	}
+	if rollbackLatency >= 600*time.Millisecond {
+		t.Fatalf("rollback exceeded 600ms gate: %v", rollbackLatency)
+	}
+}
+
+func writeCASFixtureFile(t *testing.T, root, name string, content []byte, mode os.FileMode) {
+	t.Helper()
+	path := filepath.Join(root, filepath.FromSlash(name))
+	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, content, mode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func casReleaseFixtureDir(t *testing.T, version string) string {
+	t.Helper()
+	root := t.TempDir()
+	app := releaseHelperScript(t) + "# release-version " + version + "\n"
+	writeCASFixtureFile(t, root, "app", []byte(app), 0o750)
+	for index := 0; index < 10; index++ {
+		content := make([]byte, 1<<20)
+		for offset := range content {
+			content[offset] = byte((offset + index*31) % 251)
+		}
+		writeCASFixtureFile(t, root, fmt.Sprintf("assets/asset-%02d.bin", index), content, 0o640)
+	}
+	return root
+}
+
+func stageCASReleaseFixture(t *testing.T, control *releaseArtifactControl, root string) sdk.ReleaseManifest {
+	t.Helper()
+	artifactManifest, canonical, digest, byDigest, err := sdk.BuildArtifactManifest(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	control.mu.Lock()
+	if control.casManifests == nil {
+		control.casManifests = make(map[string][]byte)
+	}
+	if control.casBlobs == nil {
+		control.casBlobs = make(map[string][]byte)
+	}
+	control.casManifests[digest] = append([]byte(nil), canonical...)
+	control.mu.Unlock()
+	if len(artifactManifest.Files) != 11 {
+		t.Fatalf("CAS fixture has %d files, want 11", len(artifactManifest.Files))
+	}
+	for blobDigest, localPath := range byDigest {
+		content, err := os.ReadFile(localPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		control.mu.Lock()
+		control.casBlobs[blobDigest] = content
+		control.mu.Unlock()
+	}
+	return sdk.ReleaseManifest{SchemaVersion: "v1", System: "fast-reconcile", Version: digest[:12], ArtifactSHA: digest, ArtifactFormat: sdk.ArtifactFormatCASFilesV1, Command: []string{"./app"}, Environment: map[string]string{"APP_VERSION": "fixture"}, HealthPath: "/healthz", Replicas: 1}
+}
+
+func activeCASStats(n *node) (blobsReused, blobsFetched int, bytesFetched int64) {
+	for _, replica := range n.active {
+		blobsReused += replica.blobsReused
+		blobsFetched += replica.blobsFetched
+		bytesFetched += replica.bytesFetched
+	}
+	return blobsReused, blobsFetched, bytesFetched
+}
+
+func TestFastReconcileCASDeltaSync(t *testing.T) {
+	control := &releaseArtifactControl{artifacts: make(map[string][]byte), reads: make(map[string]int), casManifests: make(map[string][]byte), casBlobs: make(map[string][]byte), blobReads: make(map[string]int)}
+	v1Manifest := stageCASReleaseFixture(t, control, casReleaseFixtureDir(t, "v1"))
+	v2Manifest := stageCASReleaseFixture(t, control, casReleaseFixtureDir(t, "v2"))
+	releaseRoot := t.TempDir()
+	n := &node{control: control, system: "fast-reconcile", publicPort: 8080, inflight: make(map[string]int), releaseRoot: releaseRoot}
+	t.Cleanup(func() {
+		for _, replica := range n.active {
+			n.stop(replica)
+		}
+	})
+	ctx := context.Background()
+	if err := n.reconcileReleaseFleet(ctx, v1Manifest); err != nil {
+		t.Fatalf("initial CAS v1 release: %v", err)
+	}
+	proxyServer := httptest.NewServer(n)
+	defer proxyServer.Close()
+	client := &http.Client{Transport: &http.Transport{MaxIdleConns: 64, MaxIdleConnsPerHost: 32, IdleConnTimeout: 10 * time.Second}, Timeout: 2 * time.Second}
+
+	var attempts, non200, transportErrors, invalidBodies atomic.Int64
+	stopLoad := make(chan struct{})
+	var loadWG sync.WaitGroup
+	for worker := 0; worker < 4; worker++ {
+		loadWG.Add(1)
+		go func(worker int) {
+			defer loadWG.Done()
+			time.Sleep(time.Duration(worker) * 4 * time.Millisecond)
+			ticker := time.NewTicker(15 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-stopLoad:
+					return
+				case <-ticker.C:
+				}
+				attempts.Add(1)
+				response, err := client.Get(proxyServer.URL + "/")
+				if err != nil {
+					transportErrors.Add(1)
+					continue
+				}
+				body, err := io.ReadAll(response.Body)
+				_ = response.Body.Close()
+				if err != nil {
+					transportErrors.Add(1)
+					continue
+				}
+				if response.StatusCode != http.StatusOK {
+					non200.Add(1)
+					continue
+				}
+				if value := string(body); value != "v1" && value != "v2" {
+					invalidBodies.Add(1)
+				}
+			}
+		}(worker)
+	}
+	var stopOnce sync.Once
+	stopGenerator := func() {
+		stopOnce.Do(func() {
+			close(stopLoad)
+			loadWG.Wait()
+		})
+	}
+	defer stopGenerator()
+	time.Sleep(250 * time.Millisecond)
+
+	control.resetBlobReads()
+	warmStart := time.Now()
+	warmErr := n.reconcileReleaseFleet(ctx, v2Manifest)
+	warmLatency := time.Since(warmStart)
+	if warmErr != nil {
+		stopGenerator()
+		t.Fatalf("warm CAS v1 -> v2 release: %v", warmErr)
+	}
+	response, err := client.Get(proxyServer.URL + "/")
+	if err != nil {
+		stopGenerator()
+		t.Fatalf("post-cutover probe: %v", err)
+	}
+	body, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if err != nil || response.StatusCode != http.StatusOK || string(body) != "v2" {
+		stopGenerator()
+		t.Fatalf("post-cutover probe status=%d body=%q err=%v", response.StatusCode, body, err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	stopGenerator()
+
+	blobsReused, blobsFetched, bytesFetched := activeCASStats(n)
+	t.Logf("CAS delta sync: attempts=%d non_200=%d transport_errors=%d invalid_bodies=%d blobs_reused=%d blobs_fetched=%d bytes_fetched=%d warm_deploy=%v blob_reads=%d", attempts.Load(), non200.Load(), transportErrors.Load(), invalidBodies.Load(), blobsReused, blobsFetched, bytesFetched, warmLatency, control.totalBlobReads())
+	if non200.Load() != 0 || transportErrors.Load() != 0 || invalidBodies.Load() != 0 {
+		t.Fatalf("load test observed non_200=%d transport_errors=%d invalid_bodies=%d", non200.Load(), transportErrors.Load(), invalidBodies.Load())
+	}
+	if attempts.Load() < 40 {
+		t.Fatalf("load generator produced only %d attempts", attempts.Load())
+	}
+	if blobsFetched != 1 {
+		t.Fatalf("v2 fetched %d blobs, want exactly 1", blobsFetched)
+	}
+	if blobsReused != 10 {
+		t.Fatalf("v2 reused %d blobs, want 10 unchanged asset blobs", blobsReused)
+	}
+	if bytesFetched < 1 || bytesFetched > 4096 {
+		t.Fatalf("v2 fetched %d bytes, want only the small changed executable blob", bytesFetched)
+	}
+	if control.totalBlobReads() != 1 {
+		t.Fatalf("control plane served %d blobs during v2 deploy, want 1", control.totalBlobReads())
+	}
+	if warmLatency >= 2*time.Second {
+		t.Fatalf("CAS warm deploy exceeded 2s gate: %v", warmLatency)
+	}
+	for index := 0; index < 10; index++ {
+		name := filepath.Join("assets", fmt.Sprintf("asset-%02d.bin", index))
+		v1Info, err := os.Stat(filepath.Join(releaseCacheDir(releaseRoot, v1Manifest), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		v2Info, err := os.Stat(filepath.Join(releaseCacheDir(releaseRoot, v2Manifest), name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !os.SameFile(v1Info, v2Info) {
+			t.Fatalf("asset %s is not hardlink-shared between v1 and v2", name)
+		}
+		if v2Info.Mode().Perm() != 0o640 {
+			t.Fatalf("asset %s mode = %o, want 640", name, v2Info.Mode().Perm())
+		}
+	}
+}
+
+func TestMaterializeCASVerifiedCacheSkipsControlPlaneReads(t *testing.T) {
+	source := t.TempDir()
+	writeCASFixtureFile(t, source, "app", []byte("#!/bin/sh\n"), 0o750)
+	artifactManifest, canonical, digest, byDigest, err := sdk.BuildArtifactManifest(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(artifactManifest.Files) != 1 {
+		t.Fatal("fixture did not build")
+	}
+	control := &releaseArtifactControl{casManifests: map[string][]byte{digest: canonical}, casBlobs: make(map[string][]byte)}
+	for blobDigest, localPath := range byDigest {
+		content, err := os.ReadFile(localPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		control.casBlobs[blobDigest] = content
+	}
+	releaseRoot := t.TempDir()
+	n := &node{control: control, system: "fast-reconcile", releaseRoot: releaseRoot}
+	manifest := sdk.ReleaseManifest{SchemaVersion: "v1", System: "fast-reconcile", Version: digest[:12], ArtifactSHA: digest, ArtifactFormat: sdk.ArtifactFormatCASFilesV1, Command: []string{"./app"}, HealthPath: "/healthz", Replicas: 1}
+	firstDir, firstStats, err := n.materializeWithStats(context.Background(), manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if firstStats.cacheHit || firstStats.blobsFetched != 1 {
+		t.Fatalf("first materialize stats=%+v", firstStats)
+	}
+	control.casManifests = nil
+	control.casBlobs = nil
+	secondDir, secondStats, err := n.materializeWithStats(context.Background(), manifest)
+	if err != nil {
+		t.Fatalf("verified cache did not satisfy second materialize: %v", err)
+	}
+	if secondDir != firstDir || !secondStats.cacheHit || secondStats.blobsFetched != 0 || secondStats.bytesFetched != 0 {
+		t.Fatalf("second dir=%q stats=%+v, want cache hit without fetches", secondDir, secondStats)
 	}
 }
