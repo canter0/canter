@@ -132,7 +132,10 @@
 .startArrow { display: block; flex: none; width: 22px; height: 22px; }
 .onboarding { width: min(100%, 520px); margin-top: 46px; }
 .promptField {
-  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 5px 5px 16px;
   border: 1px solid #dce3d4;
   border-radius: 8px;
   background: #fffffff2;
@@ -141,7 +144,8 @@
 }
 .prompt {
   display: block;
-  width: 100%;
+  flex: 1;
+  field-sizing: content;
   min-width: 0;
   padding: 0;
   border: 0;
@@ -153,30 +157,29 @@
   font-size: 12px;
   line-height: 1.75;
 }
-.promptField:focus-within { outline: 2px solid #438129; outline-offset: 3px; }
+.promptField:has(.prompt:focus-visible) { outline: 2px solid #438129; outline-offset: 3px; }
 .copyButton {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 13px;
-  width: 100%;
-  min-height: 48px;
-  margin-top: 12px;
-  padding: 12px 20px;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
   border: 1px solid #88cf69;
-  border-radius: 9px;
+  border-radius: 6px;
   background: linear-gradient(180deg, #a8f37e 0%, #8ddd62 100%);
   color: #203719;
   box-shadow: 0 2px 4px #2b57151c, inset 0 1px 0 #ffffffb3;
   cursor: pointer;
-  font-family: Arial, Helvetica, sans-serif;
-  font-size: 16px;
   position: relative;
   overflow: hidden;
   isolation: isolate;
 }
 .copyButton:active { box-shadow: 0 1px 2px #2b57151c, inset 0 1px 0 #ffffffb3; }
-.copyButton:focus-visible { outline: 2px solid #236513; outline-offset: 5px; }
+.copyButton:focus-visible { outline: 2px solid #236513; outline-offset: 2px; }
+.copyStatus { display: block; margin-top: 6px; color: #254b1d; font: 12px/1.5 Arial, Helvetica, sans-serif; text-align: left; }
+@media (pointer: coarse) { .copyButton { width: 44px; height: 44px; } }
 @media (min-width: 761px) and (max-height: 850px) {
   .hero { padding-block: 48px; }
   .headline { font-size: clamp(62px, 6.7vw, 92px); }
@@ -190,8 +193,9 @@
   .description { font-size: 17px; margin-top: 25px; }
   .onboarding { margin-top: 40px; }
 }
-@media (max-width: 580px) {
-  .prompt { height: 3lh; }
+@supports not (field-sizing: content) {
+  @media (max-width: 580px) { .prompt { height: 3lh; } }
+  @media (max-width: 359px) { .prompt { height: 4lh; } }
 }
 @media (max-width: 480px) {
   .landing { --landing-gutter: 10px; }
@@ -199,10 +203,5 @@
   .headline { font-size: clamp(36px, 10.4vw, 52px); }
   .description { font-size: 16px; line-height: 1.6; margin-top: 24px; }
   .prompt { font-size: 11px; }
-  .copyButton { font-size: 15px; }
-}
-@media (max-width: 359px) {
-  .prompt { height: 4lh; }
-  .copyButton { font-size: 13px; gap: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { .startButton::before, .copyButton::before, .rotatorIcon svg, .rotatorWords, .rotatorWords > span { transition: none !important; } }
