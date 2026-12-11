@@ -1,7 +1,7 @@
 .shell {
   display: grid;
   grid-template-columns: 56px 300px minmax(0, 1fr);
-  grid-template-rows: 40px minmax(0, 1fr);
+  grid-template-rows: var(--workspace-header-height) minmax(0, 1fr);
   height: 100dvh;
   min-height: 0;
   overflow: clip;
@@ -510,7 +510,7 @@ a.actionRow:hover { background: #1b1b1b; }
 
 /* Desktop frame: the rail and top row sit on the ground; sidebar and main share one inset card. */
 @media (min-width: 1024px) {
-  .shell { --rail-surface: rgb(var(--ui-layout-ground)); --frame-top: 40px; --main-viewport-height: calc(100dvh - 40px - var(--frame-gutter)); }
+  .shell { --rail-surface: rgb(var(--ui-layout-ground)); --frame-top: var(--workspace-header-height); --main-viewport-height: calc(100dvh - var(--workspace-header-height) - var(--frame-gutter)); }
   .shell::before { content: ""; grid-column: 2 / 4; grid-row: 2; margin: 0 var(--frame-gutter) var(--frame-gutter) 0; border: 1px solid rgb(var(--ui-border-secondary)); border-radius: var(--frame-radius); background: rgb(var(--ui-bg-page)); box-shadow: 0 1px 3px rgb(0 0 0 / .25); }
   .sidebar, .topBar { background: transparent; }
   .sidebar { border-right: 0; }

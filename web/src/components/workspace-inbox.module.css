@@ -32,6 +32,7 @@
 .emptyIcon { display: grid; place-items: center; width: 40px; height: 40px; margin-bottom: 16px; border-radius: 10px; background: rgb(var(--ui-tint-secondary)); color: rgb(var(--ui-text-primary)); }
 .empty h3 { margin: 0; font-size: 14px; font-weight: 400; }
 .empty p { max-width: 270px; margin: 8px 0 0; color: rgb(var(--ui-text-secondary)); font-size: 13px; line-height: 20px; }
+@media(min-width:1024px) { .panel { top: var(--workspace-header-height); bottom: var(--frame-gutter); } }
 @media(max-width:1023px) { .panel { z-index: 90; left: 0; width: min(350px,100vw); box-shadow: 0 0 0 100vmax #0006; } }
 @media(pointer:coarse) { .headerActions button, .tabs button { min-height: 40px; min-width: 40px; } .header { height: 48px; } .markRead { opacity: 1; width: 32px; height: 32px; } }
 .panel svg { color: #8b8b8b; }
