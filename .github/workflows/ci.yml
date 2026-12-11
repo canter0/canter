@@ -16,7 +16,33 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      kind: ${{ steps.diff.outputs.kind }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+      - id: diff
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          kind=$(python3 scripts/web-release-scope.py "$BASE" "$GITHUB_SHA")
+          # Never inherit a red, missing or still-running baseline.
+          if [[ "$kind" == web ]] && ! gh run list --workflow ci.yml --branch main --event push --commit "$BASE" --status success --json databaseId --jq '.[0].databaseId // empty' | grep -Eq '^[0-9]+$'; then
+            kind=full
+          fi
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+          echo "CI scope: $kind"
+
   ci-tools:
+    needs: scope
+    if: needs.scope.outputs.kind != 'web'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -26,6 +52,8 @@ jobs:
       - run: bash -n scripts/canter-ci-public-benchmark.sh
 
   sdks:
+    needs: scope
+    if: needs.scope.outputs.kind != 'web'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -45,6 +73,8 @@ jobs:
       - run: python3 -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/canter-sdk-wheels" ./sdk/python
 
   go-suites:
+    needs: scope
+    if: needs.scope.outputs.kind != 'web'
     name: Go ${{ matrix.mode }}
     strategy:
       fail-fast: false
@@ -97,7 +127,7 @@ jobs:
   # Branch protection requires the existing "go" check. A skipped, failed,
   # or canceled suite cannot turn that check green.
   go:
-    needs: go-suites
+    needs: [scope, go-suites]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -105,11 +135,35 @@ jobs:
       - name: Require both Go suites
         env:
           GO_SUITES_RESULT: ${{ needs.go-suites.result }}
+          SCOPE: ${{ needs.scope.outputs.kind }}
+          CLASSIFIED: ${{ needs.scope.result }}
         run: |
-          if [ "$GO_SUITES_RESULT" != success ]; then
+          if [[ "$CLASSIFIED" == success && "$SCOPE" == web && "$GO_SUITES_RESULT" == skipped ]]; then
+            echo "Presentation-only change against a verified main commit."
+          elif [[ "$CLASSIFIED" != success || "$GO_SUITES_RESULT" != success ]]; then
             echo "::error::The required Go suites ended with $GO_SUITES_RESULT"
             exit 1
           fi
+
+  release-runtime:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - run: bash scripts/package-release-runtime.sh "$RUNNER_TEMP/runtime.tar.gz"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: runtime-${{ github.sha }}
+          path: ${{ runner.temp }}/runtime.tar.gz
+          compression-level: 0
+          retention-days: 7
+          overwrite: true
 
   web:
     runs-on: ubuntu-latest
@@ -131,4 +185,18 @@ jobs:
       - run: pnpm lint
       - run: pnpm exec tsc --noEmit
       - run: node --experimental-strip-types --test tests/*.test.mjs
+      - if: github.event_name == 'push'
+        run: printf '{"commit":"%s"}\n' "$GITHUB_SHA" > public/release.json
       - run: pnpm build
+        env:
+          NEXT_PUBLIC_CANTER_RELEASE: ${{ github.sha }}
+      - if: github.event_name == 'push'
+        run: bash ../scripts/package-web-release.sh "$RUNNER_TEMP/web-release.tar.gz"
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: web-${{ github.sha }}
+          path: ${{ runner.temp }}/web-release.tar.gz
+          compression-level: 0
+          retention-days: 7
+          overwrite: true

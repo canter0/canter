@@ -135,6 +135,31 @@ class RetentionTests(unittest.TestCase):
         self.assertTrue((self.paths[0] / 'canter-controlplane').is_file())
         self.assertTrue((self.runtimes / self.shas[0]).is_dir())
 
+    def test_web_only_chain_keeps_older_active_runtime(self):
+        for path in self.paths[1:5]:
+            (path / 'retained-runtime').write_text(self.shas[0])
+        (self.harness / 'current').unlink()
+        (self.harness / 'current').symlink_to(self.runtimes / self.shas[0])
+        release.prune_releases(self.shas[4])
+        self.assertTrue((self.runtimes / self.shas[0]).is_dir())
+        self.assertFalse((self.paths[0] / 'previous-web').exists())
+
+
+class QuickPollTests(unittest.TestCase):
+    def test_redirect_is_only_a_hint_between_authoritative_sweeps(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(release, 'STATE', Path(tmp)):
+            sha = 'a' * 40
+            (Path(tmp) / 'current').write_text(sha)
+            with patch.object(release, 'run') as head:
+                self.assertFalse(release.latest_unchanged())
+                head.assert_not_called()
+                head.return_value.stdout = f'https://github.com/{release.REPO}/releases/tag/production-{sha}'.encode()
+                self.assertTrue(release.latest_unchanged())
+                head.return_value.stdout = b'https://example.test/untrusted'
+                self.assertFalse(release.latest_unchanged())
+                os.utime(Path(tmp) / 'last-sweep', (0, 0))
+                self.assertFalse(release.latest_unchanged())
+
 
 class DownloadTests(unittest.TestCase):
     def test_download_streams_bounded_chunks_and_hashes_content(self):
@@ -329,6 +354,47 @@ class ActivationTests(unittest.TestCase):
         p = patch.object(release, 'ensure_web_account')
         self.ensure_web_account = p.start()
         self.addCleanup(p.stop)
+
+    def web_base(self):
+        base = 'b' * 40
+        (self.state / 'current').write_text(base)
+        (self.next / 'web-only-base').write_text(base)
+        (self.harness / 'releases' / base).mkdir(parents=True)
+        (self.harness / 'current').symlink_to(self.harness / 'releases' / base)
+        return base
+
+    @patch.object(release, 'run')
+    def test_web_only_keeps_backend_and_records_runtime(self, run):
+        base = self.web_base()
+        with patch.object(release, 'healthy', return_value=True):
+            release.activate(self.next, self.sha)
+        self.assertEqual((self.root / 'web/page').read_text(), 'new-web')
+        self.assertEqual((self.next / 'retained-runtime').read_text(), base)
+        self.assertEqual((self.state / 'current').read_text(), self.sha)
+        self.assertEqual((self.root / 'bin/canter-controlplane').read_text(), 'old-binary')
+        self.assertEqual([c.args for c in run.call_args_list if c.args[0] == 'systemctl'],
+                         [('systemctl', 'stop', 'canter-web'), ('systemctl', 'start', 'canter-web')])
+
+    @patch.object(release.time, 'sleep')
+    @patch.object(release, 'run')
+    def test_web_only_failed_candidate_restores_previous_tree(self, run, sleep):
+        base = self.web_base()
+        with patch.object(release, 'healthy', side_effect=lambda sha: sha == base):
+            with self.assertRaisesRegex(RuntimeError, 'readiness'):
+                release.activate(self.next, self.sha)
+        self.assertEqual((self.state / 'current').read_text(), base)
+        self.assertEqual((self.state / 'failed').read_text(), self.sha)
+        self.assertEqual((self.root / 'web/page').read_text(), 'old-web')
+
+    @patch.object(release.subprocess, 'run')
+    @patch.object(release, 'run')
+    @patch.object(release, 'healthy', return_value=True)
+    def test_skipped_parent_uses_full_release(self, health, run, subprocess):
+        self.web_base()
+        (self.state / 'current').write_text('c' * 40)
+        release.activate(self.next, self.sha)
+        self.assertEqual((self.root / 'bin/canter-controlplane').read_text(), 'new-binary')
+        self.assertFalse((self.next / 'retained-runtime').exists())
 
     @patch.object(release.subprocess, 'run')
     @patch.object(release, 'run')

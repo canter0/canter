@@ -3,8 +3,8 @@ Description=Check for a tested Canter production release
 
 [Timer]
 OnBootSec=2min
-OnUnitInactiveSec=3min
-RandomizedDelaySec=10s
+OnUnitInactiveSec=10s
+AccuracySec=1s
 Persistent=true
 
 [Install]
