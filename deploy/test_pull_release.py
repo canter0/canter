@@ -135,6 +135,31 @@ class RetentionTests(unittest.TestCase):
         self.assertTrue((self.paths[0] / 'canter-controlplane').is_file())
         self.assertTrue((self.runtimes / self.shas[0]).is_dir())
 
+    def test_web_only_chain_keeps_older_active_runtime(self):
+        for path in self.paths[1:5]:
+            (path / 'retained-runtime').write_text(self.shas[0])
+        (self.harness / 'current').unlink()
+        (self.harness / 'current').symlink_to(self.runtimes / self.shas[0])
+        release.prune_releases(self.shas[4])
+        self.assertTrue((self.runtimes / self.shas[0]).is_dir())
+        self.assertFalse((self.paths[0] / 'previous-web').exists())
+
+
+class QuickPollTests(unittest.TestCase):
+    def test_redirect_is_only_a_hint_between_authoritative_sweeps(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(release, 'STATE', Path(tmp)):
+            sha = 'a' * 40
+            (Path(tmp) / 'current').write_text(sha)
+            with patch.object(release, 'run') as head:
+                self.assertFalse(release.latest_unchanged())
+                head.assert_not_called()
+                head.return_value.stdout = f'https://github.com/{release.REPO}/releases/tag/production-{sha}'.encode()
+                self.assertTrue(release.latest_unchanged())
+                head.return_value.stdout = b'https://example.test/untrusted'
+                self.assertFalse(release.latest_unchanged())
+                os.utime(Path(tmp) / 'last-sweep', (0, 0))
+                self.assertFalse(release.latest_unchanged())
+
 
 class DownloadTests(unittest.TestCase):
     def test_download_streams_bounded_chunks_and_hashes_content(self):
