@@ -37,6 +37,8 @@ type InitialDeploymentEngine interface {
 	VerifyPublicEndpoint(context.Context, sdk.System, string, sdk.ChangeVerification) (sdk.PublicEndpointObservation, error)
 }
 
+var errDeploymentApprovalStale = fmt.Errorf("%w: deployment_approval_stale", ErrConflict)
+
 type initialDeploymentExposureRecoveryEngine interface {
 	RecoverSystemHostExposure(context.Context, sdk.System) (sdk.State, error)
 }
@@ -532,14 +534,14 @@ func (d *InitialDeploymentDispatcher) execute(ctx context.Context, execution Ini
 		return err
 	}
 	if deployment.Authorization == nil || deployment.Authorization.Digest != deployment.Digest {
-		return fmt.Errorf("%w: deployment is not authorized for its exact digest", ErrConflict)
+		return fmt.Errorf("%w: deployment is not authorized for its exact digest", errDeploymentApprovalStale)
 	}
 	recomputedDigest, err := digestInitialDeployment(deployment.Plan)
 	if err != nil {
 		return err
 	}
 	if recomputedDigest != deployment.Digest {
-		return fmt.Errorf("%w: deployment plan no longer matches its immutable digest", ErrConflict)
+		return fmt.Errorf("%w: deployment plan no longer matches its immutable digest", errDeploymentApprovalStale)
 	}
 	artifact, staged, err := d.Store.DeploymentArtifact(ctx, execution.WorkspaceID, deployment.Plan.ArtifactSHA256)
 	if err != nil {
@@ -574,7 +576,7 @@ func (d *InitialDeploymentDispatcher) execute(ctx context.Context, execution Ini
 		return existingErr
 	}
 	if !initialDeploymentWorkspaceRevisionValid(deployment, workspace.Revision, existingMatches) {
-		return fmt.Errorf("%w: workspace changed after the initial deployment was drafted", ErrConflict)
+		return fmt.Errorf("%w: workspace changed after the initial deployment was drafted", errDeploymentApprovalStale)
 	}
 	if err = d.operation(ctx, execution, "01-register-system", func() (string, error) {
 		existing, getErr := d.Store.GetSystem(ctx, execution.WorkspaceID, system.Metadata.Name)
@@ -831,7 +833,7 @@ func scanInitialDeploymentWithDigest(row pgx.Row) (InitialDeployment, error) {
 		return deployment, err
 	}
 	if deployment.Digest != storedDigest {
-		return deployment, fmt.Errorf("%w: deployment document digest differs from durable digest", ErrConflict)
+		return deployment, fmt.Errorf("%w: deployment document digest differs from durable digest", errDeploymentApprovalStale)
 	}
 	return deployment, nil
 }

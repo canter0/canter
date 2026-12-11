@@ -1,5 +1,5 @@
 export type AuditActor = { kind: string; id: string; displayName: string; harness?: string };
-export type AuditEvent = { id: string; action: string; subject: string; occurredAt: string; actor: AuditActor; metadata?: Record<string, unknown> };
+export type AuditEvent = { id: string; action: string; subject: string; subjectLabel?: string; occurredAt: string; actor: AuditActor; metadata?: Record<string, unknown> };
 
 const phrases: Record<string, string> = {
   "workspace.created": "created this organization",
@@ -37,6 +37,10 @@ const phrases: Record<string, string> = {
   "artifact.uploaded": "uploaded artifact",
   "standing-policy.created": "created standing policy",
   "standing-policy.revoked": "revoked standing policy",
+  "ci.github.connected": "connected GitHub for CI",
+  "app.access.installed": "installed",
+  "app.access.updated": "updated access to",
+  "app.access.revoked": "revoked access to",
   "vps.drafted": "drafted VPS",
   "vps.approved": "approved VPS",
   "vps.deleted": "deleted VPS",

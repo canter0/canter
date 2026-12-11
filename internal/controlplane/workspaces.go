@@ -325,7 +325,16 @@ func (h *HTTPServer) workspaceAudit(w http.ResponseWriter, r *http.Request, p Pr
 		return
 	}
 	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
-	events, next, err := h.service.Store.AuditEvents(r.Context(), workspaceID, p.Account.ID, r.URL.Query().Get("before"), limit)
+	var actions []string
+	switch r.URL.Query().Get("category") {
+	case "":
+	case "access":
+		actions = auditAccessActions
+	default:
+		writeError(w, http.StatusBadRequest, fmt.Errorf("unknown audit category"))
+		return
+	}
+	events, next, err := h.service.Store.auditEvents(r.Context(), workspaceID, p.Account.ID, r.URL.Query().Get("before"), limit, actions)
 	if err != nil {
 		writeStoreError(w, err)
 		return

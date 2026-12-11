@@ -66,4 +66,3 @@
 @container (max-width: 520px) { .inner { padding: 24px 20px 40px; } .header { flex-direction: column; gap: 12px; } .header h1 { font-size: 22px; } .section { padding: 16px 18px; } .pair { grid-template-columns: 1fr; } }
 .scroll { overflow-x: auto; }
 .spaced { margin-top: 20px; }
-.deployment { padding-top: 18px; }

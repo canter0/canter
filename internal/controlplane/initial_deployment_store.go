@@ -100,6 +100,18 @@ func (s *Store) InitialDeployment(ctx context.Context, workspaceID, id string) (
 	return deployment, err
 }
 
+func (s *Store) replacementInitialDeploymentID(ctx context.Context, deployment InitialDeployment) (string, error) {
+	var replacement string
+	err := s.pool.QueryRow(ctx, `SELECT id FROM initial_deployments
+WHERE workspace_id=$1 AND system_name=$2 AND id<>$3 AND phase<>'failed'
+  AND ((document->'plan'->>'replacesDeploymentId')=$3 OR (created_at>$4 AND digest<>$5))
+ORDER BY ((document->'plan'->>'replacesDeploymentId') IS NOT DISTINCT FROM $3::text) DESC,created_at DESC,id DESC LIMIT 1`, deployment.WorkspaceID, deployment.System, deployment.ID, deployment.CreatedAt, deployment.Digest).Scan(&replacement)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return replacement, err
+}
+
 func (s *Store) ListInitialDeployments(ctx context.Context, workspaceID string) ([]InitialDeploymentIndex, error) {
 	rows, err := s.pool.Query(ctx, `SELECT id,system_name,phase,summary,digest FROM initial_deployments WHERE workspace_id=$1 ORDER BY created_at DESC`, workspaceID)
 	if err != nil {
@@ -176,15 +188,18 @@ func (s *Store) AuthorizeInitialDeployment(ctx context.Context, workspaceID, id,
 	if digestErr != nil {
 		return deployment, digestErr
 	}
-	if deployment.Phase != "drafted" || digest == "" || digest != deployment.Digest || recomputed != deployment.Digest {
+	if deployment.Phase != "drafted" || digest == "" {
 		return deployment, ErrConflict
+	}
+	if digest != deployment.Digest || recomputed != deployment.Digest {
+		return deployment, errDeploymentApprovalStale
 	}
 	var revision int64
 	if err := tx.QueryRow(ctx, `SELECT revision FROM workspaces WHERE id=$1`, workspaceID).Scan(&revision); err != nil {
 		return deployment, err
 	}
 	if revision != deployment.Plan.WorkspaceRevision {
-		return deployment, ErrConflict
+		return deployment, errDeploymentApprovalStale
 	}
 	now := s.now()
 	deployment.Phase = "authorized"
@@ -225,8 +240,11 @@ func (s *Store) EnqueueInitialDeployment(ctx context.Context, workspaceID, deplo
 	if digestErr != nil {
 		return InitialDeploymentExecution{}, digestErr
 	}
-	if (deployment.Phase != "authorized" && deployment.Phase != "failed") || deployment.Authorization == nil || deployment.Authorization.Digest != deployment.Digest || recomputed != deployment.Digest {
+	if (deployment.Phase != "authorized" && deployment.Phase != "failed") || deployment.Authorization == nil {
 		return InitialDeploymentExecution{}, ErrConflict
+	}
+	if deployment.Authorization.Digest != deployment.Digest || recomputed != deployment.Digest {
+		return InitialDeploymentExecution{}, errDeploymentApprovalStale
 	}
 	var active bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM initial_deployment_executions WHERE deployment_id=$1 AND phase IN ('queued','running'))`, deploymentID).Scan(&active); err != nil {

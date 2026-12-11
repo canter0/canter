@@ -8,15 +8,24 @@ import { AppShell } from "@/components/app-shell";
 import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./detail-page.module.css";
 import { activityLabel, phaseTone } from "@/lib/workspace-overview";
-import { canterFetch, relativeTime, type ChangeDetail } from "@/lib/canter-api";
+import { canterFetch, CanterAPIError, relativeTime, type ChangeDetail } from "@/lib/canter-api";
 
 export function ChangeReview({ id, system }: { id: string; system: string }) {
   const scopedWorkspace = useSurfaceWorkspace();
+  return <ChangeReviewContent key={`${scopedWorkspace ?? ""}:${system}:${id}`} id={id} system={system} scopedWorkspace={scopedWorkspace} />;
+}
+
+function ChangeReviewContent({ id, system, scopedWorkspace }: { id: string; system: string; scopedWorkspace: string | undefined }) {
   const [workspaceId, setWorkspaceId] = useState("");
   const [change, setChange] = useState<ChangeDetail | null>(null);
-  const [execution, setExecution] = useState<Record<string, unknown> | null>(null);
+  const [execution, setExecution] = useState<ChangeDetail["execution"]>();
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
+  const [stale, setStale] = useState(false);
+  const currentExecution = change?.execution ?? execution;
+  const staleExecution = currentExecution?.phase === "failed" && currentExecution.failure === "deployment_approval_stale";
+  const isStale = stale || staleExecution;
+  const executionActive = currentExecution?.phase === "queued" || currentExecution?.phase === "running";
 
   async function load(cancelled?: () => boolean) {
     const workspace = scopedWorkspace ? { id: scopedWorkspace } : (await getSelectedWorkspace()).workspace;
@@ -44,26 +53,45 @@ export function ChangeReview({ id, system }: { id: string; system: string }) {
     return () => { cancelled = true; };
   }, [id, system, scopedWorkspace]);
 
+  useEffect(() => {
+    if (!workspaceId || !executionActive) return;
+    const controller = new AbortController();
+    let timer: number;
+    const refresh = async () => {
+      try {
+        const result = await canterFetch<ChangeDetail>(`/workspaces/${workspaceId}/systems/${encodeURIComponent(system)}/changes/${encodeURIComponent(id)}`, { signal: controller.signal });
+        if (!controller.signal.aborted) { setChange(result); setError(""); }
+      } catch (cause) {
+        if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Canter could not refresh execution state.");
+      } finally {
+        if (!controller.signal.aborted) timer = window.setTimeout(refresh, 2_000);
+      }
+    };
+    timer = window.setTimeout(refresh, 2_000);
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [workspaceId, system, id, executionActive]);
+
   async function authorize() {
-    if (!change || !workspaceId || pending) return;
+    if (!change || !workspaceId || pending || isStale) return;
     setPending(true);
     setError("");
     try {
       const result = await canterFetch<ChangeDetail>(`/workspaces/${workspaceId}/systems/${encodeURIComponent(system)}/changes/${encodeURIComponent(id)}/authorize`, { method: "POST", body: JSON.stringify({ digest: change.digest }) });
       setChange(result);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Canter could not authorize this Change.");
+      if (cause instanceof CanterAPIError && cause.code === "deployment_approval_stale") setStale(true);
+      else setError(cause instanceof Error ? cause.message : "Canter could not authorize this Change.");
     } finally {
       setPending(false);
     }
   }
 
   async function apply() {
-    if (!change || !workspaceId || pending) return;
+    if (!change || !workspaceId || pending || isStale || executionActive) return;
     setPending(true);
     setError("");
     try {
-      const result = await canterFetch<Record<string, unknown>>(`/workspaces/${workspaceId}/systems/${encodeURIComponent(system)}/changes/${encodeURIComponent(id)}/apply`, { method: "POST" });
+      const result = await canterFetch<NonNullable<ChangeDetail["execution"]>>(`/workspaces/${workspaceId}/systems/${encodeURIComponent(system)}/changes/${encodeURIComponent(id)}/apply`, { method: "POST" });
       setExecution(result);
       try { await load(); } catch { setError("Execution was accepted. Reload the review to see its latest state."); }
     } catch (cause) {
@@ -91,9 +119,10 @@ export function ChangeReview({ id, system }: { id: string; system: string }) {
       <section className={styles.page}><div className={styles.inner}>
         <header className={styles.header}>
           <div><div className={styles.eyebrow}>{system ? `${system} · ` : ""}Drafted by {change?.draftedBy?.displayName ?? change?.draftedBy?.id ?? "agent"}</div><h1>{change?.summary ?? "Loading change…"}</h1></div>
-          {change ? <span className={styles.status} data-tone={phaseTone(change.phase)}><span />{activityLabel(change.phase)}</span> : null}
+          {change ? <span className={styles.status} data-tone={phaseTone(isStale ? "failed" : change.phase)}><span />{isStale ? "Approval out of date" : activityLabel(change.phase)}</span> : null}
         </header>
         {error ? <div role="alert" className={styles.error}>{error} <button onClick={reload}>Reload</button></div> : null}
+        {isStale ? <div role="alert" className={styles.error}>{staleExecution ? "The deployment changed after you approved it. Your approval does not apply to the new version." : "This change is based on an outdated version. Ask your agent to draft a new proposal."} <Link href="/app/changes">Review deployment proposals</Link></div> : null}
         <div className={styles.grid}>
           <section className={styles.section}><h2>What will happen<small>{change?.operations?.length ?? 0} steps</small></h2>
             {change?.operations?.length ? <ol className={styles.steps}>{change.operations.map((operation, index) => <li key={operation.id}><span className={styles.stepIndex}>{index + 1}</span><div>{operation.description}<small>{operation.kind}</small></div><span className={styles.stepPhase} data-tone={phaseTone(operation.phase)}>{activityLabel(operation.phase)}</span></li>)}</ol> : <p className={styles.empty}>{change ? "No steps recorded." : "Loading…"}</p>}
@@ -107,12 +136,12 @@ export function ChangeReview({ id, system }: { id: string; system: string }) {
             {change?.evidence?.length ? <ul className={styles.list}>{change.evidence.map((record) => <li key={`${record.operationId}-${record.observedAt}`}><div>{record.statement}<small>{record.operationId}</small></div><small>{relativeTime(record.observedAt)}</small></li>)}</ul> : <p className={styles.empty}>No execution evidence yet.</p>}
           </section>
         </div>
-        {execution ? <p role="status" className={styles.notice}>Execution accepted: {String(execution.id ?? execution.executionId ?? "durable record created")}</p> : null}
+        {currentExecution ? <p role="status" className={styles.notice}>Execution {currentExecution.phase}</p> : null}
         <div className={styles.actions}>
           {change ? <Link href={`/app/system/${encodeURIComponent(system)}/policies?from=${encodeURIComponent(change.id)}`} className={styles.link}>Create a standing policy from this change<WorkspaceIcon name="right" width="14" height="14" /></Link> : <span />}
           <div className={styles.buttons}>
-            {change?.phase === "drafted" ? <button onClick={() => void authorize()} disabled={pending} className={styles.primary}>{pending ? "Approving…" : "Approve this change"}</button> : null}
-            {change?.phase === "authorized" ? <button onClick={() => void apply()} disabled={pending} className={styles.primary}>{pending ? "Starting…" : "Apply approved change"}<WorkspaceIcon name="right" width="16" height="16" /></button> : null}
+            {!isStale && change?.phase === "drafted" ? <button onClick={() => void authorize()} disabled={pending} className={styles.primary}>{pending ? "Approving…" : "Approve this change"}</button> : null}
+            {!isStale && !executionActive && change?.phase === "authorized" ? <button onClick={() => void apply()} disabled={pending} className={styles.primary}>{pending ? "Starting…" : "Apply approved change"}<WorkspaceIcon name="right" width="16" height="16" /></button> : null}
           </div>
         </div>
       </div></section>

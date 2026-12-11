@@ -205,7 +205,7 @@ func (h *HTTPServer) accountDeletion(w http.ResponseWriter, r *http.Request, rou
 	}
 	code := strings.TrimSpace(in.Code)
 	if factor == "mfa" {
-		err = h.verifyFactorTx(ctx, tx, a.ID, code)
+		err = h.verifyFactorTx(ctx, tx, a, code)
 	} else if !validEmailCode(c, token, code) {
 		err = ErrUnauthorized
 	}

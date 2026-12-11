@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/canter0/canter/sdk"
 	"github.com/jackc/pgx/v5"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -728,6 +729,17 @@ func (s *Store) InstallWrenExtension(ctx context.Context, workspace, account str
 	data, _ := json.Marshal(map[string]any{"installationId": input.ID, "extensionId": input.ExtensionID, "version": input.Version, "enabled": input.Enabled && !input.Revoke, "revoked": input.Revoke})
 	if _, err = tx.Exec(ctx, `INSERT INTO operator_events(conversation_id,kind,data) VALUES($1,'extension',$2)`, input.ConversationID, data); err != nil {
 		return WrenExtensionInstallation{}, err
+	}
+	if input.Scope == "room" {
+		action := "app.access.updated"
+		if create {
+			action = "app.access.installed"
+		} else if input.Revoke {
+			action = "app.access.revoked"
+		}
+		if err = s.auditWith(ctx, tx, workspace, sdk.ActorRef{Kind: "human", ID: account}, action, "shared app", nil); err != nil {
+			return WrenExtensionInstallation{}, err
+		}
 	}
 	if err = tx.Commit(ctx); err != nil {
 		return WrenExtensionInstallation{}, err

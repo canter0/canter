@@ -48,8 +48,13 @@ func publicChangeInspection(inspection ChangeInspection) ChangeInspection {
 // details. Keep status visible while applying the same public failure policy
 // used for operation and deployment failures.
 func publicExecution(execution Execution) Execution {
-	if execution.Failure != "" {
-		execution.Failure = publicOperationFailure(execution.Failure)
+	switch execution.Failure {
+	case "conflict: deployment_approval_stale: change base revision is stale", "conflict: change base revision is stale":
+		execution.Failure = "deployment_approval_stale"
+	default:
+		if execution.Failure != "" {
+			execution.Failure = publicOperationFailure(execution.Failure)
+		}
 	}
 	return execution
 }
@@ -85,11 +90,29 @@ func publicInitialDeployment(deployment InitialDeployment) InitialDeployment {
 	if deployment.Failure != "" {
 		if failure, ok := computeclass.NormalizePublicFailure(deployment.Failure); ok {
 			deployment.Failure = failure
+		} else if isInitialDeploymentStaleFailure(deployment.Failure) {
+			deployment.Failure = "deployment_approval_stale"
 		} else {
 			deployment.Failure = "initial deployment failed; operator inspection required"
 		}
 	}
 	return deployment
+}
+
+func isInitialDeploymentStaleFailure(failure string) bool {
+	switch failure {
+	case "conflict: deployment_approval_stale",
+		"conflict: deployment_approval_stale: deployment is not authorized for its exact digest",
+		"conflict: deployment_approval_stale: deployment plan no longer matches its immutable digest",
+		"conflict: deployment_approval_stale: workspace changed after the initial deployment was drafted",
+		"conflict: deployment_approval_stale: deployment document digest differs from durable digest",
+		"conflict: deployment is not authorized for its exact digest",
+		"conflict: deployment plan no longer matches its immutable digest",
+		"conflict: workspace changed after the initial deployment was drafted",
+		"conflict: deployment document digest differs from durable digest":
+		return true
+	}
+	return false
 }
 
 func publicOperationFailure(failure string) string {

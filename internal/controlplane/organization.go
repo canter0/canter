@@ -282,13 +282,25 @@ type AuditEventView struct {
 }
 
 func (s *Store) AuditEvents(ctx context.Context, workspace, account, before string, limit int) ([]AuditEventView, string, error) {
+	return s.auditEvents(ctx, workspace, account, before, limit, nil)
+}
+
+var auditAccessActions = []string{
+	"member.invited", "invite.revoked", "invite.accepted", "invite.declined",
+	"member.role-changed", "member.removed", "member.transferred", "member.left",
+	"agent.authorized", "agent.revoked", "agent.permissions.updated", "agent.defaults.updated", "agent.worker-connected",
+	"standing-policy.created", "standing-policy.revoked", "ci.github.connected",
+	"app.access.installed", "app.access.updated", "app.access.revoked",
+}
+
+func (s *Store) auditEvents(ctx context.Context, workspace, account, before string, limit int, actions []string) ([]AuditEventView, string, error) {
 	if _, err := workspaceRole(ctx, s.pool, workspace, account, false); err != nil {
 		return nil, "", err
 	}
 	if limit <= 0 || limit > 50 {
 		limit = 25
 	}
-	rows, err := s.pool.Query(ctx, `SELECT e.id,e.actor_kind,e.actor_id,COALESCE(e.session_id::text,''),e.action,e.subject,COALESCE(e.metadata,'{}'),e.occurred_at,COALESCE(a.email,''),COALESCE(i.name,''),COALESCE(i.harness,'') FROM audit_events e LEFT JOIN accounts a ON e.actor_kind='human' AND a.id=e.actor_id LEFT JOIN agent_installations i ON e.actor_kind='agent' AND i.id=e.actor_id WHERE e.workspace_id=$1 AND ($2='' OR (e.occurred_at,e.id)<(SELECT occurred_at,id FROM audit_events WHERE id=$2 AND workspace_id=$1)) ORDER BY e.occurred_at DESC,e.id DESC LIMIT $3`, workspace, before, limit+1)
+	rows, err := s.pool.Query(ctx, `SELECT e.id,e.actor_kind,e.actor_id,COALESCE(e.session_id::text,''),e.action,e.subject,COALESCE(e.metadata,'{}'),e.occurred_at,COALESCE(a.email,''),COALESCE(i.name,''),COALESCE(i.harness,'') FROM audit_events e LEFT JOIN accounts a ON e.actor_kind='human' AND a.id=e.actor_id LEFT JOIN agent_installations i ON e.actor_kind='agent' AND i.id=e.actor_id WHERE e.workspace_id=$1 AND ($2='' OR (e.occurred_at,e.id)<(SELECT occurred_at,id FROM audit_events WHERE id=$2 AND workspace_id=$1)) AND ($4::text[] IS NULL OR e.action = ANY($4)) ORDER BY e.occurred_at DESC,e.id DESC LIMIT $3`, workspace, before, limit+1, actions)
 	if err != nil {
 		return nil, "", err
 	}

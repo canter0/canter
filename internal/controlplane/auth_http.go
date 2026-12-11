@@ -233,7 +233,7 @@ func (h *HTTPServer) finishEmailAuth(w http.ResponseWriter, r *http.Request, in 
 			return
 		}
 		if a.MFA {
-			if e = h.verifyFactorTx(r.Context(), tx, a.ID, in.Factor); e != nil {
+			if e = h.verifyFactorTx(r.Context(), tx, a, in.Factor); e != nil {
 				writeError(w, http.StatusBadRequest, errors.New("enter a valid authenticator or recovery code"))
 				return
 			}
@@ -382,7 +382,7 @@ func (h *HTTPServer) finishMFA(w http.ResponseWriter, r *http.Request, code stri
 		writeError(w, http.StatusBadRequest, errAuthExpired)
 		return
 	}
-	if err = h.verifyFactorTx(r.Context(), tx, a.ID, code); err != nil {
+	if err = h.verifyFactorTx(r.Context(), tx, a, code); err != nil {
 		writeError(w, http.StatusBadRequest, errors.New("invalid authenticator or recovery code"))
 		return
 	}

@@ -15,25 +15,37 @@ import (
 	"github.com/pquerna/otp/totp"
 )
 
-func (h *HTTPServer) verifyFactorTx(ctx context.Context, tx pgx.Tx, account, code string) error {
+func (h *HTTPServer) verifyFactorTx(ctx context.Context, tx pgx.Tx, a authAccount, code string) error {
 	var key string
 	var sealed []byte
 	var last int64
-	err := tx.QueryRow(ctx, `SELECT key_id,ciphertext,last_step FROM account_totp WHERE account_id=$1 AND enabled_at IS NOT NULL FOR UPDATE`, account).Scan(&key, &sealed, &last)
+	err := tx.QueryRow(ctx, `SELECT key_id,ciphertext,last_step FROM account_totp WHERE account_id=$1 AND enabled_at IS NOT NULL FOR UPDATE`, a.ID).Scan(&key, &sealed, &last)
 	if err != nil {
 		return ErrUnauthorized
 	}
 	if len(code) != 6 {
-		result, err := tx.Exec(ctx, `UPDATE account_recovery_codes SET used_at=$3 WHERE account_id=$1 AND code_hash=$2 AND used_at IS NULL`, account, recoveryHash(code), h.service.Store.now())
+		result, err := tx.Exec(ctx, `UPDATE account_recovery_codes SET used_at=$3 WHERE account_id=$1 AND code_hash=$2 AND used_at IS NULL`, a.ID, recoveryHash(code), h.service.Store.now())
 		if err == nil && result.RowsAffected() == 1 {
-			return authEventTx(ctx, tx, account, "Recovery code used")
+			if err := authEventTx(ctx, tx, a.ID, "Recovery code used"); err != nil {
+				return err
+			}
+			if a.Verified != nil && h.emailReady() {
+				if mailTx, err := tx.Begin(ctx); err == nil {
+					defer mailTx.Rollback(ctx)
+					text := "A recovery code was used on your Canter account. If this wasn't you, review your active sessions: " + strings.TrimRight(h.config.PublicURL, "/") + "/app/account/security#active-sessions"
+					if h.queueEmailTx(ctx, mailTx, &a.ID, a.Email, "Canter recovery code used", text, time.Hour) == nil {
+						_ = mailTx.Commit(ctx)
+					}
+				}
+			}
+			return nil
 		}
 		return ErrUnauthorized
 	}
 	if h.config.Secrets == nil {
 		return errAuthUnavailable
 	}
-	raw, err := h.config.Secrets.open(key, sealed, []byte("canter:totp:"+account))
+	raw, err := h.config.Secrets.open(key, sealed, []byte("canter:totp:"+a.ID))
 	if err != nil {
 		return err
 	}
@@ -42,7 +54,7 @@ func (h *HTTPServer) verifyFactorTx(ctx context.Context, tx pgx.Tx, account, cod
 	if !ok {
 		return ErrUnauthorized
 	}
-	_, err = tx.Exec(ctx, `UPDATE account_totp SET last_step=$2 WHERE account_id=$1`, account, step)
+	_, err = tx.Exec(ctx, `UPDATE account_totp SET last_step=$2 WHERE account_id=$1`, a.ID, step)
 	return err
 }
 func acceptedTOTPStep(secret, code string, now time.Time, last int64) (int64, bool) {
@@ -128,7 +140,7 @@ func (h *HTTPServer) accountSecurity(w http.ResponseWriter, r *http.Request, par
 			return
 		}
 		if a.MFA {
-			if err = h.verifyFactorTx(ctx, tx, a.ID, in.Code); err != nil {
+			if err = h.verifyFactorTx(ctx, tx, a, in.Code); err != nil {
 				writeStoreError(w, ErrUnauthorized)
 				return
 			}
