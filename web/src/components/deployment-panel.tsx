@@ -2,7 +2,7 @@
 
 import { WorkspaceIcon } from "./workspace-icon";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import type { InitialDeploymentDetail, InitialDeploymentExecution } from "@/lib/canter-api";
 import { deploymentSource } from "@/lib/deployment-approval";
 import styles from "./deployment-panel.module.css";
@@ -22,12 +22,12 @@ type Props = {
 };
 
 export function DeploymentPanel({ deployment, execution, error, pending, canRetry, explanation, stale, staleAuthorized, comparisonHref, onApprove, onApply }: Props) {
-  const [detailsOpen, setDetailsOpen] = useState(false);
   const details = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
-    if (!deployment?.id || window.location.hash !== "#deployment-details") return;
-    setDetailsOpen(true);
-    const frame = window.requestAnimationFrame(() => details.current?.scrollIntoView());
+    const disclosure = details.current;
+    if (!deployment?.id || !disclosure || window.location.hash !== "#deployment-details") return;
+    disclosure.open = true;
+    const frame = window.requestAnimationFrame(() => disclosure.scrollIntoView());
     return () => window.cancelAnimationFrame(frame);
   }, [deployment?.id]);
   const staleNotice = stale ? <div className={styles.staleNotice} role="alert">
@@ -72,7 +72,7 @@ export function DeploymentPanel({ deployment, execution, error, pending, canRetr
     {!stale && (error || deployment.failure) ? <p className={styles.error} role="alert">{error || deployment.failure}</p> : null}
     {action ? <div className={styles.approval}><button className={styles.primary} disabled={pending} onClick={action}>{pending ? "Starting deployment…" : actionLabel}<WorkspaceIcon name="right" width="17" height="17" /></button><p>{phase === "drafted" ? "Approves this exact version and starts the deployment." : explanation}</p></div> : null}
     {execution ? <p className={styles.description} role="status">Attempt {execution.attempts} · {execution.phase}</p> : null}
-    <details ref={details} id="deployment-details" className={styles.details} open={detailsOpen} onToggle={event => setDetailsOpen(event.currentTarget.open)}><summary>Deployment details<WorkspaceIcon name="down" width="15" height="15" /></summary><div>
+    <details ref={details} id="deployment-details" className={styles.details}><summary>Deployment details<WorkspaceIcon name="down" width="15" height="15" /></summary><div>
       <h2>What will happen</h2>
       <ol className={styles.steps}>{deployment.operations.map((operation, index) => <li key={operation.id}><span className={styles.stepIndex}>{index + 1}</span><div>{operation.description}<small>{operation.failure || operation.phase}</small></div></li>)}</ol>
       <h2>Release</h2><dl className={styles.metadata}><div><dt>Command</dt><dd>{plan.release.command.join(" ")}</dd></div><div><dt>Health check</dt><dd>{plan.release.healthPath}</dd></div><div><dt>Verification</dt><dd>{plan.verification.method || "GET"} {plan.verification.path} → {plan.verification.expectedStatus}</dd></div><div><dt>Deployment ID</dt><dd>{deployment.id}</dd></div><div><dt>Approval digest</dt><dd>{deployment.digest}</dd></div><div><dt>Artifact digest</dt><dd>{plan.artifactSha256}</dd></div><div><dt>Approved by</dt><dd>{deployment.authorization?.authorizedBy?.displayName ?? deployment.authorization?.authorizedBy?.id ?? "Awaiting approval"}</dd></div></dl>

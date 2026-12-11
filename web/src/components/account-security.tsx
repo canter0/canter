@@ -186,15 +186,6 @@ export function AccountSecurity() {
       setMessage(all ? "Other browsers signed out." : "Session signed out.");
     }, false);
   }
-  function browserRow(session: Security["sessions"][number]) {
-    const label = sessionDeviceLabel(session.userAgent);
-    const seen = new Date(session.lastSeenAt).toLocaleString();
-    const where = session.ip || "Location unavailable";
-    return <SettingRow key={session.id} title={session.current ? `This browser · ${label}` : label} description={`${where} · Active ${seen}${session.userAgent ? ` · ${session.userAgent}` : ""}`}>
-      {session.current ? <span className={styles.badge}>Current</span> : <button disabled={busy} className={styles.button} aria-label={`Sign out ${label}, ${where}, active ${seen}`} onClick={() => signOutBrowser(session.id)}>Sign out</button>}
-    </SettingRow>;
-  }
-
   const title = showReauth ? "Confirm your identity"
     : dialog?.kind === "password" ? data?.hasPassword ? "Change password" : "Add a password"
     : dialog?.kind === "add-passkey" ? "Add a passkey"
@@ -244,7 +235,7 @@ export function AccountSecurity() {
       <section id="active-sessions" className={styles.section}>
         <h2 ref={activeSessionsHeading} tabIndex={-1}>Active sessions</h2>
         <div className={styles.card}>
-          {currentBrowser ? browserRow(currentBrowser) : null}
+          {currentBrowser ? <BrowserSessionRow session={currentBrowser} disabled={busy} onSignOut={signOutBrowser} /> : null}
           {otherBrowsers.length ? <>
             <div className={`${styles.row} ${security.browserGroup}`}>
               <button type="button" ref={otherBrowsersToggle} className={security.browserToggle} aria-expanded={showOtherBrowsers} aria-controls={otherBrowserList} onClick={() => setShowOtherBrowsers(value => !value)}>
@@ -253,7 +244,7 @@ export function AccountSecurity() {
               </button>
               <button type="button" className={styles.button} disabled={busy} onClick={() => signOutBrowser()}>Sign out other browsers</button>
             </div>
-            <div className={security.otherBrowsers} id={otherBrowserList} hidden={!showOtherBrowsers}>{otherBrowsers.map(browserRow)}</div>
+            <div className={security.otherBrowsers} id={otherBrowserList} hidden={!showOtherBrowsers}>{otherBrowsers.map(session => <BrowserSessionRow key={session.id} session={session} disabled={busy} onSignOut={signOutBrowser} />)}</div>
           </> : <p className={security.browserScope}>No other browsers signed in.</p>}
           <p className={security.browserScope}>This browser stays signed in. {cliDevices !== null ? <><a className="rule-link" href="#cli-devices" onClick={event => { event.preventDefault(); document.getElementById("cli-devices")?.scrollIntoView(); }}>CLI devices</a>, </> : "CLI devices, "}<Link className="rule-link" href="/app/account/api-keys">API keys</Link>, and <Link className="rule-link" href="/app/settings/agent">connected agents</Link> are not affected.</p>
         </div>
@@ -365,6 +356,15 @@ function SecurityDialog({ title, children, busy, dismissible, focusKey, onClose 
     <header><h2 id={id} tabIndex={-1}>{title}</h2>{dismissible ? <button type="button" disabled={busy} className={security.iconButton} aria-label="Close dialog" onClick={close}><WorkspaceIcon name="close" /></button> : null}</header>
     {children}
   </dialog>;
+}
+
+function BrowserSessionRow({ session, disabled, onSignOut }: { session: Security["sessions"][number]; disabled: boolean; onSignOut: (id: string) => void }) {
+  const label = sessionDeviceLabel(session.userAgent);
+  const seen = new Date(session.lastSeenAt).toLocaleString();
+  const where = session.ip || "Location unavailable";
+  return <SettingRow title={session.current ? `This browser · ${label}` : label} description={`${where} · Active ${seen}${session.userAgent ? ` · ${session.userAgent}` : ""}`}>
+    {session.current ? <span className={styles.badge}>Current</span> : <button disabled={disabled} className={styles.button} aria-label={`Sign out ${label}, ${where}, active ${seen}`} onClick={() => onSignOut(session.id)}>Sign out</button>}
+  </SettingRow>;
 }
 
 function PasskeyRow({ passkey, disabled, onRename, onRemove }: { passkey: Passkey; disabled: boolean; onRename: () => void; onRemove: () => void }) {

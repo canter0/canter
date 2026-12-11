@@ -23,12 +23,11 @@ export default function AuditSettingsPage() {
 function AuditList({ base, category }: { base: string; category: string }) {
   const [events, setEvents] = useState<AuditEvent[] | null>(null);
   const [cursor, setCursor] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [failedRequest, setFailedRequest] = useState<{ before: string; append: boolean } | null>(null);
   const controller = useRef<AbortController | null>(null);
   const load = useCallback(async (before: string, append: boolean, signal?: AbortSignal) => {
-    setBusy(true);
     const params = new URLSearchParams({ limit: "50" });
     if (before) params.set("before", before);
     if (category) params.set("category", category);
@@ -42,9 +41,13 @@ function AuditList({ base, category }: { base: string; category: string }) {
     } catch (cause) { if (!signal?.aborted) { setFailedRequest({ before, append }); setLoadError(cause instanceof Error ? cause.message : "Couldn’t load the audit log."); } }
     finally { if (!signal?.aborted) setBusy(false); }
   }, [base, category]);
-  useEffect(() => { const current = new AbortController(); controller.current = current; void load("", false, current.signal); return () => current.abort(); }, [load]);
+  useEffect(() => { const current = new AbortController(); controller.current = current; queueMicrotask(() => { if (!current.signal.aborted) void load("", false, current.signal); }); return () => current.abort(); }, [load]);
+  function retryOrAppend(before: string, append: boolean) {
+    setBusy(true);
+    void load(before, append, controller.current?.signal);
+  }
   return <>
-    {loadError ? <p className={styles.notice} role="alert">{loadError} <button className={styles.button} disabled={busy} onClick={() => void load(failedRequest?.before ?? "", failedRequest?.append ?? false, controller.current?.signal)}>Retry</button></p> : null}
+    {loadError ? <p className={styles.notice} role="alert">{loadError} <button className={styles.button} disabled={busy} onClick={() => retryOrAppend(failedRequest?.before ?? "", failedRequest?.append ?? false)}>Retry</button></p> : null}
     <section className={styles.section}><div className={styles.card}>
       {events === null ? <div className={styles.row}>Loading…</div> : events.length === 0 ? <div className={styles.row}>{category === "access" ? "No access changes recorded yet." : "Nothing recorded yet."}</div> : events.map(event => <div className={styles.row} key={event.id}>
         <div className={styles.rowLabel}>
@@ -52,7 +55,7 @@ function AuditList({ base, category }: { base: string; category: string }) {
           <p>{event.occurredAt ? (relativeTime(event.occurredAt) === "now" ? "just now" : `${relativeTime(event.occurredAt)} ago`) : ""}</p>
         </div>
       </div>)}
-      {cursor ? <div className={styles.row}><button className={styles.button} disabled={busy} onClick={() => void load(cursor, true, controller.current?.signal)}>{busy ? "Loading…" : "Load more"}</button></div> : null}
+      {cursor ? <div className={styles.row}><button className={styles.button} disabled={busy} onClick={() => retryOrAppend(cursor, true)}>{busy ? "Loading…" : "Load more"}</button></div> : null}
     </div></section>
   </>;
 }

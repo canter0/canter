@@ -23,7 +23,7 @@ function InitialDeploymentReviewContent({ id, scopedWorkspace }: { id: string; s
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const [stale, setStale] = useState<{ authorized: boolean } | null>(null);
-  const [comparison, setComparison] = useState<{ id: string; href: string } | null>(null);
+  const [comparison, setComparison] = useState<{ id: string; intent: string; href: string } | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -123,14 +123,13 @@ function InitialDeploymentReviewContent({ id, scopedWorkspace }: { id: string; s
   const replacementId = deployment?.replacementDeploymentId;
   const sourceIntent = deployment?.plan.system.spec.intent;
   useEffect(() => {
-    setComparison(null);
-    if (!isStale || !replacementId || !workspaceId || !deploymentSource(sourceIntent)) return;
+    if (!isStale || !replacementId || !workspaceId || !sourceIntent || !deploymentSource(sourceIntent)) return;
     const controller = new AbortController();
     void canterFetch<InitialDeploymentDetail>(`/workspaces/${workspaceId}/initial-deployments/${encodeURIComponent(replacementId)}`, { signal: controller.signal })
       .then(next => {
         if (controller.signal.aborted) return;
         const href = deploymentCompareHref(sourceIntent, next.plan.system.spec.intent);
-        if (href) setComparison({ id: replacementId, href });
+        if (href) setComparison({ id: replacementId, intent: sourceIntent, href });
       }).catch(() => {});
     return () => controller.abort();
   }, [isStale, replacementId, workspaceId, sourceIntent]);
@@ -146,7 +145,7 @@ function InitialDeploymentReviewContent({ id, scopedWorkspace }: { id: string; s
       : canRetry
         ? "Retries the same approved digest; it does not broaden the proposal."
         : "";
-  const panel = <DeploymentPanel deployment={deployment} execution={execution} error={error} pending={pending} canRetry={!!canRetry} explanation={actionExplanation} stale={isStale} staleAuthorized={!!stale?.authorized || !!authorization} comparisonHref={comparison && comparison.id === replacementId ? comparison.href : undefined} onApprove={() => void authorizeAndApply()} onApply={() => void apply()} />;
+  const panel = <DeploymentPanel deployment={deployment} execution={execution} error={error} pending={pending} canRetry={!!canRetry} explanation={actionExplanation} stale={isStale} staleAuthorized={!!stale?.authorized || !!authorization} comparisonHref={comparison && comparison.id === replacementId && comparison.intent === sourceIntent ? comparison.href : undefined} onApprove={() => void authorizeAndApply()} onApply={() => void apply()} />;
   if (scopedWorkspace) return panel;
 
   return (
