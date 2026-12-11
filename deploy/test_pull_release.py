@@ -330,6 +330,47 @@ class ActivationTests(unittest.TestCase):
         self.ensure_web_account = p.start()
         self.addCleanup(p.stop)
 
+    def web_base(self):
+        base = 'b' * 40
+        (self.state / 'current').write_text(base)
+        (self.next / 'web-only-base').write_text(base)
+        (self.harness / 'releases' / base).mkdir(parents=True)
+        (self.harness / 'current').symlink_to(self.harness / 'releases' / base)
+        return base
+
+    @patch.object(release, 'run')
+    def test_web_only_keeps_backend_and_records_runtime(self, run):
+        base = self.web_base()
+        with patch.object(release, 'healthy', return_value=True):
+            release.activate(self.next, self.sha)
+        self.assertEqual((self.root / 'web/page').read_text(), 'new-web')
+        self.assertEqual((self.next / 'retained-runtime').read_text(), base)
+        self.assertEqual((self.state / 'current').read_text(), self.sha)
+        self.assertEqual((self.root / 'bin/canter-controlplane').read_text(), 'old-binary')
+        self.assertEqual([c.args for c in run.call_args_list if c.args[0] == 'systemctl'],
+                         [('systemctl', 'stop', 'canter-web'), ('systemctl', 'start', 'canter-web')])
+
+    @patch.object(release.time, 'sleep')
+    @patch.object(release, 'run')
+    def test_web_only_failed_candidate_restores_previous_tree(self, run, sleep):
+        base = self.web_base()
+        with patch.object(release, 'healthy', side_effect=lambda sha: sha == base):
+            with self.assertRaisesRegex(RuntimeError, 'readiness'):
+                release.activate(self.next, self.sha)
+        self.assertEqual((self.state / 'current').read_text(), base)
+        self.assertEqual((self.state / 'failed').read_text(), self.sha)
+        self.assertEqual((self.root / 'web/page').read_text(), 'old-web')
+
+    @patch.object(release.subprocess, 'run')
+    @patch.object(release, 'run')
+    @patch.object(release, 'healthy', return_value=True)
+    def test_skipped_parent_uses_full_release(self, health, run, subprocess):
+        self.web_base()
+        (self.state / 'current').write_text('c' * 40)
+        release.activate(self.next, self.sha)
+        self.assertEqual((self.root / 'bin/canter-controlplane').read_text(), 'new-binary')
+        self.assertFalse((self.next / 'retained-runtime').exists())
+
     @patch.object(release.subprocess, 'run')
     @patch.object(release, 'run')
     @patch.object(release, 'healthy', return_value=True)

@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   release:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.event == 'push' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 90
     environment: production
@@ -30,6 +30,7 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
       - name: Require main and successful CI for this exact commit
+        id: verified
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -37,19 +38,28 @@ jobs:
           sha=$(git rev-parse HEAD)
           git fetch origin main
           git merge-base --is-ancestor "$sha" origin/main
-          gh run list --workflow ci.yml --commit "$sha" --status success --json headBranch,event --jq '.[] | select(.headBranch == "main" and .event == "push")' | grep -q 'main'
+          run_id=$(gh run list --workflow ci.yml --commit "$sha" --event push --branch main --status success --json databaseId --jq '.[0].databaseId // empty')
+          [[ "$run_id" =~ ^[0-9]+$ ]]
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
           echo "RELEASE_SHA=$sha" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        id: web_artifact
+        continue-on-error: ${{ github.event_name == 'workflow_dispatch' }}
+        with:
+          name: web-${{ env.RELEASE_SHA }}
+          path: ${{ runner.temp }}/verified-web
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.verified.outputs.run_id }}
+      - if: steps.web_artifact.outcome == 'failure' && github.event_name == 'workflow_dispatch'
+        uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
+        with:
+          version: 11.19.0
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
         with:
           go-version-file: go.mod
-      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1
-        with:
-          version: 11.19.0
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 22
-          cache: pnpm
-          cache-dependency-path: web/pnpm-lock.yaml
       - name: Build production artifacts
         run: |
           set -euo pipefail
@@ -72,36 +82,43 @@ jobs:
           npm ci --prefix harness --omit=dev --ignore-scripts --no-audit --no-fund
           cp -a harness/runner.mjs harness/package.json harness/package-lock.json harness/node_modules release/harness/
           cp deploy/canter-harness.socket deploy/canter-harness@.service deploy/canter-web.service deploy/canter-ci-enforcer.service release/deploy/
-          cd web
-          pnpm install --frozen-lockfile
-          printf '{"commit":"%s"}\n' "$RELEASE_SHA" > public/release.json
-          NEXT_PUBLIC_CANTER_RELEASE="$RELEASE_SHA" pnpm build
-          cp -a .next/standalone/. ../release/web/
-          # Next's tracing root is the repository, so server.js lives under web/.
-          if [ -f ../release/web/web/server.js ]; then
-            cp -a .next/static ../release/web/web/.next/static
-            cp -a public ../release/web/web/public
-            # Keep the established service entrypoint /opt/canter/web/server.js.
-            printf 'require("./web/server.js");\n' > ../release/web/server.js
-            cp -a public ../release/web/public
-          else
-            cp -a .next/static ../release/web/.next/static
-            cp -a public ../release/web/public
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && ! -f "$RUNNER_TEMP/verified-web/web-release.tar.gz" ]]; then
+            mkdir -p "$RUNNER_TEMP/verified-web"
+            (cd web && pnpm install --frozen-lockfile &&
+              printf '{"commit":"%s"}\n' "$RELEASE_SHA" > public/release.json &&
+              NEXT_PUBLIC_CANTER_RELEASE="$RELEASE_SHA" pnpm build &&
+              bash ../scripts/package-web-release.sh "$RUNNER_TEMP/verified-web/web-release.tar.gz")
           fi
-          cd ..
+          tar -xzf "$RUNNER_TEMP/verified-web/web-release.tar.gz" -C release/web
+          jq -e --arg sha "$RELEASE_SHA" '.commit == $sha' release/web/public/release.json
+          base=$(git rev-parse HEAD^1)
+          if [[ $(python3 scripts/web-release-scope.py "$base" "$RELEASE_SHA") == web ]]; then
+            printf '%s\n' "$base" > release/web-only-base
+          fi
           tar -czf canter-release.tar.gz -C release .
           sha256sum canter-release.tar.gz > SHA256SUMS
       - name: Publish production release
+        id: publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="production-$RELEASE_SHA"
+          latest=$(gh release view --json tagName --jq .tagName)
+          [[ "$latest" =~ ^production-([0-9a-f]{40})$ ]]
+          previous=${BASH_REMATCH[1]}
+          if [[ "$previous" != "$RELEASE_SHA" ]] && git merge-base --is-ancestor "$RELEASE_SHA" "$previous"; then
+            echo "superseded=true" >> "$GITHUB_OUTPUT"
+            echo "A newer release was already published."
+            exit 0
+          fi
+          git merge-base --is-ancestor "$previous" "$RELEASE_SHA"
           if gh release view "$tag" >/dev/null 2>&1; then
             echo 'Release already exists; preserving immutable artifacts.'
           else
             gh release create "$tag" canter-release.tar.gz SHA256SUMS --target "$RELEASE_SHA" --title "Production ${RELEASE_SHA:0:12}" --notes "Built by GitHub Actions after successful CI. Server activation includes a database backup, readiness checks, and application rollback." --latest
           fi
       - name: Verify production activated this commit
+        if: steps.publish.outputs.superseded != 'true'
         timeout-minutes: 55
         run: |
           for attempt in $(seq 1 100); do

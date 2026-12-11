@@ -367,7 +367,55 @@ def restore_runtime(previous, keep_web_unit=False):
         run('systemctl', 'start', 'canter-harness.socket')
 
 
+def runtime_revision(sha):
+    marker = ROOT / 'releases' / ('actions-' + sha) / 'retained-runtime'
+    if not marker.exists():
+        return sha
+    revision = marker.read_text().strip()
+    if marker.is_symlink() or not re.fullmatch('[0-9a-f]{40}', revision):
+        raise ValueError('Invalid retained runtime revision')
+    return revision
+
+
+def activate_web(release, sha, base):
+    """Only switch the web tree; its parent release is already healthy."""
+    runtime = runtime_revision(base)
+    if (HARNESS / 'current').resolve(strict=True) != (HARNESS / 'releases' / runtime).resolve(strict=True):
+        raise RuntimeError('Running harness does not match verified base')
+    ensure_web_account()
+    prepare_web_tree(release / 'web')
+    (release / 'retained-runtime').write_text(runtime)
+    live = ROOT / 'web'
+    previous = release / 'previous-web'
+    run('systemctl', 'stop', 'canter-web')
+    try:
+        live.rename(previous)
+        (release / 'web').rename(live)
+        run('systemctl', 'start', 'canter-web')
+        for _ in range(60):
+            if healthy(sha):
+                (STATE / 'current').write_text(sha)
+                return
+            time.sleep(0.25)
+        raise RuntimeError('Web release failed readiness checks')
+    except Exception:
+        if previous.exists():
+            run('systemctl', 'stop', 'canter-web')
+            if live.exists():
+                live.rename(release / 'failed-web')
+            previous.rename(live)
+        run('systemctl', 'start', 'canter-web')
+        (STATE / 'failed').write_text(sha)
+        raise
+
+
 def activate(release, sha):
+    base_file = release / 'web-only-base'
+    if base_file.is_file() and not base_file.is_symlink() and (STATE / 'current').is_file():
+        base = base_file.read_text().strip()
+        if (re.fullmatch('[0-9a-f]{40}', base) and (STATE / 'current').read_text().strip() == base
+                and healthy(base)):
+            return activate_web(release, sha, base)
     ensure_web_account()
     previous_web = release / 'previous-web'
     previous_binary = release / 'previous-controlplane'
@@ -446,10 +494,10 @@ def prune_releases(sha):
         runtime_releases = HARNESS / 'releases'
         if (releases.is_symlink() or runtime_releases.is_symlink()
                 or (STATE / 'current').read_text().strip() != sha
-                or (HARNESS / 'current').resolve(strict=True) != runtime_releases.resolve(strict=True) / sha):
+                or (HARNESS / 'current').resolve(strict=True) != runtime_releases.resolve(strict=True) / runtime_revision(sha)):
             raise ValueError('Active release and runtime do not agree')
         retained = set()
-        runtimes = {sha}
+        runtimes = {runtime_revision(sha)}
         cursor = sha
         for _ in range(3):
             if not isinstance(cursor, str) or not re.fullmatch(r'[0-9a-f]{40}', cursor) or cursor in retained:
@@ -463,7 +511,7 @@ def prune_releases(sha):
             cursor = json.loads(manifest.read_text())['commit']
             if not isinstance(cursor, str) or not re.fullmatch(r'[0-9a-f]{40}', cursor):
                 raise ValueError('Invalid rollback identity')
-            runtimes.add(cursor)
+            runtimes.add(runtime_revision(cursor))
         failed = (STATE / 'failed').read_text().strip() if (STATE / 'failed').exists() else None
         artifacts = ('web', 'harness', 'deploy', 'canter-controlplane', 'canter-static-linux',
                      'previous-controlplane', 'previous-static', 'previous-web',
@@ -495,12 +543,31 @@ def prune_releases(sha):
         print('Release cleanup skipped:', error, flush=True)
 
 
+def latest_unchanged():
+    # Keep the full API/health/retention sweep at its original cadence. In
+    # between, GitHub's public HEAD redirect is a hint, never release authority.
+    sweep = STATE / 'last-sweep'
+    if not sweep.exists() or time.time() - sweep.stat().st_mtime >= 180:
+        sweep.touch()
+        return False
+    redirect = run('curl', '--silent', '--show-error', '--fail', '--head',
+                   '--max-time', '5', '--output', '/dev/null', '--write-out', '%{redirect_url}',
+                   f'https://github.com/{REPO}/releases/latest').stdout.decode()
+    for key in ('current', 'failed'):
+        marker = STATE / key
+        if marker.is_file() and redirect == f'https://github.com/{REPO}/releases/tag/production-{marker.read_text().strip()}':
+            return True
+    return False
+
+
 def main():
     STATE.mkdir(mode=0o700, exist_ok=True)
     with (STATE / 'lock').open('w') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            return
+        if latest_unchanged():
             return
         release = json.loads(get(f'https://api.github.com/repos/{REPO}/releases/latest'))
         match = re.fullmatch(r'production-([0-9a-f]{40})', release['tag_name'])
@@ -538,7 +605,9 @@ def main():
                     tar.extract(member, path, filter='data')
         if json.loads((path / 'web/public/release.json').read_text())['commit'] != sha:
             raise RuntimeError('Artifact commit does not match tag')
+        started = time.monotonic()
         activate(path, sha)
+        print(f'Activated {sha} in {time.monotonic() - started:.3f}s', flush=True)
         prune_releases(sha)
 
 if __name__ == '__main__':
