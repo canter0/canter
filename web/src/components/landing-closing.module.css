@@ -49,7 +49,6 @@
 }
 
 .onboarding textarea { font-size: clamp(12px, 1vw, 15px); }
-.onboarding button { min-height: clamp(48px, 4.4vw, 66px); font-size: clamp(15px, 1.45vw, 21px); }
 
 .account {
   display: inline-flex;
