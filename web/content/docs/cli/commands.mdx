@@ -3,6 +3,15 @@ title: Command reference
 description: Every canter CLI command with flags and examples.
 ---
 
+## login / logout
+
+```sh
+canter login [--no-browser] [--api-url URL]
+canter logout [--api-url URL]
+```
+
+`login` opens your browser so you can approve the sign-in, then saves the CLI login locally. Use `--no-browser` to print a URL and code for manual approval. `logout` revokes and removes the saved CLI login.
+
 ## discover
 
 ```sh
@@ -34,7 +43,7 @@ canter whoami --env-file PATH
 canter auth whoami [--env-file PATH]
 ```
 
-Prints the authenticated identity — useful for confirming which installation a credential file represents before letting an agent use it.
+`canter auth whoami` shows your signed-in account and its workspaces. `canter whoami --env-file PATH` shows the identity of a separate agent installation.
 
 ## bootstrap
 
@@ -71,4 +80,4 @@ canter ci inspect --workspace ID --job ID [--env-file PATH] [--access-token TOKE
 
 ## Common flags
 
-`--api-url` overrides the control-plane URL (or set `CANTER_API_URL`; default `https://canter.dev`). `--env-file` selects the credential file for every authenticated command.
+`--api-url` overrides the control-plane URL (or set `CANTER_API_URL`; default `https://canter.dev`). `--env-file` reads credentials from an explicit file where shown. Browser sign-in doesn't require one.

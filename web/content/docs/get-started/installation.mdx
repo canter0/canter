@@ -20,6 +20,8 @@ canter discover
 
 `discover` reads the machine contract at `/.well-known/canter` and prints the connection surface the server supports — no credentials required.
 
+To sign in, run `canter login` and approve the sign-in in your browser. See [Authentication](/docs/get-started/authentication) for terminal-only sign-in and agent setup.
+
 ## Go SDK
 
 Run the [SDK installer](/install/sdk) from the Go module that will use Canter:
@@ -45,4 +47,4 @@ If your agent speaks MCP natively (Claude Code, Codex, Devin), you don't need to
 https://canter.dev/api/canter/mcp
 ```
 
-The full connection protocol is in [Authentication](/docs/get-started/authentication) and the [protocol reference](/docs/general/protocol).
+For the full connection protocol, see the [agent authorization flow](/docs/get-started/authentication#the-flow) and the [protocol reference](/docs/general/protocol).
