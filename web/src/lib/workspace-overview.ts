@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { canterFetch, CanterAPIError, type Me } from "./canter-api";
+import { canterFetch, CanterAPIError, type Me, type AccountProfile } from "./canter-api";
 import { expiredSessionDestination } from "./auth";
 import { openSelectedWorkspace } from "./workspace-selection";
 import { requiredWorkspaceResources, workspaceResources, workspaceResourcePath, type WorkspaceBootstrap, type WorkspaceOverview as Overview, type WorkspaceResource } from "./workspace-data";
@@ -16,6 +16,7 @@ export function useWorkspaceOverview(initial: WorkspaceBootstrap) {
   const [attempt, setAttempt] = useState(0);
   const workspaceId = initial.data.workspace.id;
   const accountId = initial.data.account.id;
+  const profileRevision = useRef(0);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -46,12 +47,13 @@ export function useWorkspaceOverview(initial: WorkspaceBootstrap) {
     async function refreshAccount() {
       if (running.has("me") || controller.signal.aborted) return;
       running.add("me");
+      const revision = profileRevision.current;
       try {
         const me = await canterFetch<Me>("/me", options);
         if (controller.signal.aborted) return;
         const selected=me.workspaces.find(workspace=>workspace.id===workspaceId);
         if (me.account.id !== accountId || !selected) { openSelectedWorkspace({ replace: true }); return; }
-        setData(current => ({ ...current, account: me.account, workspace: selected,workspaces:me.workspaces }));
+        setData(current => ({ ...current, account: revision === profileRevision.current ? me.account : { ...me.account, profile: current.account.profile }, workspace: selected,workspaces:me.workspaces }));
       } catch (cause) { if (!controller.signal.aborted) handleAuth(cause); }
       finally { running.delete("me"); }
     }
@@ -86,7 +88,11 @@ export function useWorkspaceOverview(initial: WorkspaceBootstrap) {
   const unavailable = required.some(resource => !resources[resource].loaded);
   const error = required.map(resource => resources[resource].error).filter(Boolean).join(" ");
   const retry = useCallback(() => setAttempt(value => value + 1), []);
-  return { data, error, loading: unavailable && !error, unavailable, resources, retry };
+  const updateProfile = useCallback((profile: AccountProfile) => {
+    profileRevision.current++;
+    setData(current => ({ ...current, account: { ...current.account, profile } }));
+  }, []);
+  return { data, error, loading: unavailable && !error, unavailable, resources, retry, updateProfile };
 }
 
 export type WorkspaceActivity = { id: string; summary: string; system: string; href: string; phase: string; createdAt?: string; kind: "Deployment" | "Change" };

@@ -24,6 +24,9 @@ import { useWorkspace, useSessionTabs } from "./workspace-context";
 import { isSessionTabHref } from "@/lib/session-tabs";
 import { WorkspaceIcon, type WorkspaceIconName } from "./workspace-icon";
 import { ProfileButton, Quicknav } from "./quicknav";
+import { AccountAvatar } from "./account-avatar";
+import { profileName, presenceLabels } from "@/lib/account-profile";
+import profileStyles from "./account-profile.module.css";
 import { WorkspaceInbox } from "./workspace-inbox";
 import { WorkspaceLoading } from "./workspace-loading";
 import { ConversationList } from "./conversation-list";
@@ -187,7 +190,7 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
     return true;
   });
   const connected = data?.installations.filter(agent => agent.harness !== "canter-hosted" && agentIsConnected(agent)) ?? [];
-  const accountName = data?.account.email.split("@")[0] || "Account";
+  const accountName = data?.account ? profileName(data.account) : "Account";
 
   function startNewConversation(event: { preventDefault: () => void }) {
     setMobileOpen(false);
@@ -204,7 +207,7 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
   const accountControl = <div className={styles.profileAnchor} ref={accountMenu}>
     <ProfileButton name={accountName} aria-label={`Account menu for ${accountName}`} aria-haspopup="menu" aria-controls={accountOpen ? accountId : undefined} aria-expanded={accountOpen} onKeyDown={event => { if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); setAccountOpen(true); } }} onClick={() => setAccountOpen(!accountOpen)} />
     <MotionPresence open={accountOpen}><div id={accountId} className={styles.accountMenu} role="menu" aria-label="Account" onKeyDown={moveMenuFocus}>
-      <p className={styles.menuLabel}>{data?.account.email ?? accountName}</p>
+      {data?.account && <div className={profileStyles.menuIdentity}><AccountAvatar account={data.account} size={48} status /><div><strong>{accountName}</strong><small>{data.account.profile?.username ? `@${data.account.profile.username} · ` : ""}{presenceLabels[data.account.profile?.presence ?? "online"]}</small></div>{data.account.profile?.status && <p>{data.account.profile.status}</p>}</div>}
       {(data?.workspaces??(data?[data.workspace]:[])).map(workspace=><button type="button" role="menuitemradio" tabIndex={-1} aria-checked={workspace.id===data?.workspace.id} key={workspace.id} className={styles.workspaceChoice} disabled={!!switchingWorkspace} onClick={()=>void switchWorkspace(workspace.id)}><span>{workspaceDisplayName(workspace.name)}</span><small>{workspace.id===data?.workspace.id?"Current":switchingWorkspace===workspace.id?"Opening…":workspace.role}</small></button>)}
       <button type="button" role="menuitem" tabIndex={-1} className={styles.workspaceChoice} onClick={()=>{closeAccount();setCreateOpen(true);}}><span>Create organization</span><WorkspaceIcon name="plus" width="14" height="14" /></button>
       {workspaceSwitchError?<p role="alert" className={styles.menuLabel}>{workspaceSwitchError}</p>:null}

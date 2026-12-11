@@ -7,6 +7,16 @@ export type Authority = {
 export type Account = {
   id: string;
   email: string;
+  profile?: AccountProfile;
+};
+
+export type AccountProfile = {
+  nickname: string;
+  username: string;
+  bio: string;
+  status: string;
+  presence: "online" | "away" | "dnd" | "invisible";
+  avatarVersion: string;
 };
 
 export type TaskContext = {

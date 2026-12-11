@@ -44,6 +44,7 @@
 .breadcrumb svg { color: rgb(var(--ui-text-tertiary)); }
 .page { display: flex; flex-direction: column; gap: 36px; width: 100%; max-width: 800px; min-width: 0; margin: 0 auto; padding: 36px 32px 64px; color: rgb(var(--ui-text-primary)); font-size: 13px; line-height: 18px; letter-spacing: -.005em; }
 .heading { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.headingLine { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
 .heading h1 { margin: 0; font-size: 17px; line-height: 26px; font-weight: 500; letter-spacing: -.015em; }
 .heading p { max-width: 620px; margin: 0; color: rgb(var(--ui-text-secondary)); font-size: 13px; line-height: 18px; }
 .section { display: flex; flex-direction: column; gap: 12px; min-width: 0; margin: 0; }
