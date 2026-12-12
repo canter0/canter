@@ -825,11 +825,17 @@ func (s *Store) PutSystem(ctx context.Context, workspaceID string, system sdk.Sy
 	return record, nil
 }
 
+const listSystemsSQL = `SELECT revision,m1_prefix,contract,created_at,updated_at FROM systems WHERE workspace_id=$1 ORDER BY name`
+
 func (s *Store) ListSystems(ctx context.Context, workspaceID string) ([]SystemRecord, error) {
-	rows, err := s.pool.Query(ctx, `SELECT revision,m1_prefix,contract,created_at,updated_at FROM systems WHERE workspace_id=$1 ORDER BY name`, workspaceID)
+	rows, err := s.pool.Query(ctx, listSystemsSQL, workspaceID)
 	if err != nil {
 		return nil, err
 	}
+	return scanSystems(rows, workspaceID)
+}
+
+func scanSystems(rows pgx.Rows, workspaceID string) ([]SystemRecord, error) {
 	defer rows.Close()
 	out := []SystemRecord{}
 	for rows.Next() {
@@ -890,9 +896,15 @@ func validateStoredSystemPrefix(prefix string, system sdk.System) error {
 	return nil
 }
 
+const workspaceSQL = `SELECT id,name,revision,agent_authority FROM workspaces WHERE id=$1`
+
 func (s *Store) Workspace(ctx context.Context, id string) (Workspace, error) {
+	return scanWorkspace(s.pool.QueryRow(ctx, workspaceSQL, id))
+}
+
+func scanWorkspace(row pgx.Row) (Workspace, error) {
 	var w Workspace
-	err := s.pool.QueryRow(ctx, `SELECT id,name,revision,agent_authority FROM workspaces WHERE id=$1`, id).Scan(&w.ID, &w.Name, &w.Revision, &w.AgentAuthority)
+	err := row.Scan(&w.ID, &w.Name, &w.Revision, &w.AgentAuthority)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return w, ErrNotFound
 	}
@@ -913,4 +925,40 @@ func (s *Store) auditWith(ctx context.Context, q interface {
 	}
 	_, err = q.Exec(ctx, `INSERT INTO audit_events(id,workspace_id,actor_kind,actor_id,session_id,action,subject,metadata,occurred_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, id, workspaceID, actor.Kind, actor.ID, actor.SessionID, action, subject, raw, s.now())
 	return err
+}
+
+type workspaceBootstrap struct {
+	Workspace   Workspace
+	Systems     []SystemRecord
+	Changes     []ChangeIndex
+	Deployments []InitialDeploymentIndex
+}
+
+// Fetch the four independent lists in one round trip after the HTTP membership
+// check. Share the individual endpoints' decoders, including prefix validation.
+func (s *Store) workspaceBootstrap(ctx context.Context, id string) (workspaceBootstrap, error) {
+	var result workspaceBootstrap
+	var batch pgx.Batch
+	batch.Queue(workspaceSQL, id).QueryRow(func(row pgx.Row) error {
+		var err error
+		result.Workspace, err = scanWorkspace(row)
+		return err
+	})
+	batch.Queue(listSystemsSQL, id).Query(func(rows pgx.Rows) error {
+		var err error
+		result.Systems, err = scanSystems(rows, id)
+		return err
+	})
+	batch.Queue(listChangesSQL, id).Query(func(rows pgx.Rows) error {
+		var err error
+		result.Changes, err = scanChanges(rows)
+		return err
+	})
+	batch.Queue(listInitialDeploymentsSQL, id).Query(func(rows pgx.Rows) error {
+		var err error
+		result.Deployments, err = scanInitialDeployments(rows)
+		return err
+	})
+	err := s.pool.SendBatch(ctx, &batch).Close()
+	return result, err
 }
