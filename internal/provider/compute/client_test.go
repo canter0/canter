@@ -2,6 +2,7 @@ package compute
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -159,6 +160,53 @@ func TestCreateManagedWritesDeterministicIntentMetadata(t *testing.T) {
 	}
 	if created.ID != "server-1" {
 		t.Fatalf("created=%+v", created)
+	}
+}
+
+func TestCreateManagedConfigDriveTransport(t *testing.T) {
+	captured := make(chan map[string]any, 2)
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		requests.Add(1)
+		if r.Method != http.MethodPost || r.URL.Path != "/servers" {
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.Error(w, "unexpected request", http.StatusBadRequest)
+			return
+		}
+		var body struct {
+			Server map[string]any `json:"server"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+			http.Error(w, "invalid request", http.StatusBadRequest)
+			return
+		}
+		select {
+		case captured <- body.Server:
+		default:
+			t.Errorf("too many server requests")
+		}
+		if err := json.NewEncoder(w).Encode(map[string]any{"server": map[string]string{"id": "server-1", "name": "canter-demo-1", "status": "BUILD"}}); err != nil {
+			t.Errorf("encode response: %v", err)
+		}
+	}))
+	defer server.Close()
+
+	client := &Client{http: server.Client(), session: session{Token: "test", ComputeURL: server.URL, Expires: time.Now().Add(time.Hour)}}
+	const script = "#!/bin/sh\necho boot\n"
+	for _, enabled := range []bool{false, true} {
+		_, err := client.CreateManaged(context.Background(), ManagedServerRequest{Name: "canter-demo-1", Sandbox: "demo", OperationID: "op-1", FlavorID: "shape", ImageID: "image", NetworkID: "network", UserData: script, ConfigDrive: enabled})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := <-captured
+		flag, present := got["config_drive"]
+		if present != enabled || enabled && flag != true || got["user_data"] != base64.StdEncoding.EncodeToString([]byte(script)) {
+			t.Fatalf("unexpected boot transport: enabled=%v payload=%v", enabled, got)
+		}
+	}
+	if requests.Load() != 2 {
+		t.Fatalf("got %d provider requests, want 2", requests.Load())
 	}
 }
 

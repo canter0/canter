@@ -17,10 +17,11 @@ import (
 // VPSPlan is private control-plane evidence. Provider identifiers and bootstrap
 // scripts are never included in the public proposal or model observations.
 type VPSPlan struct {
-	Spec     Spec          `json:"spec"`
-	Shape    compute.Shape `json:"shape"`
-	ImageID  string        `json:"imageId"`
-	Networks []string      `json:"networks"`
+	Spec        Spec          `json:"spec"`
+	Shape       compute.Shape `json:"shape"`
+	ImageID     string        `json:"imageId"`
+	Networks    []string      `json:"networks"`
+	ConfigDrive bool          `json:"configDrive,omitempty"`
 }
 
 type VPSRequest struct {
@@ -160,7 +161,7 @@ func (c *Client) ApplyVPS(ctx context.Context, plan VPSPlan) (State, error) {
 		if err = validateCreationIntent(spec, state); err != nil {
 			return state, err
 		}
-		if err = c.reconcileCreation(ctx, spec, key, &state); err != nil {
+		if err = c.reconcileCreation(ctx, spec, key, &state, plan.ConfigDrive); err != nil {
 			return state, err
 		}
 	}

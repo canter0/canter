@@ -62,6 +62,36 @@ func TestVPSApplyUsesPinnedAllocationAndResumes(t *testing.T) {
 		t.Fatal("accepted changed allocation")
 	}
 }
+
+func TestVPSApplyConfigDrive(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		enabled bool
+	}{{"disabled", false}, {"enabled", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			spec := testSpec()
+			const marker = "echo vps-bootstrap-marker"
+			spec.Spec.Compute.Bootstrap = marker
+			client, _, provider, _ := testClient(spec)
+			plan := VPSPlan{Spec: spec, Shape: compute.Shape{ID: "approved-shape", VCPU: 2, Memory: 4096, GB: 80}, ImageID: "approved-image", Networks: []string{"approved-network"}, ConfigDrive: tc.enabled}
+			provider.assertIntentOnCreate = func(state State, input compute.ManagedServerRequest) error {
+				if input.ConfigDrive != tc.enabled || !strings.Contains(input.UserData, "canter_upload") || !strings.Contains(input.UserData, "https://signed.invalid/") || !strings.Contains(input.UserData, marker) {
+					t.Fatal("missing config drive or signed bootstrap")
+				}
+				return nil
+			}
+			state, err := client.ApplyVPS(context.Background(), plan)
+			if err != nil || state.Phase != "ready" {
+				t.Fatalf("first apply: phase=%s err=%v", state.Phase, err)
+			}
+			state, err = client.ApplyVPS(context.Background(), plan)
+			if err != nil || state.Phase != "ready" || provider.createCalls != 1 {
+				t.Fatalf("resumed apply: phase=%s creates=%d err=%v", state.Phase, provider.createCalls, err)
+			}
+		})
+	}
+}
+
 func TestVPSCancelledBeforeCreateCannotReappear(t *testing.T) {
 	spec := testSpec()
 	client, _, provider, _ := testClient(spec)
