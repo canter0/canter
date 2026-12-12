@@ -6,10 +6,13 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
 )
+
+var cliVPSID = regexp.MustCompile(`^vps_[A-Za-z0-9_-]{16}$`)
 
 // cliAuth serves the browser-confirmed CLI sign-in exchange. The whole
 // surface is absent unless CANTER_CLI_AUTH_ENABLED configured it.
@@ -22,6 +25,10 @@ func (h *HTTPServer) cliAuth(w http.ResponseWriter, r *http.Request, parts []str
 	}
 	if !h.config.CLIAuthEnabled {
 		writeError(w, http.StatusNotFound, ErrNotFound)
+		return
+	}
+	if len(parts) == 2 && parts[0] == "vps" && cliVPSID.MatchString(parts[1]) && r.Method == http.MethodGet {
+		h.cliVPSConnection(w, r, parts[1])
 		return
 	}
 	if len(parts) == 2 && parts[0] == "device" && parts[1] == "start" {

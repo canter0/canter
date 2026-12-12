@@ -194,6 +194,7 @@ var migrationPlan = [...]schemaMigration{
 	{"103_acquisition_landing_paths", "apply 103_acquisition_landing_paths", claimFirst},
 	{"104_cli_device_auth", "apply 104_cli_device_auth", claimFirst},
 	{"105_account_profiles", "apply 105_account_profiles", claimFirst},
+	{"106_sandbox_boot_retry", "apply 106_sandbox_boot_retry", claimFirst},
 }
 
 func (s *Store) Migrate(ctx context.Context) error {

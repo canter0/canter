@@ -129,7 +129,7 @@ func TestBootProofMissingAfterExpiryIsTerminal(t *testing.T) {
 	store := newFakeStore()
 	expired := time.Now().Add(-time.Minute)
 	err := waitForProofInterval(context.Background(), store, "receipt", "demo", &expired, time.Millisecond)
-	if !errors.Is(err, errBootProofExpired) {
+	if !errors.Is(err, ErrBootProofExpired) || !IsBootProofMissing(err) {
 		t.Fatalf("error=%v", err)
 	}
 }
