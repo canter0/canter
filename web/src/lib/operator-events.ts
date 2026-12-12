@@ -36,7 +36,7 @@ export function mergeOperatorEvents(current: OperatorEvent[], batch: OperatorEve
 
 /** Preserve replay order within a run. Global events stay in the source
  * array for cross-run result names and room state. */
-export function groupRunEvents(events: OperatorEvent[]) {
+export function groupRunEvents(events: readonly OperatorEvent[]) {
   const groups = new Map<string, OperatorEvent[]>();
   for (const event of events) {
     if (event.runId === undefined) continue;

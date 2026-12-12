@@ -3,7 +3,6 @@ package controlplane
 import (
 	"net"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"github.com/felixge/httpsnoop"
@@ -124,27 +123,27 @@ func metricsStatusClass(status int) string {
 	if status < 100 || status > 999 {
 		return "unknown"
 	}
-	return strconv.Itoa(status/100) + "xx"
+	return [...]string{"", "1xx", "2xx", "3xx", "4xx", "5xx", "6xx", "7xx", "8xx", "9xx"}[status/100]
 }
 
-var metricsV1Routes = map[string]struct{}{
-	"faq":                           {},
-	"acquisition":                   {},
-	"agent":                         {},
-	"agent-pairings":                {},
-	"auth":                          {},
-	"billing":                       {},
-	"change-approvals":              {},
-	"ci":                            {},
-	"device":                        {},
-	"executions":                    {},
-	"initial-deployment-executions": {},
-	"installations":                 {},
-	"me":                            {},
-	"node":                          {},
-	"wren-extension-events":         {},
-	"workspace-invites":             {},
-	"workspaces":                    {},
+var metricsV1Routes = map[string]string{
+	"faq":                           "/v1/faq",
+	"acquisition":                   "/v1/acquisition",
+	"agent":                         "/v1/agent",
+	"agent-pairings":                "/v1/agent-pairings",
+	"auth":                          "/v1/auth",
+	"billing":                       "/v1/billing",
+	"change-approvals":              "/v1/change-approvals",
+	"ci":                            "/v1/ci",
+	"device":                        "/v1/device",
+	"executions":                    "/v1/executions",
+	"initial-deployment-executions": "/v1/initial-deployment-executions",
+	"installations":                 "/v1/installations",
+	"me":                            "/v1/me",
+	"node":                          "/v1/node",
+	"wren-extension-events":         "/v1/wren-extension-events",
+	"workspace-invites":             "/v1/workspace-invites",
+	"workspaces":                    "/v1/workspaces",
 }
 
 func metricsRoute(h *HTTPServer, r *http.Request) string {
@@ -159,10 +158,12 @@ func metricsRoute(h *HTTPServer, r *http.Request) string {
 	if strings.HasPrefix(path, "/v1/wren-message-webhooks/") {
 		return "/v1/wren-message-webhooks"
 	}
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	if len(parts) >= 2 && parts[0] == "v1" {
-		if _, ok := metricsV1Routes[parts[1]]; ok {
-			return "/v1/" + parts[1]
+	// Use only static labels. Avoid splitting the rest of a long path or
+	// retaining any client-supplied suffix in the metrics registry.
+	if rest, ok := strings.CutPrefix(strings.Trim(path, "/"), "v1/"); ok {
+		family, _, _ := strings.Cut(rest, "/")
+		if label, ok := metricsV1Routes[family]; ok {
+			return label
 		}
 		return "/v1/unknown"
 	}

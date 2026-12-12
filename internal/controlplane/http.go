@@ -868,27 +868,12 @@ func (h *HTTPServer) workspaces(w http.ResponseWriter, r *http.Request, parts []
 	}
 
 	if parts[1] == "bootstrap" && len(parts) == 2 && r.Method == http.MethodGet {
-		workspace, err := h.service.Store.Workspace(r.Context(), workspaceID)
+		data, err := h.service.Store.workspaceBootstrap(r.Context(), workspaceID)
 		if err != nil {
 			writeStoreError(w, err)
 			return
 		}
-		systems, err := h.service.Store.ListSystems(r.Context(), workspaceID)
-		if err != nil {
-			writeStoreError(w, err)
-			return
-		}
-		changes, err := h.service.Store.ListChanges(r.Context(), workspaceID)
-		if err != nil {
-			writeStoreError(w, err)
-			return
-		}
-		deployments, err := h.service.Store.ListInitialDeployments(r.Context(), workspaceID)
-		if err != nil {
-			writeStoreError(w, err)
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"protocolVersion": "v1", "workspace": workspace, "systems": systems, "changes": changes, "initialDeployments": deployments, "capabilities": initialDeploymentCapabilities(workspaceID), "incidents": []any{}})
+		writeJSON(w, http.StatusOK, map[string]any{"protocolVersion": "v1", "workspace": data.Workspace, "systems": data.Systems, "changes": data.Changes, "initialDeployments": data.Deployments, "capabilities": initialDeploymentCapabilities(workspaceID), "incidents": []any{}})
 		return
 	}
 	if parts[1] == "welcome" && len(parts) == 2 {

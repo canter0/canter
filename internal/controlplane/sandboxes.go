@@ -858,7 +858,7 @@ func (s *Store) openSandboxJobs(ctx context.Context, sandboxID string) ([]openSa
 
 // touchSandbox bumps last_used_at at most once per 30s (terminal/preview I/O).
 func (s *Store) touchSandbox(ctx context.Context, sandboxID string) {
-	_, _ = s.pool.Exec(ctx, `UPDATE sandboxes SET last_used_at=$2 WHERE id=$1 AND phase='ready' AND (last_used_at IS NULL OR last_used_at < $2 - interval '30 seconds')`, sandboxID, s.now())
+	_, _ = s.pool.Exec(ctx, `UPDATE sandboxes SET last_used_at=$2 WHERE id=$1 AND phase='ready' AND (last_used_at IS NULL OR last_used_at < $2::timestamptz - interval '30 seconds')`, sandboxID, s.now())
 }
 
 type sandboxAgentClient interface {

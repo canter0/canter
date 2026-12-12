@@ -11,7 +11,7 @@ import { motion } from "@/lib/motion";
 const EASE = motion.ease;
 const SHIMMER_MS = 720;
 
-export function MorphLabel({ text, shimmer = false, className = "" }: { text: string; shimmer?: boolean; className?: string }) {
+export const MorphLabel = memo(function MorphLabel({ text, shimmer = false, className = "" }: { text: string; shimmer?: boolean; className?: string }) {
   const slot = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
     const element = slot.current;
@@ -67,7 +67,7 @@ export function MorphLabel({ text, shimmer = false, className = "" }: { text: st
   return <span ref={slot} className={`${styles.label} ${className}`} data-shimmer={shimmer}>
     <TextMorph duration={motion.text} ease={EASE} scale={false} numbers={false}>{text}</TextMorph>
   </span>;
-}
+});
 
 type TextNode = { type: string; value?: string; tagName?: string; properties?: Record<string, unknown>; children?: TextNode[]; position?: { start: { offset?: number } } };
 

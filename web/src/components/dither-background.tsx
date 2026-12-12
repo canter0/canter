@@ -61,7 +61,7 @@ const float bayer[64] = float[64](
   10.,58.,6.,54.,9.,57.,5.,53.,42.,26.,38.,22.,41.,25.,37.,21.
 );
 void main() {
-  vec2 pixel = floor(gl_FragCoord.xy / 2.0);
+  vec2 pixel = floor(gl_FragCoord.xy);
   vec2 uv = pixel * 2.0 / resolution - 0.5;
   uv.x *= resolution.x / resolution.y;
   float f = fbm(uv + fbm(uv - time * 0.05));
@@ -120,11 +120,12 @@ export function DitherBackground({ className }: { className?: string }) {
     gl.uniform2f(mouse, -10000, -10000);
 
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
-    const frame = canvas.parentElement!.parentElement!;
+    const container = canvas.parentElement!;
+    const frame = container.parentElement!;
     let raf = 0;
     let lastDraw = 0;
     let elapsed = 18;
-    let visible = true;
+    let visible = false;
     let lost = false;
 
     function draw() {
@@ -144,23 +145,28 @@ export function DitherBackground({ className }: { className?: string }) {
     function syncAnimation() {
       cancelAnimationFrame(raf);
       if (lost) return;
-      draw();
       if (!motion.matches && visible && !document.hidden) {
         lastDraw = performance.now();
         raf = requestAnimationFrame(animate);
       }
     }
     function resize() {
-      // CSS pixels match the reference's dpr=1 and bound GPU cost.
-      canvas!.width = Math.max(1, Math.round(canvas!.clientWidth));
-      canvas!.height = Math.max(1, Math.round(canvas!.clientHeight));
+      // Each dither cell covers 2×2 CSS pixels. Sample it once, keeping
+      // mouse coordinates and the shader's resolution in CSS pixels.
+      const width = Math.max(1, container.clientWidth);
+      const height = Math.max(1, container.clientHeight);
+      canvas!.width = Math.ceil(width / 2);
+      canvas!.height = Math.ceil(height / 2);
+      // Clip the last half-cell at odd sizes instead of stretching the pattern.
+      canvas!.style.width = `${canvas!.width * 2}px`;
+      canvas!.style.height = `${canvas!.height * 2}px`;
       gl!.viewport(0, 0, canvas!.width, canvas!.height);
-      gl!.uniform2f(resolution, canvas!.width, canvas!.height);
+      gl!.uniform2f(resolution, width, height);
       draw();
     }
     function pointerMove(event: PointerEvent) {
       if (motion.matches || event.pointerType === "touch") return;
-      const bounds = canvas!.getBoundingClientRect();
+      const bounds = container.getBoundingClientRect();
       gl!.uniform2f(mouse, event.clientX - bounds.left, event.clientY - bounds.top);
     }
     function pointerLeave() { gl!.uniform2f(mouse, -10000, -10000); }
@@ -174,15 +180,13 @@ export function DitherBackground({ className }: { className?: string }) {
       visible = entry.isIntersecting;
       syncAnimation();
     });
-    resizeObserver.observe(canvas);
+    resizeObserver.observe(container);
     intersectionObserver.observe(canvas);
     frame.addEventListener("pointermove", pointerMove, { passive: true });
     frame.addEventListener("pointerleave", pointerLeave);
     canvas.addEventListener("webglcontextlost", contextLost);
     motion.addEventListener("change", syncAnimation);
     document.addEventListener("visibilitychange", syncAnimation);
-    resize();
-    syncAnimation();
 
     return () => {
       cancelAnimationFrame(raf);

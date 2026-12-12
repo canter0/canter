@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func operatorFixture(t *testing.T) (*Store, Conversation, string) {
+func operatorFixture(t testing.TB) (*Store, Conversation, string) {
 	t.Helper()
 	s := integrationStore(t)
 	a, w, token, err := s.Signup(context.Background(), "operator@example.com", "correct horse battery staple", "", false)
@@ -522,5 +522,29 @@ func TestLatestOperatorRunPrioritiesAndTies(t *testing.T) {
 			t.Fatal(err)
 		}
 		check(run.want)
+	}
+}
+
+func TestOperatorEventDataSurvivesRowReuse(t *testing.T) {
+	s, c, _ := operatorFixture(t)
+	ctx := t.Context()
+	_, err := s.pool.Exec(ctx, `INSERT INTO operator_events(conversation_id,kind,data)
+ SELECT $1,'text',jsonb_build_object('step',i) FROM generate_series(1,301) i ORDER BY i`, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.OperatorEvents(ctx, c.ID, 0)
+	if err != nil || len(events) != 300 {
+		t.Fatalf("first page: %d events, %v", len(events), err)
+	}
+	tail, err := s.OperatorEvents(ctx, c.ID, events[299].Sequence)
+	if err != nil || len(tail) != 1 {
+		t.Fatalf("next page: %d events, %v", len(tail), err)
+	}
+	for i, event := range append(events, tail...) {
+		var data struct{ Step int }
+		if err := json.Unmarshal(event.Data, &data); err != nil || data.Step != i+1 {
+			t.Fatalf("event %d: %s (%v)", i, event.Data, err)
+		}
 	}
 }

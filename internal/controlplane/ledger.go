@@ -79,11 +79,17 @@ func (s *Store) RecordChange(ctx context.Context, workspaceID string, change sdk
 	return err
 }
 
+const listChangesSQL = `SELECT c.change_id,c.system_name,c.phase,c.summary,c.digest,COALESCE(e.id,''),COALESCE(e.phase,'') FROM change_records c LEFT JOIN executions e ON e.workspace_id=c.workspace_id AND e.system_name=c.system_name AND e.change_id=c.change_id WHERE c.workspace_id=$1 ORDER BY c.created_at DESC`
+
 func (s *Store) ListChanges(ctx context.Context, workspaceID string) ([]ChangeIndex, error) {
-	rows, err := s.pool.Query(ctx, `SELECT c.change_id,c.system_name,c.phase,c.summary,c.digest,COALESCE(e.id,''),COALESCE(e.phase,'') FROM change_records c LEFT JOIN executions e ON e.workspace_id=c.workspace_id AND e.system_name=c.system_name AND e.change_id=c.change_id WHERE c.workspace_id=$1 ORDER BY c.created_at DESC`, workspaceID)
+	rows, err := s.pool.Query(ctx, listChangesSQL, workspaceID)
 	if err != nil {
 		return nil, err
 	}
+	return scanChanges(rows)
+}
+
+func scanChanges(rows pgx.Rows) ([]ChangeIndex, error) {
 	defer rows.Close()
 	out := []ChangeIndex{}
 	for rows.Next() {

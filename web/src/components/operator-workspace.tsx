@@ -42,7 +42,7 @@ import { shortcutLabel } from "@/lib/a-shortcuts";
 import { useWorkspace } from "./workspace-context";
 import { useSessionTabs } from "./session-tabs-context";
 import { WorkspaceIcon, type WorkspaceIconName } from "./workspace-icon";
-import { OperatorSurfaceView } from "./operator-surface";
+import dynamic from "next/dynamic";
 import { canterFetch, CanterAPIError } from "@/lib/canter-api";
 import { conversationBase, conversationMessages, isSurface, surfaceKey, surfaceLabels, type ConversationDetail, type OperatorEvent, type OperatorRun, type OperatorSurface } from "@/lib/operator-api";
 import { firstRunAnswers, groupRunEvents, mergeOperatorEvents } from "@/lib/operator-events";
@@ -55,6 +55,12 @@ import { appendDashboardRequestText, commitDashboardRequestToDraft, composerOrig
 import { displayName } from "@/lib/display-name";
 import { type WrenLifecycle, wrenLifecycleEvent } from "@/lib/wren-lifecycle";
 import styles from "./operator-workspace.module.css";
+
+// The empty composer and ordinary transcripts don't need the workspace panels.
+const OperatorSurfaceView = dynamic(
+  () => import("./operator-surface").then(module => module.OperatorSurfaceView),
+  { loading: () => <WorkspaceLoading /> },
+);
 
 const viewIcons = {
   compute: "cloudServer", storage: "stack", apps: "apps", deployments: "pipeline", activity: "activity",
