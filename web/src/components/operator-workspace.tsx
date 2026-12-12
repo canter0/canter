@@ -9,7 +9,7 @@ import { completeOnboarding, openWrenOnboarding } from "@/lib/onboarding";
 import { operatorDraftKey, operatorReplyDraftKey, serializeOperatorReplyAnchor, parseOperatorReplyAnchor, isReplyTargetForAnchor } from "@/lib/operator-draft-storage";
 import {CanterSelect} from "./canter-select";
 
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import { useMediaQuery } from "./use-media-query";
 import { playMotion } from "@/lib/motion";
 import { usePopover } from "./use-popover";
@@ -42,10 +42,10 @@ import { shortcutLabel } from "@/lib/a-shortcuts";
 import { useWorkspace } from "./workspace-context";
 import { useSessionTabs } from "./session-tabs-context";
 import { WorkspaceIcon, type WorkspaceIconName } from "./workspace-icon";
-import { OperatorSurfaceView } from "./operator-surface";
+import dynamic from "next/dynamic";
 import { canterFetch, CanterAPIError } from "@/lib/canter-api";
 import { conversationBase, conversationMessages, isSurface, surfaceKey, surfaceLabels, type ConversationDetail, type OperatorEvent, type OperatorRun, type OperatorSurface } from "@/lib/operator-api";
-import { mergeOperatorEvents } from "@/lib/operator-events";
+import { groupEventsByRun, mergeOperatorEvents } from "@/lib/operator-events";
 import { visibleSubscription } from "@/lib/visible-subscription";
 import { mergeConversationHistory, mergeEarlierConversationPage } from "@/lib/conversation-history";
 import { pendingRepositoryPicker, takeReviewSurface } from "@/lib/operator-surface-events";
@@ -55,6 +55,12 @@ import { appendDashboardRequestText, commitDashboardRequestToDraft, composerOrig
 import { displayName } from "@/lib/display-name";
 import { type WrenLifecycle, wrenLifecycleEvent } from "@/lib/wren-lifecycle";
 import styles from "./operator-workspace.module.css";
+
+// The empty composer and ordinary transcripts don't need the workspace panels.
+const OperatorSurfaceView = dynamic(
+  () => import("./operator-surface").then(module => module.OperatorSurfaceView),
+  { loading: () => <WorkspaceLoading /> },
+);
 
 const viewIcons = {
   compute: "cloudServer", storage: "stack", apps: "apps", deployments: "pipeline", activity: "activity",
@@ -136,6 +142,14 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     if (initialDetail && (!id || !conversationCache.peek(id))) setDetail(current => mergeConversationHistory(current, initialDetail));
   }
   const [events, setEvents] = useState<OperatorEvent[]>(snapshot?.events ?? []);
+  const eventsByRun = useMemo(() => groupEventsByRun(events), [events]);
+  const answers = useMemo(() => {
+    const byRun = new Map<string, OperatorMessage>();
+    for (const message of detail?.messages ?? []) {
+      if (message.role === "assistant" && !byRun.has(message.runId)) byRun.set(message.runId, message);
+    }
+    return byRun;
+  }, [detail?.messages]);
   const [readSequence,setReadSequence]=useState(0);
   const latestEvents = useRef(events);
   const latestDetail=useRef(detail);
@@ -918,7 +932,7 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
               </div> : null}
               {projectWelcome ? <div className={`${styles.onboardingGreeting} ${styles.onboardingProjects}`}><ResponseText text={projectWelcome} /></div> : null}
             </div> : null}
-            {room && detail ? <RoomTranscript ownEmail={data?.account.email} onReply={!archived&&!personaUnavailable&&data?.workspace.role!=="viewer"?replyToMessage:undefined} detail={detail} events={events} onSelect={openSurface} conversations={data?.conversations ?? []} /> : wrenWorkspace && detail ? <WrenTranscript onReply={!archived&&!personaUnavailable&&data?.workspace.role!=="viewer"?replyToMessage:undefined} detail={detail} events={events} wren={wren} onSelect={openSurface} conversations={data?.conversations ?? []} inlineForRun={runID=><>{githubRun===runID?github:null}</>} /> : detail?.messages.filter(message => message.role === "user").map(message => <OperatorTurn key={message.id} message={message} answer={detail.messages.find(answer => answer.role === "assistant" && answer.runId === message.runId)} events={events.filter(event => event.runId === message.runId)} running={running && message.runId === detail.run?.id} onSelect={openSurface} conversations={data?.conversations ?? []} inline={<>{githubRun === message.runId ? github : null}</>} />)}
+            {room && detail ? <RoomTranscript eventsByRun={eventsByRun} ownEmail={data?.account.email} onReply={!archived&&!personaUnavailable&&data?.workspace.role!=="viewer"?replyToMessage:undefined} detail={detail} events={events} onSelect={openSurface} conversations={data?.conversations ?? []} /> : wrenWorkspace && detail ? <WrenTranscript eventsByRun={eventsByRun} onReply={!archived&&!personaUnavailable&&data?.workspace.role!=="viewer"?replyToMessage:undefined} detail={detail} events={events} wren={wren} onSelect={openSurface} conversations={data?.conversations ?? []} inlineForRun={runID=><>{githubRun===runID?github:null}</>} /> : detail?.messages.filter(message => message.role === "user").map(message => <OperatorTurn key={message.id} message={message} answer={answers.get(message.runId)} events={eventsByRun.get(message.runId) ?? []} running={running && message.runId === detail.run?.id} onSelect={openSurface} conversations={data?.conversations ?? []} inline={<>{githubRun === message.runId ? github : null}</>} />)}
             {submittedPrompt && !hasMessages ? <section className={styles.turn}><article className={styles.message} data-role="user" data-arriving="true"><div className={styles.messageText}>{submittedPrompt}</div><OperatorMessageContext surface={submittedSurface} conversations={data?.conversations ?? []} /></article><div className={styles.activityLine} role="status"><MorphLabel text="Thinking" shimmer /></div></section> : null}
             {!room && detail?.run?.status === "failed" ? <p className={styles.error} role="alert">{detail.run.failure || "The response failed."} You can continue below.</p> : null}
             {!room && detail?.run?.status === "cancelled" ? <p className={styles.note}>Stopped. Completed operations remain saved.</p> : null}

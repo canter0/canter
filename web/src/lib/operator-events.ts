@@ -33,3 +33,15 @@ export function mergeOperatorEvents(current: OperatorEvent[], batch: OperatorEve
   while (right < incoming.length) merged.push(incoming[right++]);
   return merged;
 }
+
+/** Preserve replay order without rescanning the full history for each turn. */
+export function groupEventsByRun(events: readonly OperatorEvent[]) {
+  const groups = new Map<string, OperatorEvent[]>();
+  for (const event of events) {
+    if (event.runId === undefined) continue;
+    const group = groups.get(event.runId);
+    if (group) group.push(event);
+    else groups.set(event.runId, [event]);
+  }
+  return groups;
+}

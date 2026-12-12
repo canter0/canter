@@ -7,9 +7,9 @@ import { WrenMessageFrame } from "./wren-message-frame";
 import { WrenAvatar } from "./wren-avatar";
 import styles from "./operator-workspace.module.css";
 
-export function WrenTranscript({ detail, events, wren, onSelect, conversations, inlineForRun, onReply }: {
+export function WrenTranscript({ detail, events, eventsByRun, wren, onSelect, conversations, inlineForRun, onReply }: {
   detail: ConversationDetail;
-  events: OperatorEvent[];
+  events: OperatorEvent[]; eventsByRun: ReadonlyMap<string, OperatorEvent[]>;
   wren?: Wren;
   onSelect: (surface: OperatorSurface) => void;
   conversations: Conversation[];
@@ -24,7 +24,7 @@ export function WrenTranscript({ detail, events, wren, onSelect, conversations, 
     {date ? <time dateTime={date}>{new Date(date).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time> : null}
   </div> : undefined;
   return <>{detail.messages.map(message => {
-    const runEvents = events.filter(event => event.runId === message.runId);
+    const runEvents = eventsByRun.get(message.runId) ?? [];
     // An interrupted run can have useful files and completed actions without a
     // final assistant message. Keep that work beside its original prompt even
     // after the person sends a follow-up; never attach it to a different run.
@@ -45,6 +45,6 @@ export function WrenTranscript({ detail, events, wren, onSelect, conversations, 
     </Fragment>;
   })}{active && !answered.has(active.id) ? <OperatorTurn resultEvents={events}
     message={{ id: active.id, runId: active.id, role: "assistant", content: "", createdAt: "" }} hidePrompt
-    speaker={speaker()} events={events.filter(event => event.runId === active.id)} running
+    speaker={speaker()} events={eventsByRun.get(active.id) ?? []} running
     onSelect={onSelect} conversations={conversations}/> : null}</>;
 }
