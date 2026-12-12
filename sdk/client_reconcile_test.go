@@ -2,6 +2,7 @@ package sdk
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode"
 
 	"github.com/canter0/canter/internal/model"
 	"github.com/canter0/canter/internal/provider/compute"
@@ -111,6 +113,24 @@ func (f *fakeStore) GetBytes(_ context.Context, key string) ([]byte, error) {
 		return nil, errors.New("not found")
 	}
 	return append([]byte(nil), payload...), nil
+}
+func (f *fakeStore) GetOptionalBytesLimited(ctx context.Context, key string, limit int64) ([]byte, bool, error) {
+	f.mu.Lock()
+	stored, found := f.objects[key]
+	payload := append([]byte(nil), stored...)
+	block := f.blockProofReads && strings.Contains(key, "/proofs/")
+	f.mu.Unlock()
+	if block {
+		<-ctx.Done()
+		return nil, false, ctx.Err()
+	}
+	if !found {
+		return nil, false, nil
+	}
+	if int64(len(payload)) > limit {
+		return nil, true, fmt.Errorf("object exceeds %d bytes", limit)
+	}
+	return append([]byte(nil), payload...), true, nil
 }
 func (f *fakeStore) GetJSONVersion(ctx context.Context, key string, target any) (bool, string, error) {
 	f.mu.Lock()
@@ -1663,7 +1683,8 @@ func TestBootFailureRetainsActiveComputeByDefault(t *testing.T) {
 	client, store, provider, _ := testClient(spec)
 	seedActiveBootSpec(t, store, provider, spec, "op-boot-fail")
 	state := activeIntentState(spec, "op-boot-fail")
-	if err := store.PutJSON(context.Background(), state.ProofKeys[0], BootProof{Sandbox: "demo", Status: "failed", ExitCode: 1, Hostname: "vm1"}); err != nil {
+	hostileMessage := "\x1b[2J database migration failed\n"
+	if err := store.PutJSON(context.Background(), state.ProofKeys[0], BootProof{Sandbox: "demo", Status: "failed", ExitCode: 1, Hostname: "vm\x1b[31m", MessageBase64: base64.StdEncoding.EncodeToString([]byte(hostileMessage))}); err != nil {
 		t.Fatal(err)
 	}
 	result, err := client.Apply(context.Background(), spec)
@@ -1680,6 +1701,17 @@ func TestBootFailureRetainsActiveComputeByDefault(t *testing.T) {
 	}
 	if persisted.Phase != "failed" || len(persisted.Resources) != 1 || persisted.Resources[0].Status != "ACTIVE" || persisted.Resources[0].ID != "server-1" {
 		t.Fatalf("persisted=%+v", persisted)
+	}
+	if persisted.BootEvidence != BootEvidenceSelfReported {
+		t.Fatalf("boot evidence=%q", persisted.BootEvidence)
+	}
+	for _, r := range persisted.Failure {
+		if unicode.IsControl(r) {
+			t.Fatalf("control rune %U persisted in failure %q", r, persisted.Failure)
+		}
+	}
+	if !strings.Contains(persisted.Failure, "database migration failed") {
+		t.Fatalf("legitimate failure text was lost: %q", persisted.Failure)
 	}
 }
 
@@ -1826,5 +1858,32 @@ func TestBootProofCancelNeverDeletesCompute(t *testing.T) {
 	}
 	if persisted.Phase != "creating" || len(persisted.Resources) != 1 || persisted.Resources[0].Status != "ACTIVE" {
 		t.Fatalf("persisted=%+v", persisted)
+	}
+}
+
+func TestApplyHonoursPinnedNetworkID(t *testing.T) {
+	spec := testSpec()
+	spec.Spec.Compute.NetworkID = "network-b"
+	client, _, provider, _ := testClient(spec)
+	provider.assertIntentOnCreate = func(state State, request compute.ManagedServerRequest) error {
+		if len(state.CreationIntent.NetworkIDs) != 1 || state.CreationIntent.NetworkIDs[0] != "network-b" || request.NetworkID != "network-b" {
+			return fmt.Errorf("pinned network not preserved: intent=%v request=%s", state.CreationIntent.NetworkIDs, request.NetworkID)
+		}
+		return nil
+	}
+	if _, err := client.Apply(context.Background(), spec); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestApplyRejectsUnavailablePinnedNetworkID(t *testing.T) {
+	spec := testSpec()
+	spec.Spec.Compute.NetworkID = "network-z"
+	client, _, provider, _ := testClient(spec)
+	if _, err := client.Apply(context.Background(), spec); err == nil {
+		t.Fatal("unavailable pinned network was accepted")
+	}
+	if provider.createCalls != 0 {
+		t.Fatalf("provider create occurred for unavailable network: %d", provider.createCalls)
 	}
 }

@@ -56,7 +56,7 @@ func objectTestClient(body *trackedObjectBody, advertisedLength int64) *Client {
 }
 
 func TestObjectLimitsRejectAdvertisedOversizeWithoutReadingBody(t *testing.T) {
-	for _, operation := range []string{"bytes", "json", "versioned-json", "optional-json"} {
+	for _, operation := range []string{"bytes", "json", "versioned-json", "optional-json", "optional-bytes-limited"} {
 		t.Run(operation, func(t *testing.T) {
 			limit := int64(maxJSONBytes)
 			if operation == "bytes" {
@@ -79,6 +79,8 @@ func TestObjectLimitsRejectAdvertisedOversizeWithoutReadingBody(t *testing.T) {
 				_, _, err = client.GetJSONVersion(context.Background(), "fixture", &target)
 			case "optional-json":
 				_, err = client.GetOptional(context.Background(), "fixture", &target)
+			case "optional-bytes-limited":
+				_, _, err = client.GetOptionalBytesLimited(context.Background(), "fixture", limit)
 			}
 			if err == nil || !strings.Contains(err.Error(), "exceeds") {
 				t.Fatalf("oversized object was accepted: %v", err)
@@ -87,6 +89,29 @@ func TestObjectLimitsRejectAdvertisedOversizeWithoutReadingBody(t *testing.T) {
 				t.Fatalf("oversized object read=%d closed=%v target=%v", body.read, body.closed, target)
 			}
 		})
+	}
+}
+
+func TestOptionalBytesLimitedTreatsMissingObjectAsAbsence(t *testing.T) {
+	base := objectRoundTripper(func(request *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusNotFound,
+			Header:     http.Header{"Content-Type": {"application/xml"}},
+			Body:       io.NopCloser(strings.NewReader(`<Error><Code>NoSuchKey</Code><Message>missing</Message></Error>`)),
+			Request:    request,
+		}, nil
+	})
+	api := s3.NewFromConfig(aws.Config{
+		Region: "auto", Credentials: credentials.NewStaticCredentialsProvider("fixture", "fixture", ""),
+		HTTPClient: &http.Client{Transport: boundedErrorResponseTransport{base: base}},
+	}, func(options *s3.Options) {
+		options.BaseEndpoint = aws.String("https://objects.example")
+		options.UsePathStyle = true
+	})
+	client := &Client{bucket: "fixture", s3: api}
+	data, found, err := client.GetOptionalBytesLimited(context.Background(), "missing", 64)
+	if err != nil || found || data != nil {
+		t.Fatalf("missing object data=%v found=%v err=%v", data, found, err)
 	}
 }
 

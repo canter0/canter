@@ -123,3 +123,26 @@ func TestBootScriptRequiresBootstrapSuccessBeforeProof(t *testing.T) {
 		t.Fatal("boot proof upload does not retry identical bytes from a file")
 	}
 }
+
+func TestSpecValidateNetworkIDPin(t *testing.T) {
+	s := validSpec()
+	s.Spec.Compute.NetworkID = "bad/id"
+	if err := s.Validate(); err == nil {
+		t.Fatal("unsafe network id was accepted")
+	}
+	s.Spec.Compute.NetworkID = "network-a"
+	if err := s.Validate(); err != nil {
+		t.Fatalf("valid network id rejected: %v", err)
+	}
+}
+
+func TestClassifyProofSanitizesTerminalControlSequences(t *testing.T) {
+	proof := BootProof{Sandbox: "test-sandbox", Status: "failed", ExitCode: 1, Hostname: "vm\x1b[2J", MessageBase64: "G1s/MTA0OWohb1xmYWtl"}
+	err := classifyProof(proof, "test-sandbox")
+	if err == nil {
+		t.Fatal("failure proof was not classified")
+	}
+	if strings.ContainsRune(err.Error(), '\x1b') {
+		t.Fatalf("terminal escape survived error rendering: %q", err.Error())
+	}
+}

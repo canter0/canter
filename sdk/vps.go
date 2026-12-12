@@ -1,14 +1,20 @@
 package sdk
 
 import (
+	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/canter0/canter/internal/provider/compute"
 	"golang.org/x/crypto/ssh"
@@ -216,18 +222,218 @@ func (c *Client) VPSHostFingerprint(ctx context.Context, plan VPSPlan) (string, 
 	if err := c.m1.Get(ctx, stateKey(plan.Spec), &state); err != nil {
 		return "", err
 	}
-	if len(state.ProofKeys) != 1 {
-		return "", fmt.Errorf("VM boot proof is unavailable")
-	}
-	var proof BootProof
-	if err := c.m1.Get(ctx, state.ProofKeys[0], &proof); err != nil {
+	address, err := vpsSSHProbeAddress(plan, state)
+	if err != nil {
 		return "", err
 	}
-	value, err := base64.StdEncoding.DecodeString(proof.MessageBase64)
-	if err != nil || proof.Sandbox != plan.Spec.Metadata.Name || proof.Status != "booted" || proof.ExitCode != 0 || !strings.HasPrefix(strings.TrimSpace(string(value)), "SHA256:") {
-		return "", fmt.Errorf("VM has no verified SSH host fingerprint")
+	probe := c.sshHostKeyProbe
+	if probe == nil {
+		probe = probeSSHHostKey
 	}
-	return strings.TrimSpace(string(value)), nil
+	fingerprint, err := probe(ctx, address)
+	if err != nil {
+		return "", fmt.Errorf("VM SSH host key probe failed: %w", err)
+	}
+	if fingerprint == "" {
+		return "", fmt.Errorf("VM SSH host key probe returned no fingerprint")
+	}
+	return fingerprint, nil
+}
+
+// vpsSSHProbeAddress selects the provider-recorded IPv4 address for exactly
+// the approved, ready server generation. Boot proofs are deliberately absent
+// from this trust decision: they are guest-controlled compatibility signals.
+func vpsSSHProbeAddress(plan VPSPlan, state State) (string, error) {
+	generationErr := fmt.Errorf("VM state does not prove the approved server generation")
+	if state.Sandbox != plan.Spec.Metadata.Name || state.Phase != "ready" || state.CreationIntent == nil || state.CreationIntent.Phase != "ready" {
+		return "", generationErr
+	}
+	if state.CreationIntent.ShapeID != plan.Shape.ID || state.CreationIntent.ImageID != plan.ImageID || len(state.CreationIntent.Resources) != 1 || len(state.Resources) != 1 {
+		return "", generationErr
+	}
+	intent := state.CreationIntent.Resources[0]
+	resource := state.Resources[0]
+	if intent.Phase != "ready" || intent.ResourceID == "" || intent.ResourceID != resource.ID || intent.Name != resource.Name {
+		return "", generationErr
+	}
+	address, err := netip.ParseAddr(resource.Address)
+	if err != nil || !address.Is4() {
+		return "", fmt.Errorf("VM provider IPv4 address is unavailable for SSH host verification")
+	}
+	return address.String(), nil
+}
+
+var (
+	errSSHHostKeyChanged     = errors.New("SSH host key changed during verification")
+	errSSHHostKeyUnsupported = errors.New("SSH host key is not Ed25519")
+	errSSHHostKeyUnavailable = errors.New("SSH host key probe did not complete before its deadline")
+)
+
+type sshHostKeyProbeBounds struct {
+	total          time.Duration
+	attempt        time.Duration
+	initialBackoff time.Duration
+	maxBackoff     time.Duration
+	consistent     int
+}
+
+func defaultSSHHostKeyProbeBounds() sshHostKeyProbeBounds {
+	return sshHostKeyProbeBounds{
+		total:          45 * time.Second,
+		attempt:        5 * time.Second,
+		initialBackoff: 250 * time.Millisecond,
+		maxBackoff:     2 * time.Second,
+		consistent:     2,
+	}
+}
+
+func probeSSHHostKey(ctx context.Context, address string) (string, error) {
+	return probeSSHHostKeyPort(ctx, address, 22)
+}
+
+// probeSSHHostKeyPort independently observes the SSH host key presented by
+// the allocated network address. Client authentication is expected to fail:
+// the host key is part of the earlier transport handshake and is confirmed by
+// a second matching probe. A changing key is ambiguous and fails closed rather
+// than racing to trust the newest answer. Raw banners, disconnect text, and
+// other host-controlled metadata are never returned.
+func probeSSHHostKeyPort(ctx context.Context, address string, port int) (string, error) {
+	return probeSSHHostKeyPortWithBounds(ctx, address, port, defaultSSHHostKeyProbeBounds())
+}
+
+func probeSSHHostKeyPortWithBounds(ctx context.Context, address string, port int, bounds sshHostKeyProbeBounds) (string, error) {
+	if port < 1 || port > 65535 {
+		return "", fmt.Errorf("SSH host key probe requires a valid TCP port")
+	}
+	if bounds.total <= 0 || bounds.attempt <= 0 || bounds.initialBackoff <= 0 || bounds.maxBackoff < bounds.initialBackoff || bounds.consistent < 1 {
+		return "", fmt.Errorf("SSH host key probe bounds are invalid")
+	}
+	_, private, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return "", err
+	}
+	signer, err := ssh.NewSignerFromKey(private)
+	if err != nil {
+		return "", err
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, bounds.total)
+	defer cancel()
+	var observed []byte
+	fingerprint := ""
+	consistent := 0
+	backoff := bounds.initialBackoff
+	for {
+		if err := probeCtx.Err(); err != nil {
+			return "", sshHostKeyProbeContextError(ctx, err)
+		}
+		attempt, attemptErr := probeSSHHostKeyOnce(probeCtx, address, port, signer, bounds.attempt)
+		if err := probeCtx.Err(); err != nil {
+			return "", sshHostKeyProbeContextError(ctx, err)
+		}
+		if terminal := terminalSSHHostKeyProbeError(attemptErr); terminal != nil {
+			return "", terminal
+		}
+		if len(attempt.key) != 0 {
+			if observed != nil && !bytes.Equal(observed, attempt.key) {
+				return "", errSSHHostKeyChanged
+			}
+			if observed == nil {
+				observed = append([]byte(nil), attempt.key...)
+				fingerprint = attempt.fingerprint
+			}
+			if attempt.authComplete {
+				consistent++
+				if consistent >= bounds.consistent {
+					return fingerprint, nil
+				}
+			}
+		}
+		timer := time.NewTimer(backoff)
+		select {
+		case <-probeCtx.Done():
+			timer.Stop()
+			return "", sshHostKeyProbeContextError(ctx, probeCtx.Err())
+		case <-timer.C:
+		}
+		backoff *= 2
+		if backoff > bounds.maxBackoff {
+			backoff = bounds.maxBackoff
+		}
+	}
+}
+
+func sshHostKeyProbeContextError(parent context.Context, err error) error {
+	if parentErr := parent.Err(); parentErr != nil {
+		return parentErr
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %w", errSSHHostKeyUnavailable, context.DeadlineExceeded)
+	}
+	return err
+}
+
+func terminalSSHHostKeyProbeError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, errSSHHostKeyUnsupported) || strings.Contains(err.Error(), "no common algorithm for host key") {
+		return errSSHHostKeyUnsupported
+	}
+	return nil
+}
+
+type sshHostKeyAttempt struct {
+	key          []byte
+	fingerprint  string
+	authComplete bool
+}
+
+func probeSSHHostKeyOnce(ctx context.Context, address string, port int, signer ssh.Signer, attemptTimeout time.Duration) (sshHostKeyAttempt, error) {
+	probeCtx, cancel := context.WithTimeout(ctx, attemptTimeout)
+	defer cancel()
+	target := net.JoinHostPort(address, strconv.Itoa(port))
+	conn, err := (&net.Dialer{}).DialContext(probeCtx, "tcp", target)
+	if err != nil {
+		return sshHostKeyAttempt{}, err
+	}
+	defer conn.Close()
+	if deadline, ok := probeCtx.Deadline(); ok {
+		_ = conn.SetDeadline(deadline)
+	}
+	stopClose := context.AfterFunc(probeCtx, func() { conn.Close() })
+	defer stopClose()
+	var hostKey ssh.PublicKey
+	sshConn, _, _, sshErr := ssh.NewClientConn(conn, target, &ssh.ClientConfig{
+		User:              "canter",
+		Auth:              []ssh.AuthMethod{ssh.PublicKeys(signer)},
+		HostKeyAlgorithms: []string{ssh.KeyAlgoED25519},
+		HostKeyCallback: func(_ string, _ net.Addr, key ssh.PublicKey) error {
+			if key.Type() != ssh.KeyAlgoED25519 {
+				return errSSHHostKeyUnsupported
+			}
+			hostKey = key
+			return nil
+		},
+		Timeout: attemptTimeout,
+	})
+	if sshConn != nil {
+		_ = sshConn.Close()
+	}
+	if hostKey == nil {
+		if sshErr == nil {
+			return sshHostKeyAttempt{}, fmt.Errorf("SSH handshake completed without a host key")
+		}
+		return sshHostKeyAttempt{}, sshErr
+	}
+	attempt := sshHostKeyAttempt{key: append([]byte(nil), hostKey.Marshal()...), fingerprint: ssh.FingerprintSHA256(hostKey)}
+	if sshErr == nil || isSSHAuthenticationFailure(sshErr) {
+		attempt.authComplete = true
+	}
+	return attempt, sshErr
+}
+
+func isSSHAuthenticationFailure(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "ssh: unable to authenticate")
 }
 
 func (c *Client) DestroyVPS(ctx context.Context, plan VPSPlan) (State, error) {
