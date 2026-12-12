@@ -310,7 +310,7 @@ func (c *Client) Apply(ctx context.Context, spec Spec) (ApplyResult, error) {
 	} else if err := validateCreationIntent(spec, state); err != nil {
 		return ApplyResult{}, err
 	}
-	if err := c.reconcileCreation(ctx, spec, stateKey, &state); err != nil {
+	if err := c.reconcileCreation(ctx, spec, stateKey, &state, false); err != nil {
 		return ApplyResult{OperationID: state.CreationIntent.OperationID, Plan: plan, State: state, ElapsedMS: time.Since(started).Milliseconds()}, err
 	}
 	opID := state.CreationIntent.OperationID
@@ -418,7 +418,7 @@ func (c *Client) lookupInterval() time.Duration {
 	return 250 * time.Millisecond
 }
 
-func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, state *State) error {
+func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, state *State, configDrive bool) error {
 	operationID := state.CreationIntent.OperationID
 	for index := range state.CreationIntent.Resources {
 		resourceIntent := &state.CreationIntent.Resources[index]
@@ -475,6 +475,7 @@ func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, s
 				request := compute.ManagedServerRequest{
 					Name: resourceIntent.Name, Sandbox: spec.Metadata.Name, OperationID: operationID,
 					FlavorID: state.CreationIntent.ShapeID, ImageID: state.CreationIntent.ImageID, NetworkID: state.CreationIntent.NetworkIDs[resourceIntent.NetworkIndex], UserData: userData,
+					ConfigDrive: configDrive,
 				}
 				reconcileUntil := *resourceIntent.ReconcileUntil
 				created, createErr := c.compute.CreateManaged(ctx, request)

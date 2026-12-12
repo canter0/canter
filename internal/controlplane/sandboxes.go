@@ -563,6 +563,8 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 	if plan.Shape.VCPU != size.VCPU || plan.Shape.Memory != size.Memory || plan.Shape.GB != size.Disk || plan.Shape.ID == "" || plan.ImageID == "" || len(plan.Networks) == 0 {
 		return Sandbox{}, fmt.Errorf("sandbox allocation exceeded its authorized bounds")
 	}
+	// Deliver network configuration and user data locally on cloned images.
+	plan.ConfigDrive = cfg.ImageID != ""
 	plan.Spec.Spec.Compute.Bootstrap = bootstrap
 	plan.Spec.Spec.Intent = "Canter sandbox for " + id
 	plan.Spec.Spec.M1.Prefix = "workspaces/" + workspace + "/sandboxes/" + id
@@ -778,6 +780,8 @@ func (h *HTTPServer) RequestSandboxWake(ctx context.Context, workspace, id, acco
 	if plan.Shape.VCPU != size.VCPU || plan.Shape.Memory != size.Memory || plan.Shape.GB != size.Disk || plan.Shape.ID == "" || plan.ImageID == "" || len(plan.Networks) == 0 {
 		return fmt.Errorf("sandbox allocation exceeded its authorized bounds")
 	}
+	// Deliver network configuration and user data locally on cloned images.
+	plan.ConfigDrive = cfg.ImageID != ""
 	plan.Spec.Spec.Compute.Bootstrap = bootstrap
 	plan.Spec.Spec.Intent = "Canter sandbox for " + allocation
 	plan.Spec.Spec.M1.Prefix = "workspaces/" + workspace + "/sandboxes/" + id + "/g" + strconv.Itoa(generation)
@@ -1291,8 +1295,10 @@ func (d *SandboxDispatcher) Reconcile(ctx context.Context, workspace, id string)
 		if e != nil {
 			return fail("Saved files could not be restored.", e)
 		}
+		v.Notice = reinstallSandboxPackages(ctx, client)
+	} else {
+		v.Notice = ""
 	}
-	v.Notice = reinstallSandboxPackages(ctx, client)
 	v.Phase = "ready"
 	v.Failure = ""
 	if v.AwakeSince == nil {

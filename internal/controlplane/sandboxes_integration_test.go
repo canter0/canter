@@ -387,6 +387,7 @@ func TestSandboxMissingReceiptRetry(t *testing.T) {
 			f := sandboxFixture(t)
 			f.enable(t)
 			ctx := context.Background()
+			f.h.config.Sandboxes.ImageID = "private-image"
 			v := f.create(t, "test", "free-1x1", http.StatusAccepted)
 			step := func() error { return (&SandboxDispatcher{Server: f.h}).Reconcile(ctx, f.space.ID, v.ID) }
 			read := func() Sandbox {
@@ -401,6 +402,9 @@ func TestSandboxMissingReceiptRetry(t *testing.T) {
 				t.Fatalf("retry not persisted: %v", err)
 			}
 			prior := read()
+			if !prior.Plan.ConfigDrive {
+				t.Fatal("pinned initial plan lost config drive")
+			}
 			f.engine.destroyErr = errors.New("pending deletion")
 			if err := step(); err == nil || read().Generation != 1 || f.engine.applies.Load() != 1 {
 				t.Fatal("retried before confirmed removal")
@@ -421,7 +425,8 @@ func TestSandboxMissingReceiptRetry(t *testing.T) {
 			next := read()
 			if next.Generation != 2 || next.bootRetryPending || next.Plan.Spec.Metadata.Name == prior.Plan.Spec.Metadata.Name ||
 				next.Plan.Spec.Spec.M1.Prefix == prior.Plan.Spec.Spec.M1.Prefix || next.AwakeSince != nil ||
-				next.Plan.ImageID != prior.Plan.ImageID || next.Plan.Spec.Spec.Compute.Bootstrap != prior.Plan.Spec.Spec.Compute.Bootstrap {
+				next.Plan.ImageID != prior.Plan.ImageID || next.Plan.Spec.Spec.Compute.Bootstrap != prior.Plan.Spec.Spec.Compute.Bootstrap ||
+				!next.Plan.ConfigDrive {
 				t.Fatal("replacement lost its bounds or reused provider identity")
 			}
 			if mode == "second-miss" {
@@ -494,9 +499,8 @@ func TestSandboxSleepWakeRestoresCheckpoint(t *testing.T) {
 	f := sandboxFixture(t)
 	ctx := context.Background()
 	f.enable(t)
-	v := f.ready(t, f.create(t, "dev", "free-1x1", http.StatusAccepted))
-	// Idle longer than the sleep policy forces checkpoint+destroy.
-	if _, err := f.s.pool.Exec(ctx, `UPDATE sandboxes SET awake_since=now()-interval '30 minutes' WHERE id=$1`, v.ID); err != nil {
+	v := f.create(t, "dev", "free-1x1", http.StatusAccepted)
+	if _, err := f.s.pool.Exec(ctx, `UPDATE sandboxes SET notice='stale notice' WHERE id=$1`, v.ID); err != nil {
 		t.Fatal(err)
 	}
 	d := &SandboxDispatcher{Server: f.h}
@@ -504,6 +508,22 @@ func TestSandboxSleepWakeRestoresCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, err := f.s.Sandbox(ctx, f.space.ID, v.ID)
+	if err != nil || v.Phase != "ready" || v.Plan.ConfigDrive || v.Notice != "" {
+		t.Fatalf("initial boot: phase=%s configDrive=%v notice=%q err=%v", v.Phase, v.Plan.ConfigDrive, v.Notice, err)
+	}
+	for id := range f.jobs {
+		if strings.HasPrefix(id, "canter-apt-restore-") {
+			t.Fatal("fresh boot started a package restore")
+		}
+	}
+	// Idle longer than the sleep policy forces checkpoint+destroy.
+	if _, err := f.s.pool.Exec(ctx, `UPDATE sandboxes SET awake_since=now()-interval '30 minutes' WHERE id=$1`, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Reconcile(ctx, f.space.ID, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	v, err = f.s.Sandbox(ctx, f.space.ID, v.ID)
 	if err != nil || v.Phase != "asleep" || !v.HasCheckpoint {
 		t.Fatalf("sleep: phase=%s checkpoint=%v err=%v", v.Phase, v.HasCheckpoint, err)
 	}
@@ -522,15 +542,29 @@ func TestSandboxSleepWakeRestoresCheckpoint(t *testing.T) {
 		t.Fatalf("free usage not accrued: %d %v", used, err)
 	}
 	// Wake restores the sealed archive through the fake agent.
+	f.h.config.Sandboxes.ImageID = "private-image"
 	if err := f.h.RequestSandboxWake(ctx, f.space.ID, v.ID, f.account.ID, sdk.ActorRef{Kind: "human", ID: f.account.ID}); err != nil {
 		t.Fatal(err)
+	}
+	v, err = f.s.Sandbox(ctx, f.space.ID, v.ID)
+	if err != nil || v.Phase != "waking" || !v.Plan.ConfigDrive {
+		t.Fatalf("wake plan: phase=%s configDrive=%v err=%v", v.Phase, v.Plan.ConfigDrive, err)
 	}
 	if err := d.Reconcile(ctx, f.space.ID, v.ID); err != nil {
 		t.Fatal(err)
 	}
 	v, err = f.s.Sandbox(ctx, f.space.ID, v.ID)
-	if err != nil || v.Phase != "ready" {
+	if err != nil || v.Phase != "ready" || !v.Plan.ConfigDrive {
 		t.Fatalf("wake: %#v %v", v, err)
+	}
+	var packagesRestored bool
+	for id := range f.jobs {
+		if strings.HasPrefix(id, "canter-apt-restore-") {
+			packagesRestored = true
+		}
+	}
+	if !packagesRestored {
+		t.Fatal("wake did not start package restore")
 	}
 	var restored bool
 	for _, client := range f.clients {

@@ -103,6 +103,7 @@ type SecurityPolicy struct {
 
 type ManagedServerRequest struct {
 	Name, Sandbox, OperationID, FlavorID, ImageID, NetworkID, UserData string
+	ConfigDrive                                                        bool
 }
 
 const maxEncodedUserDataBytes = 65535
@@ -552,12 +553,16 @@ func (c *Client) CreateManaged(ctx context.Context, input ManagedServerRequest) 
 		metadata["canter.operation"] = input.OperationID
 		metadata["canter.resource"] = input.Name
 	}
-	payload := map[string]any{"server": map[string]any{
+	server := map[string]any{
 		"name": input.Name, "flavorRef": input.FlavorID, "imageRef": input.ImageID,
 		"networks":  []map[string]string{{"uuid": input.NetworkID}},
 		"metadata":  metadata,
 		"user_data": base64.StdEncoding.EncodeToString([]byte(input.UserData)),
-	}}
+	}
+	if input.ConfigDrive {
+		server["config_drive"] = true
+	}
+	payload := map[string]any{"server": server}
 	var out struct {
 		Server Server `json:"server"`
 	}
