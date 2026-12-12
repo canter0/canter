@@ -64,6 +64,46 @@ set -eu
 export DEBIAN_FRONTEND=noninteractive
 `
 
+// Cloned images need a stable DHCP identity and its accompanying routes.
+const sandboxIPv4 = `canter_ipv4_ready() {
+  ip -4 -o addr show dev "$canter_nic" scope global | grep -q ' inet ' &&
+    ip -4 route show default dev "$canter_nic" | grep -q '^default '
+}
+canter_nic=$(ip -o link show | awk '/link\/ether/ {sub(/[:@].*/, "", $2); print $2}')
+case "$canter_nic" in
+  ''|*[!a-zA-Z0-9_.-]*) echo 'Expected one sandbox network interface' >&2; exit 1 ;;
+esac
+if ! canter_ipv4_ready; then
+  canter_mac=$(ip -o link show dev "$canter_nic" | awk '{for (i=1;i<NF;i++) if ($i=="link/ether") print $(i+1)}')
+  printf '%s\n' "$canter_mac" | grep -Eq '^([[:xdigit:]]{2}:){5}[[:xdigit:]]{2}$' || exit 1
+  install -d -m 755 /etc/systemd/network
+  cat > /etc/systemd/network/00-canter-sandbox.network <<CANTER_NETWORK
+[Match]
+MACAddress=$canter_mac
+
+[Network]
+DHCP=ipv4
+IPv6AcceptRA=yes
+
+[DHCPv4]
+ClientIdentifier=mac
+UseRoutes=yes
+CANTER_NETWORK
+  timeout 5 systemctl start systemd-networkd
+  timeout 5 networkctl reload
+  timeout 5 networkctl reconfigure "$canter_nic"
+  canter_wait=0
+  until canter_ipv4_ready; do
+    if [ "$canter_wait" -ge 15 ]; then
+      echo 'Sandbox IPv4 route unavailable' >&2
+      exit 1
+    fi
+    sleep 1
+    canter_wait=$((canter_wait+1))
+  done
+fi
+`
+
 const headlessInstall = `apt-get install -y --no-install-recommends python3 python-is-python3 ` + bootstrapSandboxPackages + ` openssh-server ufw ca-certificates
 `
 
@@ -121,6 +161,9 @@ func Bootstrap(config BootstrapConfig) (string, error) {
 	script.Grow(len(helper) + len(snapshot) + len(installCanterApt) + 4096)
 	write := script.WriteString
 	write(bootstrapPreamble)
+	if config.Sandbox && config.ImageVersion != "" {
+		write(sandboxIPv4)
+	}
 	if config.Desktop || config.ImageVersion == "" {
 		write("apt-get update -qq\n")
 	}
