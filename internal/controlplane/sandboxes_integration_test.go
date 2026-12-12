@@ -4381,3 +4381,22 @@ func TestSandboxRemoteSDKLogStreamContract(t *testing.T) {
 		t.Fatalf("job receipt must preserve updatedAt: %+v", job)
 	}
 }
+
+func TestSandboxTouchThrottlesWrites(t *testing.T) {
+	f := sandboxFixture(t)
+	f.enable(t)
+	v := f.ready(t, f.create(t, "touch", "free-1x1", http.StatusAccepted))
+	start := time.Now().UTC().Truncate(time.Second).Add(time.Minute)
+	for _, step := range []struct{ elapsed, want int }{{0, 0}, {10, 0}, {30, 0}, {31, 31}} {
+		f.s.now = func() time.Time { return start.Add(time.Duration(step.elapsed) * time.Second) }
+		f.s.touchSandbox(t.Context(), v.ID)
+		got, err := f.s.Sandbox(t.Context(), f.space.ID, v.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := start.Add(time.Duration(step.want) * time.Second)
+		if got.LastUsedAt == nil || !got.LastUsedAt.Equal(want) {
+			t.Fatalf("touch at +%ds: last_used_at = %v, want %v", step.elapsed, got.LastUsedAt, want)
+		}
+	}
+}
