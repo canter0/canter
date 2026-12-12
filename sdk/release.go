@@ -173,14 +173,26 @@ func (c *Client) VerifyStagedArtifact(ctx context.Context, artifact StagedArtifa
 	if artifact.Key != expectedKey {
 		return fmt.Errorf("staged artifact key is not canonical for digest %s", artifact.SHA256)
 	}
-	data, err := c.readArtifactBytes(ctx, artifact.Key, artifact.Size)
+	var sum [sha256.Size]byte
+	var size int64
+	if store, ok := c.m1.(interface {
+		ObjectSHA256(context.Context, string, int64) ([sha256.Size]byte, int64, error)
+	}); ok {
+		sum, size, err = store.ObjectSHA256(ctx, artifact.Key, artifact.Size)
+	} else {
+		var data []byte
+		data, err = c.readArtifactBytes(ctx, artifact.Key, artifact.Size)
+		if err == nil {
+			size = int64(len(data))
+			sum = sha256.Sum256(data)
+		}
+	}
 	if err != nil {
 		return fmt.Errorf("read staged artifact: %w", err)
 	}
-	if int64(len(data)) != artifact.Size {
-		return fmt.Errorf("staged artifact size mismatch: expected %d, got %d", artifact.Size, len(data))
+	if size != artifact.Size {
+		return fmt.Errorf("staged artifact size mismatch: expected %d, got %d", artifact.Size, size)
 	}
-	sum := sha256.Sum256(data)
 	if actual := hex.EncodeToString(sum[:]); actual != artifact.SHA256 {
 		return fmt.Errorf("staged artifact digest mismatch: expected %s, got %s", artifact.SHA256, actual)
 	}

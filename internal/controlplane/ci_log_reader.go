@@ -47,15 +47,37 @@ func (s *Store) canReadCILogRanges(workspace string) bool {
 }
 
 func cleanCILog(text string) string {
-	return strings.Map(func(r rune) rune {
-		if r == '\n' || r == '\t' {
-			return r
+	// Most build output is printable ASCII. Copy whole untouched spans,
+	// allocating only after a control or an invalid encoding is encountered.
+	var out strings.Builder
+	start := 0
+	for i := 0; i < len(text); {
+		c := text[i]
+		if c >= ' ' && c < 0x7f || c == '\n' || c == '\t' {
+			i++
+			continue
 		}
-		if unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
-			return '?'
+		r, size := utf8.DecodeRuneInString(text[i:])
+		invalid := r == utf8.RuneError && size == 1
+		if invalid || unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r) {
+			if start == 0 {
+				out.Grow(len(text))
+			}
+			out.WriteString(text[start:i])
+			if invalid {
+				out.WriteRune(utf8.RuneError)
+			} else {
+				out.WriteByte('?')
+			}
+			start = i + size
 		}
-		return r
-	}, text)
+		i += size
+	}
+	if start == 0 {
+		return text
+	}
+	out.WriteString(text[start:])
+	return out.String()
 }
 
 // Consecutive chunks of the same stream form one searchable run. Stream

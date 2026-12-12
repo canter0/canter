@@ -93,3 +93,56 @@ func TestReleaseArtifactRejectsOversizedEmptyAndNonRegularFiles(t *testing.T) {
 		t.Fatal("accepted a directory as a release artifact")
 	}
 }
+
+type digestArtifactStore struct {
+	*boundedArtifactStore
+	digest [sha256.Size]byte
+	size   int64
+	err    error
+	key    string
+	budget int64
+}
+
+func (s *digestArtifactStore) ObjectSHA256(_ context.Context, key string, limit int64) ([sha256.Size]byte, int64, error) {
+	s.key, s.budget = key, limit
+	return s.digest, s.size, s.err
+}
+
+func TestStagedArtifactStreamingVerification(t *testing.T) {
+	data := []byte("artifact")
+	sum := sha256.Sum256(data)
+	digest := hex.EncodeToString(sum[:])
+	key, err := ControlPlaneArtifactKey(digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int64(len(data))
+	artifact := StagedArtifact{Key: key, SHA256: digest, Size: size}
+	for _, tc := range []struct {
+		name string
+		sum  [sha256.Size]byte
+		n    int64
+		err  error
+	}{
+		{"verified", sum, size, nil},
+		{"wrong digest", sha256.Sum256([]byte("modified")), size, nil},
+		{"short", sum, size - 1, nil},
+		{"long", sum, size + 1, nil},
+		{"read failure", sum, size, context.Canceled},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &digestArtifactStore{
+				boundedArtifactStore: &boundedArtifactStore{fakeStore: newFakeStore(), data: data},
+				digest:               tc.sum, size: tc.n, err: tc.err,
+			}
+			client := &Client{m1: store}
+			err := client.VerifyStagedArtifact(context.Background(), artifact)
+			if (err == nil) != (tc.name == "verified") {
+				t.Fatalf("unexpected verification result: %v", err)
+			}
+			if store.key != key || store.budget != size || store.limit != 0 {
+				t.Fatalf("key=%q budget=%d fallback budget=%d", store.key, store.budget, store.limit)
+			}
+		})
+	}
+}

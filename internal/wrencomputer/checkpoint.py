@@ -75,6 +75,13 @@ def allowed(name,include_browser):
         if any(part in BROWSER_CACHES or part.startswith('Singleton') for part in parts[1:]):return False
     return not any(part in CACHE_NAMES for part in parts)
 
+def archive_sha256(archive):
+    # Verify the on-disk archive, without retaining it alongside the part buffer.
+    digest=hashlib.sha256()
+    with archive.open('rb') as stream:
+        for block in iter(lambda:stream.read(256<<10),b''):digest.update(block)
+    return digest.hexdigest()
+
 def create(base,request):
     include=bool(request.get('includeBrowser'))
     archive=base/'workspace.tar.gz';temporary=base/'workspace.partial'
@@ -107,7 +114,7 @@ def create(base,request):
                 if temporary.stat().st_size>MAX_COMPRESSED:raise RuntimeError('Checkpoint exceeds the 32 MiB compressed limit; running computer retained.')
     if temporary.stat().st_size>MAX_COMPRESSED:raise RuntimeError('Checkpoint exceeds the 32 MiB compressed limit; running computer retained.')
     temporary.replace(archive)
-    manifest={'format':'wren-workspace-tar-gzip-v1','includeBrowser':include,'ram':False,'processes':False,'installedSystemApps':False,'browserLoginGuaranteed':False,'rawBytes':total,'compressedBytes':archive.stat().st_size,'entries':entries,'skippedRebuildablePaths':skipped,'archiveSha256':hashlib.sha256(archive.read_bytes()).hexdigest()}
+    manifest={'format':'wren-workspace-tar-gzip-v1','includeBrowser':include,'ram':False,'processes':False,'installedSystemApps':False,'browserLoginGuaranteed':False,'rawBytes':total,'compressedBytes':archive.stat().st_size,'entries':entries,'skippedRebuildablePaths':skipped,'archiveSha256':archive_sha256(archive)}
     (base/'manifest.json').write_text(json.dumps(manifest))
     print(json.dumps({'files':len(entries),'rawBytes':total,'compressedBytes':archive.stat().st_size}))
 
@@ -125,7 +132,7 @@ def restore(base,request,verify_only=False):
                     if not chunk:break
                     target.write(chunk)
                     if target.tell()>MAX_COMPRESSED:raise RuntimeError('Restore data exceeds compressed limit.')
-    if hashlib.sha256(archive.read_bytes()).hexdigest()!=request.get('archiveSha256'):raise RuntimeError('Restore data verification failed.')
+    if archive_sha256(archive)!=request.get('archiveSha256'):raise RuntimeError('Restore data verification failed.')
     if archive.stat().st_size>MAX_COMPRESSED:raise RuntimeError('Checkpoint exceeds compressed limit.')
     total=0;count=0;expected={}
     with tarfile.open(archive,'r:gz') as source:

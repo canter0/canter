@@ -517,7 +517,15 @@ func (s *Store) OperatorEvents(ctx context.Context, id string, after int64) ([]O
 }
 func (s *Store) LatestOperatorRun(ctx context.Context, id string) (*OperatorRun, error) {
 	var r OperatorRun
-	err := s.pool.QueryRow(ctx, `SELECT id,conversation_id,status,model,failure,model_options,speaker,sender_name,COALESCE(requester_account_id,''),turn_id FROM operator_runs WHERE conversation_id=$1 ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, CASE WHEN status IN ('queued','running') THEN created_at END ASC, created_at DESC,id DESC LIMIT 1`, id).Scan(&r.ID, &r.ConversationID, &r.Status, &r.Model, &r.Failure, &r.ModelOptions, &r.Speaker, &r.SenderName, &r.RequesterAccountID, &r.TurnID)
+	// Rank just the active subset using the pending-runs index. When it is
+	// empty, the conversation/created_at index can supply the latest run.
+	// Keep both reads in the same snapshot, including the ID tiebreakers.
+	err := s.pool.QueryRow(ctx, `SELECT id,conversation_id,status,model,failure,model_options,speaker,sender_name,COALESCE(requester_account_id,''),turn_id
+		FROM operator_runs WHERE id=COALESCE(
+			(SELECT id FROM operator_runs WHERE conversation_id=$1 AND status IN ('queued','running')
+			 ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END, created_at ASC, id DESC LIMIT 1),
+			(SELECT id FROM operator_runs WHERE conversation_id=$1 ORDER BY created_at DESC, id DESC LIMIT 1)
+		)`, id).Scan(&r.ID, &r.ConversationID, &r.Status, &r.Model, &r.Failure, &r.ModelOptions, &r.Speaker, &r.SenderName, &r.RequesterAccountID, &r.TurnID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

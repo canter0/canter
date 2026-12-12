@@ -4,9 +4,10 @@ package fileinput
 
 import (
 	"fmt"
-	"io"
 	"math"
 	"os"
+
+	"github.com/canter0/canter/internal/boundedio"
 )
 
 // ReadRegular follows symlinks to regular files, as ordinary selected input
@@ -48,14 +49,11 @@ func readRegular(path string, limit int64, noFollow bool) ([]byte, error) {
 	if err := validate(info, path, limit); err != nil {
 		return nil, err
 	}
-	data, err := io.ReadAll(io.LimitReader(file, limit+1))
-	if err != nil {
-		return nil, err
-	}
-	if int64(len(data)) > limit {
+	data, err := boundedio.ReadAll(file, info.Size(), limit)
+	if err == boundedio.ErrTooLarge {
 		return nil, fmt.Errorf("%s exceeds the %d-byte input limit", path, limit)
 	}
-	return data, nil
+	return data, err
 }
 
 func validate(info os.FileInfo, path string, limit int64) error {

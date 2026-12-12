@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/canter0/canter/internal/artifactpath"
 	"github.com/canter0/canter/internal/computeclass"
 	"github.com/canter0/canter/sdk"
 	"github.com/jackc/pgx/v5"
@@ -144,7 +145,7 @@ func validateApplicationArtifact(data []byte) ([]DeploymentArtifactEntry, error)
 	var expandedPayload int64
 	var entries []DeploymentArtifactEntry
 	totalEntries := 0
-	seen := make(map[string]byte)
+	var paths artifactpath.Index
 	for {
 		header, nextErr := reader.Next()
 		if errors.Is(nextErr, io.EOF) {
@@ -168,20 +169,8 @@ func validateApplicationArtifact(data []byte) ([]DeploymentArtifactEntry, error)
 		if clean != canonicalName || clean == "." || clean == ".." || path.IsAbs(header.Name) || strings.HasPrefix(clean, "../") {
 			return nil, fmt.Errorf("artifact contains unsafe path %q", header.Name)
 		}
-		if _, duplicate := seen[clean]; duplicate {
-			return nil, fmt.Errorf("artifact contains duplicate path %q", clean)
-		}
-		for ancestor := path.Dir(clean); ancestor != "." && ancestor != "/"; ancestor = path.Dir(ancestor) {
-			if seen[ancestor] == tar.TypeReg {
-				return nil, fmt.Errorf("artifact path %q descends from regular file %q", clean, ancestor)
-			}
-		}
-		if header.Typeflag == tar.TypeReg {
-			for existing := range seen {
-				if strings.HasPrefix(existing, clean+"/") {
-					return nil, fmt.Errorf("artifact regular file %q conflicts with child path %q", clean, existing)
-				}
-			}
+		if err := paths.Add(clean, header.Typeflag); err != nil {
+			return nil, err
 		}
 		metadataBytes := len(header.Uname) + len(header.Gname) + len(header.Linkname)
 		if len(header.PAXRecords) > 32 || len(header.Xattrs) > 32 {
@@ -213,7 +202,6 @@ func validateApplicationArtifact(data []byte) ([]DeploymentArtifactEntry, error)
 		default:
 			return nil, fmt.Errorf("artifact contains unsupported entry %q", header.Name)
 		}
-		seen[clean] = header.Typeflag
 	}
 	// tar.Reader stops at the end-of-archive blocks. Drain the gzip stream so
 	// its checksum and size trailer are checked, and reject concatenated members

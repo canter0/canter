@@ -2,6 +2,7 @@ package m1
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"io"
 	"net/http"
@@ -161,5 +162,31 @@ func TestBoundedErrorTransportLeavesSuccessfulBodiesUntouched(t *testing.T) {
 	data, err := io.ReadAll(response.Body)
 	if err != nil || len(data) != maxErrorResponseBytes+1 {
 		t.Fatalf("successful body was altered: read=%d err=%v", len(data), err)
+	}
+}
+
+func TestObjectSHA256ReadsBoundedBody(t *testing.T) {
+	for _, tc := range []struct {
+		name                     string
+		advertised, actual, read int
+		wantErr                  bool
+	}{
+		{"known", 32, 32, 32, false},
+		{"chunked", -1, 32, 32, false},
+		{"short", -1, 16, 16, false},
+		{"chunked overflow", -1, 128, 33, true},
+		{"advertised overflow", 33, 33, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			payload := strings.Repeat("a", tc.actual)
+			body := &trackedObjectBody{Reader: strings.NewReader(payload)}
+			sum, n, err := objectTestClient(body, int64(tc.advertised)).ObjectSHA256(t.Context(), "fixture", 32)
+			if (err != nil) != tc.wantErr || body.read != tc.read || !body.closed {
+				t.Fatalf("read=%d closed=%v error=%v", body.read, body.closed, err)
+			}
+			if err == nil && (n != int64(tc.actual) || sum != sha256.Sum256([]byte(payload))) {
+				t.Fatalf("wrong digest or count: %x %d", sum, n)
+			}
+		})
 	}
 }

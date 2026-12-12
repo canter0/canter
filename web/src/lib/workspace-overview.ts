@@ -5,7 +5,7 @@ import { usePathname } from "next/navigation";
 import { canterFetch, CanterAPIError, type Me, type AccountProfile } from "./canter-api";
 import { expiredSessionDestination } from "./auth";
 import { openSelectedWorkspace } from "./workspace-selection";
-import { requiredWorkspaceResources, workspaceResources, workspaceResourcePath, type WorkspaceBootstrap, type WorkspaceOverview as Overview, type WorkspaceResource } from "./workspace-data";
+import { requiredWorkspaceResources, sameWorkspaceValue, workspaceResources, workspaceResourcePath, type WorkspaceBootstrap, type WorkspaceOverview as Overview, type WorkspaceResource } from "./workspace-data";
 
 type ResourceState = { loaded: boolean; error: string };
 
@@ -35,8 +35,14 @@ export function useWorkspaceOverview(initial: WorkspaceBootstrap) {
       try {
         const result = await canterFetch<Partial<Overview>>(workspaceResourcePath(workspaceId, resource), options);
         if (controller.signal.aborted) return;
-        setData(current => ({ ...current, [resource]: result[resource] ?? [], ...(resource === "conversations" && result.agent ? { agent: result.agent } : {}) }));
-        setResources(current => ({ ...current, [resource]: { loaded: true, error: "" } }));
+        const values = result[resource] ?? [];
+        const agent = resource === "conversations" ? result.agent : undefined;
+        setData(current => {
+          if (sameWorkspaceValue(current[resource], values) && (!agent || sameWorkspaceValue(current.agent, agent))) return current;
+          return { ...current, [resource]: values, ...(agent ? { agent } : {}) };
+        });
+        setResources(current => current[resource].loaded && !current[resource].error
+          ? current : { ...current, [resource]: { loaded: true, error: "" } });
       } catch (cause) {
         if (!controller.signal.aborted) {
           handleAuth(cause);

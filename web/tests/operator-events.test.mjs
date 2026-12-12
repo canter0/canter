@@ -14,3 +14,28 @@ test('merges a sorted history with out-of-order replays and batch collisions', (
   assert.equal(actual[0], old[0]);
   assert.equal(mergeOperatorEvents(actual, []), actual);
 });
+
+test('transcript indexes keep run boundaries, source order, object identity and first answers', async () => {
+  const { groupRunEvents, firstRunAnswers } = await import('../src/lib/operator-events.ts');
+  const events = [event(1), { ...event(2), runId: 'a' }, { ...event(3), runId: 'b' }, { ...event(4), runId: 'a' }];
+  const messages = [{ role: 'user', runId: 'a' }, { role: 'assistant', runId: 'a', id: 'first' }, { role: 'assistant', runId: 'a', id: 'replayed' }];
+  const grouped = groupRunEvents(events);
+  assert.deepEqual([...grouped.keys()], ['a', 'b']);
+  assert.deepEqual(grouped.get('a'), [events[1], events[3]]);
+  assert.equal(grouped.get('b')[0], events[2]);
+  assert.equal(firstRunAnswers(messages).get('a'), messages[1]);
+  assert.equal(firstRunAnswers(messages).has('b'), false);
+});
+
+test('unchanged workspace polls can be skipped without hiding nested changes or reordering', async () => {
+  const { sameWorkspaceValue } = await import('../src/lib/workspace-data.ts');
+  const data = [{ id: 'one', values: [0, false, null, { state: 'active' }] }, { id: 'two' }];
+  assert.equal(sameWorkspaceValue(data, structuredClone(data)), true);
+  const changed = structuredClone(data);
+  changed[0].values[3].state = 'expired';
+  assert.equal(sameWorkspaceValue(data, changed), false);
+  assert.equal(sameWorkspaceValue(data, [...data].reverse()), false);
+  assert.equal(sameWorkspaceValue([], {}), false);
+  assert.equal(sameWorkspaceValue({ a: null }, { b: null }), false);
+  assert.equal(sameWorkspaceValue({ agent: true }, { agent: false }), false);
+});

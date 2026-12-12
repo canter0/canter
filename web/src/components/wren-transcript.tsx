@@ -1,5 +1,6 @@
 "use client";
-import { Fragment, type ReactNode } from "react";
+import { groupRunEvents } from "@/lib/operator-events";
+import { Fragment, useMemo, type ReactNode } from "react";
 import type { Conversation, ConversationDetail, OperatorEvent, OperatorMessage, OperatorSurface } from "@/lib/operator-api";
 import type { Wren } from "@/lib/wrens";
 import { OperatorTurn } from "./operator-turn";
@@ -16,6 +17,7 @@ export function WrenTranscript({ detail, events, wren, onSelect, conversations, 
   inlineForRun?: (runID: string) => ReactNode;
   onReply?: (message: OperatorMessage) => void;
 }) {
+  const eventsByRun = useMemo(() => groupRunEvents(events), [events]);
   const active = detail.run && ["queued", "running"].includes(detail.run.status) ? detail.run : null;
   const answered = new Set(detail.messages.filter(message => message.role === "assistant").map(message => message.runId));
   const lastPrompt = new Map(detail.messages.filter(message => message.role === "user").map(message => [message.runId, message.id]));
@@ -24,7 +26,7 @@ export function WrenTranscript({ detail, events, wren, onSelect, conversations, 
     {date ? <time dateTime={date}>{new Date(date).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</time> : null}
   </div> : undefined;
   return <>{detail.messages.map(message => {
-    const runEvents = events.filter(event => event.runId === message.runId);
+    const runEvents = eventsByRun.get(message.runId) ?? [];
     // An interrupted run can have useful files and completed actions without a
     // final assistant message. Keep that work beside its original prompt even
     // after the person sends a follow-up; never attach it to a different run.
@@ -45,6 +47,6 @@ export function WrenTranscript({ detail, events, wren, onSelect, conversations, 
     </Fragment>;
   })}{active && !answered.has(active.id) ? <OperatorTurn resultEvents={events}
     message={{ id: active.id, runId: active.id, role: "assistant", content: "", createdAt: "" }} hidePrompt
-    speaker={speaker()} events={events.filter(event => event.runId === active.id)} running
+    speaker={speaker()} events={eventsByRun.get(active.id) ?? []} running
     onSelect={onSelect} conversations={conversations}/> : null}</>;
 }

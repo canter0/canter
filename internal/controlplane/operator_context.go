@@ -250,23 +250,21 @@ func operatorRecentContext(history []OperatorMessage, run OperatorRun) []modelMe
 // it avoids a tokenizer/model dependency and an additional summarization model.
 func operatorBoundContext(messages []modelMessage, runID string) ([]modelMessage, error) {
 	out := append([]modelMessage(nil), messages...)
-	latestUser := -1
+	latestUser, total := -1, 0
 	for i := range out {
-		if out[i].Role == "user" {
+		m := &out[i]
+		if m.Role == "user" {
 			latestUser = i
 		}
-	}
-	size := func() int {
-		total := 0
-		for _, m := range out {
-			total += len(m.Content) + len(m.ReasoningDetails)
-			for _, call := range m.ToolCalls {
-				total += len(call.Function.Arguments) + len(call.Function.Name)
-			}
+		total += len(m.Content) + len(m.ReasoningDetails)
+		for _, call := range m.ToolCalls {
+			total += len(call.Function.Arguments) + len(call.Function.Name)
 		}
-		return total
 	}
-	for i := 1; i < len(out)-2 && size() > operatorContextBytes; i++ {
+	// Only content and reasoning can change during masking. Charge tool
+	// calls once and replace exactly the two affected lengths at each step.
+	for i := 1; i < len(out)-2 && total > operatorContextBytes; i++ {
+		total -= len(out[i].Content) + len(out[i].ReasoningDetails)
 		if out[i].Role == "tool" && len(out[i].Content) > 512 {
 			raw, _ := json.Marshal(map[string]string{"resultFile": operatorResultPath(runID, out[i].ToolCallID), "next": "Earlier observation omitted; use canter_read_result to recover the original evidence."})
 			out[i].Content = string(raw)
@@ -274,8 +272,9 @@ func operatorBoundContext(messages []modelMessage, runID string) ([]modelMessage
 			out[i].Content = operatorExcerpt(out[i].Content, 1024) + "\n[Earlier text shortened; search history to recover its source.]"
 		}
 		out[i].ReasoningDetails = nil
+		total += len(out[i].Content)
 	}
-	if size() > operatorContextBytes {
+	if total > operatorContextBytes {
 		return nil, fmt.Errorf("this step exceeds the agent's context budget; completed work is saved, continue with a smaller step")
 	}
 	return out, nil

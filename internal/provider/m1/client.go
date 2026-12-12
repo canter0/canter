@@ -3,6 +3,7 @@ package m1
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"net/url"
 	"os"
 	"time"
+
+	"github.com/canter0/canter/internal/boundedio"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -201,28 +204,58 @@ func (c *Client) GetBytesVersion(ctx context.Context, key string) ([]byte, strin
 // GetBytesLimited applies the caller's resource budget before retaining an
 // object. Oversized objects never return a truncated successful result.
 func (c *Client) GetBytesLimited(ctx context.Context, key string, limit int64) ([]byte, error) {
-	if limit < 1 || limit > maxObjectBytes {
-		return nil, fmt.Errorf("object limit must be between 1 and %d bytes", maxObjectBytes)
-	}
 	b, _, err := c.getBytesVersion(ctx, key, limit)
 	return b, err
 }
 
-func (c *Client) getBytesVersion(ctx context.Context, key string, limit int64) ([]byte, string, error) {
+func (c *Client) openLimited(ctx context.Context, key string, limit int64) (*s3.GetObjectOutput, error) {
+	if limit < 1 || limit > maxObjectBytes {
+		return nil, fmt.Errorf("object limit must be between 1 and %d bytes", maxObjectBytes)
+	}
 	out, err := c.s3.GetObject(ctx, &s3.GetObjectInput{Bucket: &c.bucket, Key: &key})
+	if err != nil {
+		return nil, err
+	}
+	if out.ContentLength != nil && *out.ContentLength > limit {
+		out.Body.Close()
+		return nil, fmt.Errorf("object exceeds %d bytes", limit)
+	}
+	return out, nil
+}
+
+// ObjectSHA256 hashes the bytes returned by storage, never the object's
+// metadata. Read one extra byte to detect overflow even for chunked bodies.
+func (c *Client) ObjectSHA256(ctx context.Context, key string, limit int64) ([sha256.Size]byte, int64, error) {
+	var sum [sha256.Size]byte
+	out, err := c.openLimited(ctx, key, limit)
+	if err != nil {
+		return sum, 0, err
+	}
+	defer out.Body.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(out.Body, limit+1))
+	if err != nil {
+		return sum, 0, err
+	}
+	if n > limit {
+		return sum, 0, fmt.Errorf("object exceeds %d bytes", limit)
+	}
+	h.Sum(sum[:0])
+	return sum, n, nil
+}
+
+func (c *Client) getBytesVersion(ctx context.Context, key string, limit int64) ([]byte, string, error) {
+	out, err := c.openLimited(ctx, key, limit)
 	if err != nil {
 		return nil, "", err
 	}
 	defer out.Body.Close()
-	if out.ContentLength != nil && *out.ContentLength > limit {
+	b, err := boundedio.ReadAll(out.Body, aws.ToInt64(out.ContentLength), limit)
+	if err == boundedio.ErrTooLarge {
 		return nil, "", fmt.Errorf("object exceeds %d bytes", limit)
 	}
-	b, err := io.ReadAll(io.LimitReader(out.Body, limit+1))
 	if err != nil {
 		return nil, "", err
-	}
-	if int64(len(b)) > limit {
-		return nil, "", fmt.Errorf("object exceeds %d bytes", limit)
 	}
 	return b, aws.ToString(out.ETag), nil
 }

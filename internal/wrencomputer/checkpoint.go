@@ -143,6 +143,14 @@ func (c *Client) CreateCheckpoint(ctx context.Context, id string, includeBrowser
 		if chunk.Size > CheckpointMaxCompressed || len(data)+len(chunk.Data) > CheckpointMaxCompressed {
 			return nil, manifest, fmt.Errorf("checkpoint exceeds compressed size limit")
 		}
+		if offset == 0 && chunk.EOF {
+			// ReadFile owns this decoded chunk. Reuse it for a one-part archive.
+			data = chunk.Data
+			break
+		}
+		if offset == 0 && chunk.Size > 0 && chunk.Size == manifest.CompressedBytes {
+			data = make([]byte, 0, chunk.Size)
+		}
 		data = append(data, chunk.Data...)
 		if chunk.EOF {
 			break

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useState } from "react";
 import { CanterAPIError, canterFetch } from "@/lib/canter-api";
 import { formatBytes } from "@/lib/sandboxes";
 import { sandboxLogBytes } from "@/lib/sandbox-client";
@@ -59,6 +59,7 @@ export function SandboxJobHistory({ base, workspaceId, sandboxId, owner, selecte
     return () => { controller.abort(); window.clearInterval(interval); };
   }, [loadList, refresh]);
 
+  const currentOutput = useEffectEvent(() => loaded);
   const selectedSummary = history?.jobs.find(item => item.jobId === selected);
   const selectedBytes = selectedSummary?.retainedBytes;
   const selectedState = selectedSummary?.outputState;
@@ -67,15 +68,44 @@ export function SandboxJobHistory({ base, workspaceId, sandboxId, owner, selecte
     if (!selected) return;
     const controller = new AbortController();
     const signal = controller.signal;
+    let reading = false;
+    let confirmed: Job | undefined;
     async function read() {
+      if (reading || signal.aborted) return;
+      reading = true;
       const endpoint = `${base}/history/${encodeURIComponent(selected)}`;
       try {
+        // A completed job's chunks are immutable until expiry. Revalidate
+        // visibility and metadata at EOF instead of decrypting and downloading
+        // every chunk again. Never reuse a result across selections or retries.
+        const previous = currentOutput();
+        if (confirmed && previous?.job === confirmed && confirmed.outputState === "complete" && confirmed.retainedBytes > 0) {
+          const probe = await canterFetch<Output>(`${endpoint}?offset=${confirmed.retainedBytes}`, { signal });
+          if (signal.aborted) return;
+          const next = probe.job;
+          if (next.jobId === confirmed.jobId && next.generation === confirmed.generation &&
+              next.startedAt === confirmed.startedAt && next.outputState === "complete" &&
+              next.retainedBytes === confirmed.retainedBytes && probe.nextOffset === next.retainedBytes && !probe.dataBase64) {
+            confirmed = next;
+            setLoaded(current => current === previous ? { job: next, text: previous.text } : current);
+            setOutputError("");
+            return;
+          }
+          confirmed = undefined;
+          if (!next.retainedBytes) {
+            setLoaded({ job: next, text: "" });
+            setOutputError("");
+            return;
+          }
+        }
         const first = await canterFetch<Output>(endpoint, { signal });
+        if (signal.aborted) return;
         const limit = first.job.retainedBytes;
         const decoder = new TextDecoder();
         let text = decoder.decode(sandboxLogBytes(first.dataBase64), { stream: true });
         for (let offset = first.nextOffset; offset < limit;) {
           const chunk = await canterFetch<Output>(`${endpoint}?offset=${offset}`, { signal });
+          if (signal.aborted) return;
           if (chunk.nextOffset <= offset || chunk.job.outputState === "expired") {
             setLoaded({ job: chunk.job, text: "" });
             return;
@@ -84,14 +114,16 @@ export function SandboxJobHistory({ base, workspaceId, sandboxId, owner, selecte
           offset = chunk.nextOffset;
         }
         if (!signal.aborted) {
+          confirmed = first.job;
           setLoaded({ job: first.job, text: text + decoder.decode() });
           setOutputError("");
         }
       } catch (cause) {
         if (signal.aborted) return;
+        confirmed = undefined;
         if (isDenied(cause)) setLoaded(null);
         setOutputError(message(cause));
-      }
+      } finally { reading = false; }
     }
     void read();
     const interval = window.setInterval(() => { if (!document.hidden) void read(); }, 12000);

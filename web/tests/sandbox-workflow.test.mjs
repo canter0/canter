@@ -386,3 +386,38 @@ test("frozen retry body carries environment", () => {
   const body = JSON.stringify({ name: "x", size: "free-1x1", environment: env });
   assert.deepEqual(JSON.parse(body).environment, { setupCommand: "echo hi" });
 });
+
+test("fragmented job streams handle split CRLF, comments and multiple complete frames", async t => {
+  const raw = new TextEncoder().encode(": hello\r\n\r\n" +
+    frame("output", JSON.stringify({ dataBase64: btoa("a".repeat(32768)), nextOffset: 32768 })).replaceAll("\n","\r\n") +
+    frame("output", JSON.stringify({ dataBase64: btoa("b"), nextOffset: 32769 })) +
+    frame("status", JSON.stringify({ status: "completed", exitCode: 0 })));
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  globalThis.fetch = async () => new Response(new ReadableStream({
+    start(c) {
+      for (let i = 0; i < raw.length - 150; i += 3) c.enqueue(raw.subarray(i, i + 3));
+      c.enqueue(raw.subarray(Math.ceil((raw.length - 150) / 3) * 3));
+      c.close();
+    },
+  }));
+  const state = await new Promise((resolve, reject) => {
+    client.followJob("/w/s", "job", value => {
+      if (value.error) reject(new Error(value.error));
+      if (value.status === "completed") resolve(value);
+    });
+  });
+  assert.equal(state.text, "a".repeat(32768) + "b");
+  assert.equal(state.offset, 32769);
+});
+
+test("oversized partial and single-read log frames fail before accepting output", async t => {
+  const original = globalThis.fetch;
+  t.after(() => { globalThis.fetch = original; });
+  for (const suffix of ["", "\n\n"]) {
+    globalThis.fetch = async () => sse("data: " + "x".repeat(1 << 20) + suffix);
+    const value = await new Promise(resolve => client.followJob("/w/s", "job", state => { if (state.error) resolve(state); }));
+    assert.equal(value.error, "Oversized log stream frame.");
+    assert.equal(value.offset, 0);
+  }
+});

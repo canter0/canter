@@ -6,6 +6,8 @@ export function sandboxAPIURL(path: string) {
 }
 
 export function sandboxLogBytes(value: string) {
+  const bytesType = Uint8Array as Uint8ArrayConstructor & { fromBase64?: (source: string) => Uint8Array };
+  if (bytesType.fromBase64) return bytesType.fromBase64(value);
   const binary = atob(value), bytes = new Uint8Array(binary.length);
   for (let i = 0; i < bytes.length; i++) bytes[i] = binary.charCodeAt(i);
   return bytes;
@@ -24,6 +26,35 @@ const RENDER_BUDGET = 1 << 20; // keep at most the last 1MiB of rendered log tex
 const MAX_ATTEMPTS = 5;
 
 class SandboxProtocolError extends Error {}
+
+// Scan only incoming characters. A partial base64 line can span thousands
+// of network reads. Normalize CRLF at the completed line, even when split.
+function eventBlocks() {
+  let line = "", block = "";
+  const limit = 1 << 20;
+  return (fragment: string) => {
+    const ready: string[] = [];
+    let start = 0;
+    for (;;) {
+      const end = fragment.indexOf("\n", start);
+      if (end < 0) break;
+      line += fragment.slice(start, end);
+      if (line.endsWith("\r")) line = line.slice(0, -1);
+      if (!line) {
+        if (block) ready.push(block);
+        block = "";
+      } else {
+        block += line + "\n";
+        if (block.length > limit) throw new SandboxProtocolError("Oversized log stream frame.");
+      }
+      line = "";
+      start = end + 1;
+    }
+    line += fragment.slice(start);
+    if (block.length + line.length > limit) throw new SandboxProtocolError("Oversized log stream frame.");
+    return ready;
+  };
+}
 
 function delay(ms: number, signal: AbortSignal) {
   return new Promise<void>(resolve => {
@@ -120,17 +151,12 @@ export function followJob(baseURL: string, jobId: string, onUpdate: FollowUpdate
         }
         const reader = response.body.getReader();
         const outer = new TextDecoder(); // partial SSE frames are not resumed
-        let buffer = "";
+        const blocks = eventBlocks();
         try {
           while (alive) {
             const chunk = await reader.read();
             if (chunk.done) break;
-            buffer += outer.decode(chunk.value, { stream: true });
-            buffer = buffer.replace(/\r\n/g, "\n");
-            const blocks = buffer.split("\n\n");
-            buffer = blocks.pop() ?? "";
-            if (buffer.length > 1 << 20) throw new SandboxProtocolError("Oversized log stream frame.");
-            for (const block of blocks) {
+            for (const block of blocks(outer.decode(chunk.value, { stream: true }))) {
               let event = "", data = "";
               for (const line of block.split("\n")) {
                 if (line.startsWith(":")) keepalive = true;

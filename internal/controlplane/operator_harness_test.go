@@ -544,3 +544,29 @@ func TestOperatorSandboxScreenshotObservation(t *testing.T) {
 		t.Fatalf("capture: %+v", capture)
 	}
 }
+
+func TestOperatorBoundContextCountsMaskedContentAndToolCalls(t *testing.T) {
+	call := operatorTestCall("tool", "{}")
+	messages := []modelMessage{
+		{Role: "system", Content: "start"},
+		{Role: "assistant", Content: "abcd", ReasoningDetails: json.RawMessage(`[123]`), ToolCalls: []modelToolCall{call}},
+		{Role: "assistant", Content: "second", ReasoningDetails: json.RawMessage(`[456]`)},
+		{Role: "user", Content: "latest"},
+		{Role: "assistant"},
+	}
+	// Exactly five bytes over budget. The first removal alone should suffice.
+	messages[4].Content = strings.Repeat("x", operatorContextBytes-5-4-6-6-5-6)
+	out, err := operatorBoundContext(messages, "run")
+	if err != nil || out[1].ReasoningDetails != nil || string(out[2].ReasoningDetails) != "[456]" || string(messages[1].ReasoningDetails) != "[123]" {
+		t.Fatalf("incorrect cutoff or mutated checkpoint: %v", err)
+	}
+	messages[4].Content += "x"
+	out, err = operatorBoundContext(messages, "run")
+	if err != nil || out[2].ReasoningDetails != nil {
+		t.Fatalf("missed second reduction: %v", err)
+	}
+	messages[4].Content += "xxxxx"
+	if _, err = operatorBoundContext(messages, "run"); err == nil {
+		t.Fatal("accepted oversized protected context")
+	}
+}

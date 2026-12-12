@@ -27,6 +27,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/canter0/canter/internal/artifactpath"
 	"github.com/canter0/canter/internal/nodeclient"
 	"github.com/canter0/canter/internal/runtime/driver"
 	"github.com/canter0/canter/sdk"
@@ -524,7 +525,7 @@ func extractTarGz(artifact []byte, destination string) error {
 	gz.Multistream(false)
 	expanded := &io.LimitedReader{R: gz, N: maxNodeArtifactBytes + 1}
 	tr := tar.NewReader(expanded)
-	seen := make(map[string]byte)
+	var paths artifactpath.Index
 	entries := 0
 	var expandedPayload int64
 	for {
@@ -561,20 +562,8 @@ func extractTarGz(artifact []byte, destination string) error {
 		if clean != canonicalName || clean == "." || clean == ".." || path.IsAbs(header.Name) || strings.HasPrefix(clean, "../") {
 			return fmt.Errorf("unsafe artifact path %q", header.Name)
 		}
-		if _, duplicate := seen[clean]; duplicate {
-			return fmt.Errorf("artifact contains duplicate path %q", clean)
-		}
-		for ancestor := path.Dir(clean); ancestor != "." && ancestor != "/"; ancestor = path.Dir(ancestor) {
-			if seen[ancestor] == tar.TypeReg {
-				return fmt.Errorf("artifact path %q descends from regular file %q", clean, ancestor)
-			}
-		}
-		if header.Typeflag == tar.TypeReg {
-			for existing := range seen {
-				if strings.HasPrefix(existing, clean+"/") {
-					return fmt.Errorf("artifact regular file %q conflicts with child path %q", clean, existing)
-				}
-			}
+		if err := paths.Add(clean, header.Typeflag); err != nil {
+			return err
 		}
 		metadataBytes := len(header.Uname) + len(header.Gname) + len(header.Linkname)
 		if len(header.PAXRecords) > 32 || len(header.Xattrs) > 32 {
@@ -622,7 +611,6 @@ func extractTarGz(artifact []byte, destination string) error {
 		default:
 			return fmt.Errorf("unsupported artifact entry %q", header.Name)
 		}
-		seen[clean] = header.Typeflag
 	}
 }
 

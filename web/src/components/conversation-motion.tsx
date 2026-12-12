@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { TextMorph } from "torph/react";
@@ -93,7 +93,9 @@ function revealWords() {
 }
 const REVEAL_PLUGINS = [revealWords];
 
-export function ResponseText({ text, streaming = false }: { text: unknown; streaming?: boolean }) {
+// Parent input, activity and polling updates must not reparse completed
+// Markdown. State changes during a reveal still render every animation step.
+export const ResponseText = memo(function ResponseText({ text, streaming = false }: { text: unknown; streaming?: boolean }) {
   const content = typeof text === "string" ? text : "";
   const [visible, setVisible] = useState(streaming ? "" : content);
   const [revealing, setRevealing] = useState(streaming);
@@ -173,4 +175,4 @@ export function ResponseText({ text, streaming = false }: { text: unknown; strea
   return <div ref={root} className={chat.markdown} data-streaming={streaming}>
     <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={revealing ? REVEAL_PLUGINS : undefined} skipHtml disallowedElements={["img", "hr"]} components={{ table: ({ children }) => <table tabIndex={0} aria-label="Scrollable table">{children}</table>, a: ({ href, children }) => <a href={href} target="_blank" rel="noopener noreferrer">{children}</a> }}>{visible}</Markdown>
   </div>;
-}
+});
