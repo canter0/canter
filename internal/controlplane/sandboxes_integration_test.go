@@ -32,6 +32,7 @@ import (
 type sandboxFakeEngine struct {
 	checkpointTestEngine
 	destroyErr  error
+	applyErr    error
 	applies     atomic.Int64
 	lastRequest sdk.VPSRequest
 	destroyed   map[string]bool
@@ -44,6 +45,9 @@ func (e *sandboxFakeEngine) PlanVPS(ctx context.Context, workspace, id string, r
 
 func (e *sandboxFakeEngine) ApplyVPS(ctx context.Context, plan sdk.VPSPlan) (sdk.State, error) {
 	e.applies.Add(1)
+	if e.applyErr != nil {
+		return sdk.State{}, e.applyErr
+	}
 	if e.destroyed[plan.Spec.Metadata.Name] {
 		return sdk.State{}, fmt.Errorf("Recovery cannot recreate a destroyed server")
 	}
@@ -375,6 +379,115 @@ func TestSandboxPaidRequiresBillingAndMeters(t *testing.T) {
 	if plans, err = f.s.SandboxPlans(ctx, f.space.ID); err != nil || len(plans) != 0 {
 		t.Fatalf("asleep paid sandbox still metered: %d %v", len(plans), err)
 	}
+}
+
+func TestSandboxMissingReceiptRetry(t *testing.T) {
+	for _, mode := range []string{"ready", "second-miss", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			f := sandboxFixture(t)
+			f.enable(t)
+			ctx := context.Background()
+			v := f.create(t, "test", "free-1x1", http.StatusAccepted)
+			step := func() error { return (&SandboxDispatcher{Server: f.h}).Reconcile(ctx, f.space.ID, v.ID) }
+			read := func() Sandbox {
+				current, err := f.s.Sandbox(ctx, f.space.ID, v.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return current
+			}
+			f.engine.applyErr = fmt.Errorf("wait: %w", sdk.ErrBootProofExpired)
+			if err := step(); err != nil || !read().bootRetryPending {
+				t.Fatalf("retry not persisted: %v", err)
+			}
+			prior := read()
+			f.engine.destroyErr = errors.New("pending deletion")
+			if err := step(); err == nil || read().Generation != 1 || f.engine.applies.Load() != 1 {
+				t.Fatal("retried before confirmed removal")
+			}
+			f.engine.destroyErr = nil
+			if mode == "cancel" {
+				if err := f.h.RequestSandboxDelete(ctx, f.space.ID, v.ID, sdk.ActorRef{Kind: "human", ID: f.account.ID}); err != nil {
+					t.Fatal(err)
+				}
+				if err := step(); err != nil || read().Phase != "deleted" || f.engine.applies.Load() != 1 {
+					t.Fatalf("deletion lost: %v", err)
+				}
+				return
+			}
+			if err := step(); err != nil {
+				t.Fatal(err)
+			}
+			next := read()
+			if next.Generation != 2 || next.bootRetryPending || next.Plan.Spec.Metadata.Name == prior.Plan.Spec.Metadata.Name ||
+				next.Plan.Spec.Spec.M1.Prefix == prior.Plan.Spec.Spec.M1.Prefix || next.AwakeSince != nil ||
+				next.Plan.ImageID != prior.Plan.ImageID || next.Plan.Spec.Spec.Compute.Bootstrap != prior.Plan.Spec.Spec.Compute.Bootstrap {
+				t.Fatal("replacement lost its bounds or reused provider identity")
+			}
+			if mode == "second-miss" {
+				if err := step(); err == nil || read().Phase != "deleting" || read().bootRetryPending {
+					t.Fatal("retry was not bounded")
+				}
+				return
+			}
+			f.engine.applyErr = nil
+			if err := step(); err != nil || read().Phase != "ready" || read().AwakeSince == nil || f.engine.applies.Load() != 2 {
+				t.Fatalf("replacement failed: %v", err)
+			}
+		})
+	}
+}
+
+func TestSandboxFreeClockStartsWhenReady(t *testing.T) {
+	f := sandboxFixture(t)
+	f.enable(t)
+	ctx := context.Background()
+	d := &SandboxDispatcher{Server: f.h}
+	now := time.Date(2026, 1, 12, 12, 0, 0, 0, time.UTC)
+	f.s.now = func() time.Time { return now }
+	actor := sdk.ActorRef{Kind: "human", ID: f.account.ID}
+	usage := func(want int64) {
+		t.Helper()
+		got, err := f.s.SandboxFreeUsage(ctx, f.s.pool, f.space.ID, now)
+		if err != nil || got != want {
+			t.Fatalf("used %d seconds, want %d: %v", got, want, err)
+		}
+	}
+	failed := f.create(t, "first", "free-1x1", http.StatusAccepted)
+	now = now.Add(10 * time.Minute)
+	usage(0)
+	f.engine.failApply = true
+	if err := d.Reconcile(ctx, f.space.ID, failed.ID); err == nil {
+		t.Fatal("expected provider error")
+	}
+	f.engine.failApply = false
+	if err := d.Reconcile(ctx, f.space.ID, failed.ID); err != nil {
+		t.Fatal(err)
+	}
+	usage(0)
+	v := f.create(t, "second", "free-1x1", http.StatusAccepted)
+	now = now.Add(4 * time.Minute)
+	if err := d.Reconcile(ctx, f.space.ID, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	usage(60)
+	if err := f.h.RequestSandboxSleep(ctx, f.space.ID, v.ID, actor); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.Reconcile(ctx, f.space.ID, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.h.RequestSandboxWake(ctx, f.space.ID, v.ID, f.account.ID, actor); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(8 * time.Minute)
+	usage(60)
+	if err := d.Reconcile(ctx, f.space.ID, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	now = now.Add(time.Minute)
+	usage(120)
 }
 
 func TestSandboxSleepWakeRestoresCheckpoint(t *testing.T) {

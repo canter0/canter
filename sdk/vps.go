@@ -87,13 +87,17 @@ func (c *Client) PlanVPS(ctx context.Context, workspace, id string, request VPSR
 		}
 		image = request.ImageID
 	}
-	identity := sha256.Sum256([]byte(workspace + "/" + id))
 	imageLabel := "ubuntu-24.04"
 	if request.ImageID != "" {
 		imageLabel = request.ImageID
 	}
-	spec := Spec{APIVersion: APIVersion, Kind: "Sandbox", Metadata: Metadata{Name: "vps-" + hex.EncodeToString(identity[:16])}, Spec: Desired{Intent: "Standalone VPS " + request.Name, Compute: ComputeSpec{Class: "vps", Image: imageLabel, Replicas: 1, Bootstrap: vpsBootstrap(request)}, M1: M1Spec{Prefix: "workspaces/" + workspace + "/vps/" + id}, Policy: Policy{MaxReplicas: 1}}}
+	spec := Spec{APIVersion: APIVersion, Kind: "Sandbox", Metadata: Metadata{Name: VPSAllocationName(workspace, id)}, Spec: Desired{Intent: "Standalone VPS " + request.Name, Compute: ComputeSpec{Class: "vps", Image: imageLabel, Replicas: 1, Bootstrap: vpsBootstrap(request)}, M1: M1Spec{Prefix: "workspaces/" + workspace + "/vps/" + id}, Policy: Policy{MaxReplicas: 1}}}
 	return VPSPlan{Spec: spec, Shape: shape, ImageID: image, Networks: networks}, nil
+}
+
+func VPSAllocationName(workspace, id string) string {
+	identity := sha256.Sum256([]byte(workspace + "/" + id))
+	return "vps-" + hex.EncodeToString(identity[:16])
 }
 
 func vpsBootstrap(request VPSRequest) string {

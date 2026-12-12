@@ -14,6 +14,33 @@ import (
 	"testing"
 )
 
+func TestSandboxReceiptSurvivesResolverChange(t *testing.T) {
+	dir := t.TempDir()
+	// Model DNS working until bootstrap switches to the sandbox resolver.
+	for name, body := range map[string]string{
+		"timeout": `shift; exec "$@"`,
+		"getent":  `test ! -e switched && echo '192.0.2.4 STREAM receipts.test'`,
+		"curl": `test -e switched || exit 1
+case "$*" in
+  *"--resolve receipts.test:443:192.0.2.4 --url https://receipts.test/object?url=signed") cmp first "$canter_proof" ;;
+  *) cp "$canter_proof" first; exit 6 ;;
+esac`,
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	spec := testSpec()
+	spec.Spec.Intent = "Canter sandbox for test"
+	spec.Spec.Compute.Bootstrap = "touch switched; echo ready"
+	cmd := exec.Command("/bin/sh", "-c", bootScript(spec, "https://receipts.test/object?url=signed"))
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"), "canter_proof=")
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v: %s", err, output)
+	}
+}
+
 // TestBootScriptUploadsIdenticalProofAcrossRetries executes the rendered guest
 // script with the real /bin/sh and curl: a transient 503 must retry the exact
 // same bytes, and the guest's own exit code must survive the upload path.

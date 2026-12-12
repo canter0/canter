@@ -233,15 +233,16 @@ type Sandbox struct {
 	Environment        *SandboxEnvironment          `json:"environment,omitempty"`
 	Setup              SandboxSetup                 `json:"setup"`
 	observedPhase      string
+	bootRetryPending   bool
 }
 
-const sandboxColumns = `id,workspace_id,name,size,tier,phase,plan,generation,ssh_public_key,ssh_key_version,ssh_key_ciphertext,COALESCE(host(address),''),COALESCE(host_fingerprint,''),monthly_cents,COALESCE(failure,''),delete_requested,sleep_requested,created_by_kind,COALESCE(created_by_id,''),COALESCE(created_by_name,''),last_used_at,awake_since,COALESCE(notice,''),sleep_forced_at,checkpoint_object_ref,checkpoint_key_version,checkpoint_nonce,checkpoint_manifest,created_at,updated_at,next_attempt_at,COALESCE(labels::text,'{}'),idle_timeout_seconds,COALESCE(current_snapshot_id,''),COALESCE(pending_snapshot_id,''),desktop,COALESCE(environment::text,'{}'),COALESCE(setup::text,'{}')`
+const sandboxColumns = `id,workspace_id,name,size,tier,phase,plan,generation,ssh_public_key,ssh_key_version,ssh_key_ciphertext,COALESCE(host(address),''),COALESCE(host_fingerprint,''),monthly_cents,COALESCE(failure,''),delete_requested,sleep_requested,created_by_kind,COALESCE(created_by_id,''),COALESCE(created_by_name,''),last_used_at,awake_since,COALESCE(notice,''),sleep_forced_at,checkpoint_object_ref,checkpoint_key_version,checkpoint_nonce,checkpoint_manifest,created_at,updated_at,next_attempt_at,COALESCE(labels::text,'{}'),idle_timeout_seconds,COALESCE(current_snapshot_id,''),COALESCE(pending_snapshot_id,''),desktop,COALESCE(environment::text,'{}'),COALESCE(setup::text,'{}'),boot_retry_pending`
 
 func (s *Store) scanSandbox(row pgx.Row) (Sandbox, error) {
 	var v Sandbox
 	var plan, object, labels, environmentJSON, setupJSON []byte
 	var next *time.Time
-	err := row.Scan(&v.ID, &v.WorkspaceID, &v.Name, &v.Size, &v.Tier, &v.Phase, &plan, &v.Generation, &v.SSHPublicKey, &v.KeyVersion, &v.KeyCiphertext, &v.Address, &v.HostFingerprint, &v.MonthlyCents, &v.Failure, &v.DeleteRequested, &v.SleepRequested, &v.CreatedByKind, &v.CreatedByID, &v.CreatedByName, &v.LastUsedAt, &v.AwakeSince, &v.Notice, &v.SleepForcedAt, &object, &v.CheckpointKey, &v.CheckpointNonce, &v.CheckpointManifest, &v.CreatedAt, &v.UpdatedAt, &next, &labels, &v.IdleTimeoutSeconds, &v.CurrentSnapshotID, &v.PendingSnapshotID, &v.Desktop, &environmentJSON, &setupJSON)
+	err := row.Scan(&v.ID, &v.WorkspaceID, &v.Name, &v.Size, &v.Tier, &v.Phase, &plan, &v.Generation, &v.SSHPublicKey, &v.KeyVersion, &v.KeyCiphertext, &v.Address, &v.HostFingerprint, &v.MonthlyCents, &v.Failure, &v.DeleteRequested, &v.SleepRequested, &v.CreatedByKind, &v.CreatedByID, &v.CreatedByName, &v.LastUsedAt, &v.AwakeSince, &v.Notice, &v.SleepForcedAt, &object, &v.CheckpointKey, &v.CheckpointNonce, &v.CheckpointManifest, &v.CreatedAt, &v.UpdatedAt, &next, &labels, &v.IdleTimeoutSeconds, &v.CurrentSnapshotID, &v.PendingSnapshotID, &v.Desktop, &environmentJSON, &setupJSON, &v.bootRetryPending)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return v, ErrNotFound
 	}
@@ -614,7 +615,9 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 	if sourceID != "" {
 		initialPhase = "waking"
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO sandboxes(id,workspace_id,name,size,tier,phase,plan,ssh_public_key,ssh_key_version,ssh_key_ciphertext,monthly_cents,created_by_kind,created_by_id,created_by_name,awake_since,created_at,updated_at,next_attempt_at,labels,idle_timeout_seconds,current_snapshot_id,desktop,environment,setup) VALUES($1,$2,$3,$4,$5,$17,$6,$7,$8,$9,$10,$11,$12,$13,$14,$14,$14,$14,$15,$16,NULLIF($18,''),$19,$20,$21)`, id, workspace, name, input.Size, tier, raw, publicKey, version, sealed, monthly, kind, creatorID, creatorName, now, labelsJSON, idle, initialPhase, sourceID, input.Desktop, environmentJSON, setupJSON); err != nil {
+	// Paid reservations still start at admission. The dispatcher starts the
+	// free clock only when it commits a usable guest, including after restore.
+	if _, err = tx.Exec(ctx, `INSERT INTO sandboxes(id,workspace_id,name,size,tier,phase,plan,ssh_public_key,ssh_key_version,ssh_key_ciphertext,monthly_cents,created_by_kind,created_by_id,created_by_name,awake_since,created_at,updated_at,next_attempt_at,labels,idle_timeout_seconds,current_snapshot_id,desktop,environment,setup) VALUES($1,$2,$3,$4,$5,$17,$6,$7,$8,$9,$10,$11,$12,$13,CASE WHEN $5='paid' THEN $14::timestamptz END,$14,$14,$14,$15,$16,NULLIF($18,''),$19,$20,$21)`, id, workspace, name, input.Size, tier, raw, publicKey, version, sealed, monthly, kind, creatorID, creatorName, now, labelsJSON, idle, initialPhase, sourceID, input.Desktop, environmentJSON, setupJSON); err != nil {
 		return Sandbox{}, err
 	}
 	if input.IdempotencyKey != "" {
@@ -782,7 +785,7 @@ func (h *HTTPServer) RequestSandboxWake(ctx context.Context, workspace, id, acco
 	if err != nil {
 		return err
 	}
-	result, err := tx.Exec(ctx, `UPDATE sandboxes SET phase='waking',generation=$3,plan=$4,sleep_requested=false,sleep_forced_at=NULL,failure='',awake_since=$5,updated_at=now(),next_attempt_at=now() WHERE workspace_id=$1 AND id=$2 AND phase='asleep'`, workspace, id, generation, raw, now)
+	result, err := tx.Exec(ctx, `UPDATE sandboxes SET phase='waking',generation=$3,plan=$4,sleep_requested=false,sleep_forced_at=NULL,failure='',awake_since=CASE WHEN tier='paid' THEN $5::timestamptz END,last_used_at=NULL,updated_at=now(),next_attempt_at=now() WHERE workspace_id=$1 AND id=$2 AND phase='asleep'`, workspace, id, generation, raw, now)
 	if err != nil {
 		return err
 	}
@@ -1022,7 +1025,7 @@ func (d *SandboxDispatcher) save(ctx context.Context, v *Sandbox) error {
 	}
 	err := d.Server.service.Store.pool.QueryRow(ctx, `UPDATE sandboxes SET phase=$2,address=NULLIF($3,'')::inet,host_fingerprint=NULLIF($4,''),ssh_key_ciphertext=$5,failure=$6,
 		sleep_requested=CASE WHEN $2 IN ('asleep','deleted') THEN $7 ELSE sleep_requested OR $7 END,
-		awake_since=$8,last_used_at=GREATEST(last_used_at,$9),sleep_forced_at=$10,notice=$11,
+		awake_since=$8,last_used_at=GREATEST(last_used_at,$9),sleep_forced_at=$10,notice=$11,boot_retry_pending=$16 AND $2='provisioning',
 		next_attempt_at=CASE WHEN $2 NOT IN ('asleep','deleted') AND (sleep_requested OR $7)
 		 THEN LEAST($12,now()+interval '3 seconds') ELSE $12 END,updated_at=now(),
 		current_snapshot_id=CASE WHEN $2='deleted' THEN NULL ELSE current_snapshot_id END,
@@ -1035,7 +1038,7 @@ func (d *SandboxDispatcher) save(ctx context.Context, v *Sandbox) error {
 		 AND (NOT delete_requested OR $2 IN ('deleting','deleted'))
 		RETURNING sleep_requested`,
 		v.ID, v.Phase, v.Address, v.HostFingerprint, v.KeyCiphertext, v.Failure, v.SleepRequested,
-		v.AwakeSince, v.LastUsedAt, v.SleepForcedAt, v.Notice, next, v.WorkspaceID, v.Generation, v.observedPhase).Scan(&v.SleepRequested)
+		v.AwakeSince, v.LastUsedAt, v.SleepForcedAt, v.Notice, next, v.WorkspaceID, v.Generation, v.observedPhase, v.bootRetryPending).Scan(&v.SleepRequested)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrConflict
 	}
@@ -1090,7 +1093,7 @@ func (d *SandboxDispatcher) Reconcile(ctx context.Context, workspace, id string)
 	}
 	now := s.now()
 	// Free-tier accounting: force sleep once the monthly budget is spent.
-	if v.Tier == "free" && (v.Phase == "ready" || v.Phase == "provisioning" || v.Phase == "waking") && v.AwakeSince != nil {
+	if v.Tier == "free" && (v.Phase == "ready" || v.Phase == "queued" || v.Phase == "provisioning" || v.Phase == "waking") {
 		used, e := s.SandboxFreeUsage(ctx, conn, workspace, now)
 		if e == nil && used >= h.config.Sandboxes.freeSecondsPerMonth() {
 			if v.Phase == "waking" && !v.SleepRequested {
@@ -1217,12 +1220,20 @@ func (d *SandboxDispatcher) Reconcile(ctx context.Context, workspace, id string)
 	}
 	operation, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
+	if v.bootRetryPending {
+		return d.replaceUnstartedSandbox(operation, engine, &v)
+	}
 	state, applyErr := engine.ApplyVPS(operation, v.Plan)
 	if applyErr != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
 		slog.Warn("sandbox provider apply failed", "sandbox", v.ID, "error", applyErr)
+		if !waking && v.Tier == "free" && v.Generation == 1 && v.Address == "" && v.AwakeSince == nil && !v.HasCheckpoint && sdk.IsBootProofMissing(applyErr) {
+			v.bootRetryPending = true
+			v.Notice = "Retrying startup on a fresh machine."
+			return d.save(ctx, &v)
+		}
 		if err = fail(sandboxSetupFailure(applyErr), applyErr); err != nil {
 			return err
 		}
@@ -1289,6 +1300,44 @@ func (d *SandboxDispatcher) Reconcile(ctx context.Context, workspace, id string)
 		v.AwakeSince = &awake
 	}
 	return d.save(ctx, &v)
+}
+
+// Only retry a fresh free allocation, never a restore or a running workload.
+// Keep the exact image, shape, networks and bootstrap but fence all provider
+// state (including the receipt) in a new generation after verified removal.
+func (d *SandboxDispatcher) replaceUnstartedSandbox(ctx context.Context, engine VPSEngine, v *Sandbox) error {
+	if v.Tier != "free" || v.Generation != 1 || v.Phase != "provisioning" || v.Address != "" || v.AwakeSince != nil || v.HasCheckpoint {
+		return ErrConflict
+	}
+	stop, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	state, err := engine.DestroyVPS(stop, v.Plan)
+	cancel()
+	if err != nil || state.Phase != "destroyed" {
+		return firstErr(err, ErrConflict)
+	}
+	if err = d.settleStoppedSandbox(ctx, v); err != nil {
+		return err
+	}
+	plan := v.Plan
+	allocation := v.ID + "-g2"
+	plan.Spec.Metadata.Name = sdk.VPSAllocationName(v.WorkspaceID, allocation)
+	plan.Spec.Spec.Intent = "Canter sandbox for " + allocation
+	plan.Spec.Spec.M1.Prefix = "workspaces/" + v.WorkspaceID + "/sandboxes/" + v.ID + "/g2"
+	raw, err := json.Marshal(plan)
+	if err != nil {
+		return err
+	}
+	result, err := d.Server.service.Store.pool.Exec(ctx, `UPDATE sandboxes SET
+		generation=2,plan=$3,notice='',boot_retry_pending=false,next_attempt_at=now(),updated_at=now()
+		WHERE workspace_id=$1 AND id=$2 AND generation=1 AND phase='provisioning'
+		AND boot_retry_pending AND NOT delete_requested AND NOT sleep_requested`, v.WorkspaceID, v.ID, raw)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() != 1 {
+		return ErrConflict
+	}
+	return nil
 }
 
 // jobsStillRunning asks the guest whether any recorded job is still active.

@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"hash/fnv"
+	"net/url"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -567,7 +569,7 @@ func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, s
 		if err := waitForProof(ctx, c.m1, resourceIntent.ProofKey, spec.Metadata.Name, resourceIntent.ProofExpiresAt); err != nil {
 			var guestFailure *bootstrapFailure
 			guestFailed := errors.As(err, &guestFailure)
-			expired := errors.Is(err, errBootProofExpired)
+			expired := errors.Is(err, ErrBootProofExpired)
 			var ended *bootProofWaitEnded
 			missingAtDeadline := errors.As(err, &ended) && ended.missing && errors.Is(err, context.DeadlineExceeded)
 			autoDestroy := spec.Spec.Policy.OnBootFailure == OnBootFailureDestroy && (guestFailed || expired || missingAtDeadline)
@@ -1317,21 +1319,47 @@ func (c *Client) ownedServersForDestroy(ctx context.Context, spec Spec, operatio
 
 func stateKey(spec Spec) string { return strings.TrimRight(spec.Spec.M1.Prefix, "/") + "/state.json" }
 
+var receiptHost = regexp.MustCompile(`^[a-zA-Z0-9.-]+$`)
+
 func bootScript(spec Spec, proofURL string) string {
+	// Sandbox setup replaces the guest resolver and restricts outbound traffic.
+	// Keep one address from before that change for a TLS-verified retry. The
+	// normal request still uses DNS and the original signed URL.
+	resolve, retry := "", ""
+	if u, err := url.Parse(proofURL); err == nil && u.Scheme == "https" && receiptHost.MatchString(u.Hostname()) && u.Port() == "" && strings.HasPrefix(spec.Spec.Intent, "Canter sandbox for ") {
+		resolve = `canter_ip=$(timeout 5 getent ahostsv4 '` + u.Hostname() + `' 2>/dev/null | awk 'NR==1 && $1 ~ /^[0-9.]+$/ {print $1}')` + "\n"
+		retry = ` || { [ -n "$canter_ip" ] && canter_upload --resolve '` + u.Hostname() + `:443:'"$canter_ip"; }`
+	}
 	// The scratch directory and its trap keep the proof, rc file, and log out
 	// of a shared /tmp while tee still streams them to cloud-init's console.
-	return "#!/bin/sh\nset +e\ncanter_dir=$(umask 077; mktemp -d) || exit 1\ncanter_log=\"$canter_dir/bootstrap.log\"\ncanter_rc_file=\"$canter_dir/rc\"\ncanter_proof=\"$canter_dir/proof.json\"\ntrap 'rm -f \"$canter_log\" \"$canter_rc_file\" \"$canter_proof\"; rmdir \"$canter_dir\"' EXIT\n(\n(\nset -eu\n" + spec.Spec.Compute.Bootstrap + "\n)\nprintf '%s' \"$?\" > \"$canter_rc_file\"\n) 2>&1 | tee \"$canter_log\"\n" +
+	return "#!/bin/sh\nset +e\ncanter_dir=$(umask 077; mktemp -d) || exit 1\ncanter_log=\"$canter_dir/bootstrap.log\"\ncanter_rc_file=\"$canter_dir/rc\"\ncanter_proof=\"$canter_dir/proof.json\"\ntrap 'rm -f \"$canter_log\" \"$canter_rc_file\" \"$canter_proof\"; rmdir \"$canter_dir\"' EXIT\n" + resolve + "(\n(\nset -eu\n" + spec.Spec.Compute.Bootstrap + "\n)\nprintf '%s' \"$?\" > \"$canter_rc_file\"\n) 2>&1 | tee \"$canter_log\"\n" +
 		"canter_rc=$(cat \"$canter_rc_file\") || exit 1\nif [ \"$canter_rc\" -eq 0 ]; then canter_status=booted; else canter_status=failed; fi\ncanter_message_b64=$(tail -n 1 \"$canter_log\" | tail -c 4096 | base64 | tr -d '\\n')\ncanter_hostname=$(hostname | tr -cd 'a-zA-Z0-9._-')\n" +
-		fmt.Sprintf("printf '{\"sandbox\":\"%s\",\"status\":\"%%s\",\"exitCode\":%%s,\"hostname\":\"%%s\",\"messageBase64\":\"%%s\"}' \"$canter_status\" \"$canter_rc\" \"$canter_hostname\" \"$canter_message_b64\" > \"$canter_proof\"\nif ! curl -q -fsS --connect-timeout 5 --max-time 15 --retry 5 --retry-all-errors --retry-max-time 90 -X PUT -H 'Content-Type: application/json' --data-binary \"@$canter_proof\" --url '%s'; then printf '%%s\\n' 'Canter could not upload the boot proof' >&2; [ \"$canter_rc\" -ne 0 ] || exit 1; fi\nexit \"$canter_rc\"\n", spec.Metadata.Name, strings.ReplaceAll(proofURL, "'", "'\"'\"'"))
+		fmt.Sprintf(`printf '{"sandbox":"%s","status":"%%s","exitCode":%%s,"hostname":"%%s","messageBase64":"%%s"}' "$canter_status" "$canter_rc" "$canter_hostname" "$canter_message_b64" > "$canter_proof"
+canter_upload() {
+  curl -q -fsS --connect-timeout 5 --max-time 15 --retry 5 --retry-all-errors --retry-max-time 90 -X PUT -H 'Content-Type: application/json' --data-binary "@$canter_proof" "$@" --url '%s'
+}
+canter_upload%s || {
+  printf '%%s\n' 'Canter could not upload the boot proof' >&2
+  [ "$canter_rc" -ne 0 ] || exit 1
+}
+exit "$canter_rc"
+`, spec.Metadata.Name, strings.ReplaceAll(proofURL, "'", "'\"'\"'"), retry)
 }
 
 type proofStore interface {
 	GetOptional(context.Context, string, any) (bool, error)
 }
 
-// errBootProofExpired means the proof never arrived and its signed upload URL
+// ErrBootProofExpired means the proof never arrived and its signed upload URL
 // is provably gone. The guest outcome is unknown, not necessarily a failure.
-var errBootProofExpired = errors.New("boot proof is missing and its upload URL has expired")
+var ErrBootProofExpired = errors.New("boot proof is missing and its upload URL has expired")
+
+// IsBootProofMissing excludes cancellation, storage failures and invalid
+// receipts. It is not evidence that the old allocation has been removed.
+func IsBootProofMissing(err error) bool {
+	var ended *bootProofWaitEnded
+	return errors.Is(err, ErrBootProofExpired) || (errors.As(err, &ended) && ended.missing && errors.Is(ended, context.DeadlineExceeded))
+}
 
 // bootstrapFailure is the one terminal guest outcome: the guest itself ran
 // the bootstrap to completion and reported a nonzero exit code.
@@ -1389,7 +1417,7 @@ func waitForProofInterval(ctx context.Context, store proofStore, key, sandbox st
 				return classifyProof(proof, sandbox)
 			}
 			if expiresAt != nil && !time.Now().Before(*expiresAt) {
-				return errBootProofExpired
+				return ErrBootProofExpired
 			}
 		}
 		select {
