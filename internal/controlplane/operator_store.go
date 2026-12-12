@@ -418,7 +418,7 @@ func (s *Store) OperatorMessages(ctx context.Context, id, cursor string) (Operat
 	}
 	// Read only metadata for the bounded candidate set first. Attachment bytes
 	// are fetched in the second query only for rows that fit the page budget.
-	rows, err := s.pool.Query(ctx, `SELECT id,created_at,
+	rows, err := s.pool.Query(ctx, `SELECT id,
 		(octet_length(to_json(content)::text)::bigint + char_length(content)::bigint*5 +
 		 COALESCE((SELECT sum(octet_length(attachment->>'dataBase64')) FROM jsonb_array_elements(COALESCE(attachments,'[]'::jsonb)) attachment),0) + 16384)::bigint
 		FROM operator_messages WHERE conversation_id=$1 AND ($2::timestamptz IS NULL OR (created_at,id)<($2,$3))
@@ -426,52 +426,44 @@ func (s *Store) OperatorMessages(ctx context.Context, id, cursor string) (Operat
 	if err != nil {
 		return OperatorMessagePage{}, err
 	}
-	type candidate struct {
-		id        string
-		createdAt time.Time
-		bytes     int64
-	}
-	candidates := make([]candidate, 0, operatorMessagePageCount+1)
+	page := OperatorMessagePage{Messages: []OperatorMessage{}}
+	selected := make([]string, 0, operatorMessagePageCount)
+	var pageBytes, size int64
+	var candidateID string
 	for rows.Next() {
-		var item candidate
-		if err = rows.Scan(&item.id, &item.createdAt, &item.bytes); err != nil {
+		if err = rows.Scan(&candidateID, &size); err != nil {
 			rows.Close()
 			return OperatorMessagePage{}, err
 		}
-		candidates = append(candidates, item)
-	}
-	if err = rows.Err(); err != nil {
-		rows.Close()
-		return OperatorMessagePage{}, err
-	}
-	rows.Close()
-	selected := make([]string, 0, operatorMessagePageCount)
-	var pageBytes int64
-	for _, item := range candidates {
-		if len(selected) == operatorMessagePageCount || pageBytes+item.bytes > operatorMessagePageBytes {
+		if len(selected) == operatorMessagePageCount || pageBytes+size > operatorMessagePageBytes {
+			page.HasMore = true
 			break
 		}
-		selected = append(selected, item.id)
-		pageBytes += item.bytes
+		selected = append(selected, candidateID)
+		pageBytes += size
 	}
-	page := OperatorMessagePage{Messages: []OperatorMessage{}, HasMore: len(candidates) > len(selected)}
+	rows.Close()
+	if err = rows.Err(); err != nil {
+		return OperatorMessagePage{}, err
+	}
 	if len(selected) == 0 {
-		if len(candidates) > 0 {
+		if page.HasMore {
 			return OperatorMessagePage{}, errOperatorMessageTooLarge
 		}
 		return page, nil
 	}
+	page.Messages = make([]OperatorMessage, 0, len(selected))
 	rows, err = s.pool.Query(ctx, `SELECT m.id,m.run_id,m.role,m.content,m.created_at,m.surface,m.attachments,r.speaker,r.sender_name,r.turn_id,r.origin_kind,CASE WHEN r.origin_kind='handoff' THEN r.status ELSE '' END FROM operator_messages m JOIN operator_runs r ON r.id=m.run_id WHERE m.conversation_id=$1 AND m.id=ANY($2) ORDER BY m.created_at DESC,m.id DESC`, id, selected)
 	if err != nil {
 		return OperatorMessagePage{}, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var m OperatorMessage
+		page.Messages = append(page.Messages, OperatorMessage{})
+		m := &page.Messages[len(page.Messages)-1]
 		if err = rows.Scan(&m.ID, &m.RunID, &m.Role, &m.Content, &m.CreatedAt, &m.Surface, &m.Attachments, &m.Speaker, &m.SenderName, &m.TurnID, &m.OriginKind, &m.HandoffStatus); err != nil {
 			return OperatorMessagePage{}, err
 		}
-		page.Messages = append(page.Messages, m)
 	}
 	if err = rows.Err(); err != nil {
 		return OperatorMessagePage{}, err
@@ -506,9 +498,12 @@ func (s *Store) OperatorEvents(ctx context.Context, id string, after int64) ([]O
 	}
 	defer rows.Close()
 	out := []OperatorEvent{}
+	var e OperatorEvent
+	// pgx copies JSONB into a fresh []byte per row. Scanning directly into
+	// RawMessage would also run the JSON decoder on already validated data.
+	dest := []any{&e.Sequence, &e.RunID, &e.Kind, (*[]byte)(&e.Data), &e.CreatedAt}
 	for rows.Next() {
-		var e OperatorEvent
-		if err = rows.Scan(&e.Sequence, &e.RunID, &e.Kind, &e.Data, &e.CreatedAt); err != nil {
+		if err = rows.Scan(dest...); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -517,7 +512,17 @@ func (s *Store) OperatorEvents(ctx context.Context, id string, after int64) ([]O
 }
 func (s *Store) LatestOperatorRun(ctx context.Context, id string) (*OperatorRun, error) {
 	var r OperatorRun
-	err := s.pool.QueryRow(ctx, `SELECT id,conversation_id,status,model,failure,model_options,speaker,sender_name,COALESCE(requester_account_id,''),turn_id FROM operator_runs WHERE conversation_id=$1 ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 ELSE 2 END, CASE WHEN status IN ('queued','running') THEN created_at END ASC, created_at DESC,id DESC LIMIT 1`, id).Scan(&r.ID, &r.ConversationID, &r.Status, &r.Model, &r.Failure, &r.ModelOptions, &r.Speaker, &r.SenderName, &r.RequesterAccountID, &r.TurnID)
+	// Restrict priority sorting to the partial index of active runs. If
+	// there are none, seek the newest run using the conversation/time index.
+	// Both lookups use one snapshot, including during status transitions.
+	err := s.pool.QueryRow(ctx, `
+		SELECT id,conversation_id,status,model,failure,model_options,speaker,sender_name,COALESCE(requester_account_id,''),turn_id
+		FROM operator_runs WHERE id = COALESCE(
+			(SELECT id FROM operator_runs WHERE conversation_id=$1 AND status IN ('running','queued')
+			 ORDER BY (status='running') DESC, created_at, id DESC LIMIT 1),
+			(SELECT id FROM operator_runs WHERE conversation_id=$1
+			 ORDER BY created_at DESC, id DESC LIMIT 1)
+		)`, id).Scan(&r.ID, &r.ConversationID, &r.Status, &r.Model, &r.Failure, &r.ModelOptions, &r.Speaker, &r.SenderName, &r.RequesterAccountID, &r.TurnID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

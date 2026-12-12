@@ -3,6 +3,7 @@ package controlplane
 import (
 	"strings"
 	"testing"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -106,4 +107,21 @@ func TestPageCILogs(t *testing.T) {
 			t.Fatalf("utf8 boundary: %q", page.Lines[1].Text)
 		}
 	})
+}
+
+func TestCleanCILogEquivalence(t *testing.T) {
+	var input strings.Builder
+	for r := rune(0); r <= utf8.MaxRune; r++ {
+		input.WriteRune(r)
+	}
+	input.WriteString("\xff\x80\xc3x\n\t\x1b[0m")
+	want := strings.Map(func(r rune) rune {
+		if r != '\n' && r != '\t' && (unicode.IsControl(r) || unicode.Is(unicode.Bidi_Control, r)) {
+			return '?'
+		}
+		return r
+	}, input.String())
+	if got := cleanCILog(input.String()); got != want {
+		t.Fatal("control filtering or UTF-8 recovery changed")
+	}
 }

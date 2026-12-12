@@ -111,22 +111,25 @@ func normalizeCIJobLog(raw []byte) (string, bool) {
 	text := strings.ToValidUTF8(string(raw), "\uFFFD")
 	text = strings.ReplaceAll(text, "\x00", "\uFFFD")
 	if len(text) > ciJobLogMaxBytes {
-		text = text[:ciJobLogMaxBytes]
-		for !utf8.ValidString(text) {
-			text = text[:len(text)-1]
+		end := ciJobLogMaxBytes
+		for !utf8.RuneStart(text[end]) {
+			end--
 		}
+		text = text[:end]
 		truncated = true
 	}
 	return text, truncated
 }
 
+// The caller has validated the complete string with ciJobLogTextValid.
+// Only the boundary can split an encoding, so check at most three bytes.
 func splitCIJobLog(text string) []string {
 	var chunks []string
 	for text != "" {
 		n := len(text)
 		if n > ciJobLogChunkBytes {
 			n = ciJobLogChunkBytes
-			for !utf8.ValidString(text[:n]) {
+			for n > ciJobLogChunkBytes-utf8.UTFMax+1 && !utf8.RuneStart(text[n]) {
 				n--
 			}
 		}

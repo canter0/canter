@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/canter0/canter/internal/boundedio"
 	"github.com/canter0/canter/internal/fileinput"
 	"github.com/canter0/canter/sdk"
 )
@@ -98,12 +99,12 @@ func (c *Client) request(ctx context.Context, method, endpoint string, body any,
 		return nil, err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	b, err := boundedio.ReadAll(resp.Body, resp.ContentLength, limit)
+	if err == boundedio.ErrTooLarge {
+		return nil, fmt.Errorf("node gateway response exceeds limit")
+	}
 	if err != nil {
 		return nil, err
-	}
-	if int64(len(b)) > limit {
-		return nil, fmt.Errorf("node gateway response exceeds limit")
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("node gateway returned HTTP %d", resp.StatusCode)

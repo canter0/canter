@@ -112,11 +112,17 @@ ORDER BY ((document->'plan'->>'replacesDeploymentId') IS NOT DISTINCT FROM $3::t
 	return replacement, err
 }
 
+const listInitialDeploymentsSQL = `SELECT id,system_name,phase,summary,digest FROM initial_deployments WHERE workspace_id=$1 ORDER BY created_at DESC`
+
 func (s *Store) ListInitialDeployments(ctx context.Context, workspaceID string) ([]InitialDeploymentIndex, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id,system_name,phase,summary,digest FROM initial_deployments WHERE workspace_id=$1 ORDER BY created_at DESC`, workspaceID)
+	rows, err := s.pool.Query(ctx, listInitialDeploymentsSQL, workspaceID)
 	if err != nil {
 		return nil, err
 	}
+	return scanInitialDeployments(rows)
+}
+
+func scanInitialDeployments(rows pgx.Rows) ([]InitialDeploymentIndex, error) {
 	defer rows.Close()
 	out := make([]InitialDeploymentIndex, 0)
 	for rows.Next() {

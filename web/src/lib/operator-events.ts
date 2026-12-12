@@ -1,4 +1,4 @@
-import type { OperatorEvent } from "./operator-api";
+import type { OperatorEvent, OperatorMessage } from "./operator-api";
 
 /** Merge a sorted event history with a possibly replayed batch. Batch values win on sequence collisions. */
 export function mergeOperatorEvents(current: OperatorEvent[], batch: OperatorEvent[]): OperatorEvent[] {
@@ -32,4 +32,26 @@ export function mergeOperatorEvents(current: OperatorEvent[], batch: OperatorEve
   while (left < current.length) merged.push(current[left++]);
   while (right < incoming.length) merged.push(incoming[right++]);
   return merged;
+}
+
+/** Preserve replay order within a run. Global events stay in the source
+ * array for cross-run result names and room state. */
+export function groupRunEvents(events: readonly OperatorEvent[]) {
+  const groups = new Map<string, OperatorEvent[]>();
+  for (const event of events) {
+    if (event.runId === undefined) continue;
+    const group = groups.get(event.runId);
+    if (group) group.push(event);
+    else groups.set(event.runId, [event]);
+  }
+  return groups;
+}
+
+// Preserve the transcript's first-answer rule even during replay.
+export function firstRunAnswers(messages: OperatorMessage[]) {
+  const answers = new Map<string, OperatorMessage>();
+  for (const message of messages) {
+    if (message.role === "assistant" && !answers.has(message.runId)) answers.set(message.runId, message);
+  }
+  return answers;
 }

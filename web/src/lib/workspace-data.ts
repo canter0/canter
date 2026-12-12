@@ -37,3 +37,23 @@ export function requiredWorkspaceResources(pathname: string): WorkspaceResource[
   if (pathname === "/app" || pathname.startsWith("/app/wrens") || pathname.startsWith("/app/conversations/")) return ["conversations"];
   return [];
 }
+
+/** Compare the JSON returned by a poll without serializing another copy of
+ * the workspace. A deeper value can always fall back to a normal refresh. */
+export function sameWorkspaceValue(a: unknown, b: unknown, depth = 0): boolean {
+  if (Object.is(a, b)) return true;
+  if (depth > 64 || !a || !b || typeof a !== "object" || typeof b !== "object") return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!sameWorkspaceValue(a[i], b[i], depth + 1)) return false;
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const left = a as Record<string, unknown>, right = b as Record<string, unknown>;
+  const keys = Object.keys(left);
+  if (keys.length !== Object.keys(right).length) return false;
+  for (const key of keys) {
+    if (!Object.hasOwn(right, key) || !sameWorkspaceValue(left[key], right[key], depth + 1)) return false;
+  }
+  return true;
+}

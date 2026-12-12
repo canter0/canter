@@ -530,17 +530,25 @@ func (h *HTTPServer) sandboxJobEvents(w http.ResponseWriter, r *http.Request, v 
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Accel-Buffering", "no")
 	defer http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	// Writes are synchronous. Reuse the frame storage for this stream only.
+	var frame []byte
 	send := func(event string, payload any, id int64) bool {
 		raw, err := json.Marshal(payload)
 		if err != nil {
 			return false
 		}
-		var frame strings.Builder
+		frame = frame[:0]
 		if id >= 0 {
-			fmt.Fprintf(&frame, "id: %d\n", id)
+			frame = append(frame, "id: "...)
+			frame = strconv.AppendInt(frame, id, 10)
+			frame = append(frame, '\n')
 		}
-		fmt.Fprintf(&frame, "event: %s\ndata: %s\n\n", event, raw)
-		return ctx.Err() == nil && sandboxStreamWrite(w, []byte(frame.String()), true) == nil
+		frame = append(frame, "event: "...)
+		frame = append(frame, event...)
+		frame = append(frame, "\ndata: "...)
+		frame = append(frame, raw...)
+		frame = append(frame, '\n', '\n')
+		return ctx.Err() == nil && sandboxStreamWrite(w, frame, true) == nil
 	}
 	status := ""
 	handle := func(chunk wrencomputer.JobLogChunk) bool {

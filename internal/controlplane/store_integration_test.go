@@ -35,7 +35,7 @@ func TestMigrationPlanCoversEmbeddedSQL(t *testing.T) {
 	}
 }
 
-func integrationStore(t *testing.T) *Store {
+func integrationStore(t testing.TB) *Store {
 	t.Helper()
 	url := os.Getenv("CANTER_TEST_DATABASE_URL")
 	if url == "" {
@@ -385,6 +385,13 @@ func TestBootstrapAndDurableExecutionLedger(t *testing.T) {
 	change := sdk.Change{SchemaVersion: "v1", ID: "change-integration", System: "api", Summary: "Ship a new release", Phase: "authorized", Digest: "digest", CreatedAt: time.Now().UTC(), UpdatedAt: time.Now().UTC(), DraftedBy: &principal.Actor}
 	if err := store.RecordChange(ctx, workspace.ID, change); err != nil {
 		t.Fatal(err)
+	}
+	view, err := store.workspaceBootstrap(ctx, workspace.ID)
+	if err != nil || view.Workspace.ID != workspace.ID || len(view.Systems) != 1 || view.Systems[0].WorkspaceID != workspace.ID || len(view.Changes) != 1 || view.Changes[0].ID != change.ID || view.Deployments == nil {
+		t.Fatalf("workspace bootstrap: %+v, %v", view, err)
+	}
+	if _, err := store.workspaceBootstrap(ctx, "missing"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("missing workspace: %v", err)
 	}
 	service := Service{Store: store}
 	bootstrap, err := service.Bootstrap(ctx, principal)

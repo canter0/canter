@@ -1,6 +1,6 @@
 "use client";
 import { WrenActionReview } from "./wren-action-review";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { MorphLabel, ResponseText } from "./conversation-motion";
 export { ResponseText } from "./conversation-motion";
@@ -24,10 +24,13 @@ export function OperatorMessageContext({ surface, conversations }: { surface?: O
   return surface.kind === "conversation" && surface.id ? <Link className={styles.messageContext} href={`/app/conversations/${encodeURIComponent(surface.id)}`} aria-label={`Open referenced conversation: ${title}`}>{content}</Link> : <span className={styles.messageContext} aria-label={`Context: ${title}`}>{content}</span>;
 }
 export function OperatorTurn({ message, answer, events, running, onSelect, conversations, inline, hidePrompt, userOnly, speaker, resultEvents }: { resultEvents?: OperatorEvent[]; hidePrompt?: boolean; userOnly?: boolean; speaker?: ReactNode; message: OperatorMessage; answer?: OperatorMessage; events: OperatorEvent[]; running: boolean; onSelect: (surface: OperatorSurface) => void; conversations: Conversation[]; inline?: ReactNode }) {
-  const [expanded, setExpanded] = useState(false);
-  const timeline = turnTimeline(events);
-  const webSources = operatorWebSources(events);
-  const activity = operatorActivity(events, running, !!answer?.content);
+  // Mount the log on first use. Keep it through collapse for the grid transition.
+  const [log, setLog] = useState<"unopened" | "open" | "closed">("unopened");
+  const expanded = log === "open";
+  const timeline = useMemo(() => turnTimeline(events), [events]);
+  const webSources = useMemo(() => operatorWebSources(events), [events]);
+  const hasAnswer = !!answer?.content;
+  const activity = useMemo(() => operatorActivity(events, running, hasAnswer), [events, running, hasAnswer]);
   const label = useActivityLabel(activity.label, running);
   const surfaces = [...new Map(events.filter(event => event.kind === "surface" && isSurface(event.data) && !["github", "compute", "storage"].includes(String(event.data.kind))).map(event => [surfaceKey(event.data as OperatorSurface), event.data as OperatorSurface])).values()];
   return <section className={styles.turn} aria-label="Conversation turn" data-live={running}>
@@ -36,13 +39,13 @@ export function OperatorTurn({ message, answer, events, running, onSelect, conve
       {speaker}
       <div className={styles.operations} data-visible={running || activity.count > 0} aria-hidden={!running && !activity.count}>
         <div className={styles.activityLine} role="status" aria-live="polite">
-          <button type="button" className={styles.workToggle} disabled={!activity.count} aria-expanded={activity.count ? expanded : undefined} aria-label={activity.count ? `${label}. ${expanded ? "Hide" : "Show"} action details` : undefined} onClick={() => setExpanded(value => !value)}>
+          <button type="button" className={styles.workToggle} disabled={!activity.count} aria-expanded={activity.count ? expanded : undefined} aria-label={activity.count ? `${label}. ${expanded ? "Hide" : "Show"} action details` : undefined} onClick={() => setLog(value => value === "open" ? "closed" : "open")}>
             <MorphLabel text={label} shimmer={running} />
             <span className={styles.activityChevron} data-visible={activity.count > 0}><WorkspaceIcon className={styles.workChevron} name="chevron" width="12" height="12" /></span>
           </button>
         </div>
         <div className={styles.workLogReveal} data-open={expanded} aria-hidden={!expanded} inert={!expanded}><div className={styles.workLogClip}><div className={styles.workLog}>
-          {timeline.work.map(event => event.kind === "text" ? <ResponseText key={event.sequence} text={event.data.content} /> : <div key={String(event.data.callId)} className={styles.toolRow}>
+          {log !== "unopened" && timeline.work.map(event => event.kind === "text" ? <ResponseText key={event.sequence} text={event.data.content} /> : <div key={String(event.data.callId)} className={styles.toolRow}>
             <span className={styles.toolIcon}>{event.data.status === "completed" ? <WorkspaceIcon name="check" width="12" height="12" /> : event.data.status === "failed" ? "!" : event.data.status === "running" && running ? <WorkspaceIcon name="activity" width="12" height="12" /> : "–"}</span>
             <span title={typeof event.data.name === "string" ? event.data.name : undefined}>{event.data.status === "handed_over" ? "Control handed over" : operatorToolLabel(event.data.name)}{event.data.status === "failed" ? <small> · Failed</small> : null}</span>
           </div>)}
