@@ -140,7 +140,7 @@ func (o *OperatorRuntime) tools() []mcpTool {
 		out = append(out, mcpTool{Name: item.name, Description: item.description, InputSchema: object(map[string]any{})})
 	}
 	out = append(out,
-		mcpTool{Name: "canter_prepare_vps", Description: "Prepare a real Canter VPS proposal using current available capacity and open its price/access/expiry review. No VM is created until the human approves in the UI. Gather an SSH public key (never a private key) and allowed IPv4 CIDR in chat; preserve any requested duration. Use forSeconds=3600 for one hour, or 0 only when no automatic expiry is wanted. Never ask the customer to choose an upstream provider. Actual returned dimensions and price supersede preliminary estimates.", InputSchema: object(map[string]any{"name": str, "vcpus": map[string]any{"type": "integer", "minimum": 1, "maximum": 32}, "memoryMiB": map[string]any{"type": "integer", "minimum": 512, "maximum": 131072}, "diskGiB": map[string]any{"type": "integer", "minimum": 10, "maximum": 2048}, "sshPublicKey": str, "sshCidr": str, "forSeconds": map[string]any{"type": "integer", "minimum": 0, "maximum": 604800}}, "name", "vcpus", "memoryMiB", "diskGiB", "sshPublicKey", "sshCidr", "forSeconds")},
+		mcpTool{Name: "canter_prepare_vps", Description: "Open a VPS request for CLI device pairing, then price and expiry review. No VM is created until the human approves in the UI. Use forSeconds=3600 for one hour, or 0 only when no automatic expiry is wanted. Never ask for keys or upstream providers. Actual dimensions and price after pairing supersede estimates.", InputSchema: object(map[string]any{"name": str, "vcpus": map[string]any{"type": "integer", "minimum": 1, "maximum": 32}, "memoryMiB": map[string]any{"type": "integer", "minimum": 512, "maximum": 131072}, "diskGiB": map[string]any{"type": "integer", "minimum": 10, "maximum": 2048}, "forSeconds": map[string]any{"type": "integer", "minimum": 0, "maximum": 604800}}, "name", "vcpus", "memoryMiB", "diskGiB", "forSeconds")},
 		mcpTool{Name: "canter_list_vps", Description: "List this workspace's Canter VPS proposals and servers, including current phase and expiry.", InputSchema: object(map[string]any{})},
 		mcpTool{Name: "canter_inspect_vps", Description: "Read and open a Canter VPS review/access view. Ready means boot and SSH configuration were verified; deletion is complete only in deleted phase. A human can approve or delete from this view.", InputSchema: object(map[string]any{"id": str}, "id")},
 		mcpTool{Name: "canter_list_products", Description: "List this organization's product catalog: which products are enabled and which can be turned on.", InputSchema: object(map[string]any{})},
@@ -202,12 +202,18 @@ func (o *OperatorRuntime) localTool(ctx context.Context, r OperatorRun, c Conver
 		_ = s.Audit(ctx, c.WorkspaceID, p.Actor, "product.enabled", input.Product, map[string]any{})
 		return map[string]any{"product": input.Product, "enabled": true}, true, nil
 	case "canter_prepare_vps":
+		if !o.Server.config.CLIAuthEnabled {
+			return nil, true, fmt.Errorf("CLI device pairing is not enabled")
+		}
 		if p.Installation == nil || !p.Installation.Authority.Draft {
 			return nil, true, ErrForbidden
 		}
 		var input sdk.VPSRequest
 		if err := json.Unmarshal(raw, &input); err != nil {
 			return nil, true, err
+		}
+		if input.SSHPublicKey != "" || input.SSHCIDR != "" || input.ImageID != "" {
+			return nil, true, ErrForbidden
 		}
 		vm, err := o.Server.service.DraftVPS(ctx, c.WorkspaceID, input, p.Actor)
 		if err == nil {
@@ -245,7 +251,7 @@ func (o *OperatorRuntime) localTool(ctx context.Context, r OperatorRun, c Conver
 				"canterComputeRateAvailable":    true, "canterComputeRateCentsPerUnitPer720Hours": pricing.ComputeCentsPerUnitPer720Hours,
 				"computeChargeUnit": "The larger of allocated vCPU count or memory rounded up to whole GiB; local disk and public IPv4 are included.",
 				"planningGuidance":  "Plan one VM or a multi-VM topology in conversation. Respect an explicit VM request. Give human-readable CPU, memory, disk, and OS targets; describe each VM's role and relevant networking, access, and backup choices. Use canter_estimate_compute_cost to include Canter's estimated monthly usage charge. If workload is unknown, offer a labeled general-purpose starter target, then invite one useful refinement. If the user describes an outcome without specifying a control model, compare managed app hosting and VM control only when relevant. Never present internal c1/c2/c3 allocation labels as VM sizes.",
-				"next":              "Lead with the proposed setup and Canter estimate. Continue in chat. For creation, gather SSH public key and allowed IPv4 CIDR, then use canter_prepare_vps for the exact allocation, price, expiry, and human review. Do not send customers to an upstream provider or open a setup form.",
+				"next":              "Lead with the proposed setup and Canter estimate. For creation call canter_prepare_vps, then direct the user to the CLI command in the review. Never request keys in chat.",
 			}, true, nil
 		}
 		return map[string]any{"resource": kind, "status": "planning_only", "standaloneProvisioning": false, "next": "Explain the provisioning limitation briefly and keep helping with a useful plan in chat. Ask only questions that change the plan. No resource or authorization has been created. Do not open a form."}, true, nil

@@ -35,7 +35,7 @@ type VPSRequest struct {
 	ImageID string `json:"imageId,omitempty"`
 }
 
-func (r *VPSRequest) Validate() error {
+func (r VPSRequest) ValidateDimensions() error {
 	if !safeName.MatchString(r.Name) {
 		return fmt.Errorf("server name must start with a letter and contain up to 48 lowercase letters, numbers, or hyphens")
 	}
@@ -44,6 +44,13 @@ func (r *VPSRequest) Validate() error {
 	}
 	if r.ForSeconds != 0 && (r.ForSeconds < 300 || r.ForSeconds > 604800) {
 		return fmt.Errorf("temporary servers require a duration from 5 minutes to 7 days; use 0 for no automatic expiry")
+	}
+	return nil
+}
+
+func (r *VPSRequest) Validate() error {
+	if err := r.ValidateDimensions(); err != nil {
+		return err
 	}
 	key, _, options, rest, err := ssh.ParseAuthorizedKey([]byte(r.SSHPublicKey))
 	if err != nil || len(rest) != 0 || len(options) != 0 || len(r.SSHPublicKey) > 16384 {
@@ -120,6 +127,7 @@ ufw default deny incoming
 ufw default allow outgoing
 ufw allow from ` + request.SSHCIDR + ` to any port 22 proto tcp
 ufw --force enable
+install -d -m 755 -o root -g root /run/sshd
 sshd -t
 systemctl restart ssh
 systemctl is-active --quiet ssh

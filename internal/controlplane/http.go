@@ -1351,7 +1351,7 @@ func (h *HTTPServer) principal(r *http.Request) (Principal, error) {
 }
 
 // cliReadRoute is the complete read surface a dedicated CLI credential may
-// use: account identity and read-only sandbox/CI inspection. Matching is on
+// use: identity, sandbox/CI inspection and a single VPS connection. Matching is on
 // canonical literal path segments; encoded separators or any other path
 // anomaly are rejected rather than normalized. Everything else — writes,
 // device management, billing, agent routes — is forbidden even where a
@@ -1373,6 +1373,8 @@ func cliReadRoute(r *http.Request) bool {
 	switch {
 	case len(parts) == 2 && parts[0] == "v1" && parts[1] == "me":
 		return true
+	case len(parts) == 4 && parts[1] == "cli" && parts[2] == "vps":
+		return cliVPSID.MatchString(parts[3])
 	case len(parts) == 4 && parts[0] == "v1" && parts[1] == "workspaces" && (parts[3] == "sandboxes" || parts[3] == "ci"):
 		return true
 	case len(parts) == 6 && parts[0] == "v1" && parts[1] == "workspaces" && parts[3] == "ci" && parts[4] == "jobs":

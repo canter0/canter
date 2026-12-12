@@ -14,6 +14,14 @@
 .card button:focus-visible, .card summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .card .primary { background: var(--foreground, #ededed); color: var(--background, #111); border-color: transparent; }
 .key, .command { display: block; overflow-wrap: anywhere; white-space: pre-wrap; font-size: .85rem; padding: 12px; border-radius: 8px; background: #8881; }
+.card { min-width: 0; width: 100%; overflow-wrap: anywhere; }
+.card h3 { margin: 24px 0 0; font-weight: 600; }
+.card details { margin: 15px 0; }
+.command { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; border: 1px solid #8884; }
+.command code { min-width: 0; user-select: all; }
+.command button { margin: 0; min-width: 70px; padding: 7px 10px; }
+.code { display: block; padding: 10px 14px; border: 1px solid #8887; border-radius: 8px; color: inherit; background: #8881; font: 1.15rem monospace; letter-spacing: .18em; margin: 6px 0 10px; max-width: 100%; width: 14em; }
+.code:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .card summary { cursor: pointer; }
 .error { color: #e5a49a; }
 .delete { border-top: 1px solid #8883; margin-top: 24px; padding-top: 16px; }
