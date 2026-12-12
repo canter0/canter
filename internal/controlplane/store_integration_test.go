@@ -35,7 +35,7 @@ func TestMigrationPlanCoversEmbeddedSQL(t *testing.T) {
 	}
 }
 
-func integrationStore(t *testing.T) *Store {
+func integrationStore(t testing.TB) *Store {
 	t.Helper()
 	url := os.Getenv("CANTER_TEST_DATABASE_URL")
 	if url == "" {

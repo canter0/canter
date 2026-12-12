@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func operatorFixture(t *testing.T) (*Store, Conversation, string) {
+func operatorFixture(t testing.TB) (*Store, Conversation, string) {
 	t.Helper()
 	s := integrationStore(t)
 	a, w, token, err := s.Signup(context.Background(), "operator@example.com", "correct horse battery staple", "", false)
@@ -487,5 +487,60 @@ func TestOperatorRunFailsWithTypedNoModelOutcome(t *testing.T) {
 	latest, err := s.LatestOperatorRun(ctx, c.ID)
 	if err != nil || latest.Status != "failed" || !strings.Contains(latest.Failure, "isn't set up") {
 		t.Fatalf("expected typed no-model outcome: %+v err=%v", latest, err)
+	}
+}
+
+func TestLatestOperatorRunPriority(t *testing.T) {
+	s, c, _ := operatorFixture(t)
+	ctx := t.Context()
+	if got, err := s.LatestOperatorRun(ctx, c.ID); err != nil || got != nil {
+		t.Fatalf("empty conversation: %v, %v", got, err)
+	}
+	for _, item := range []struct {
+		id, status string
+		minute     int
+		want       string
+	}{
+		{"old", "completed", 1, "old"},
+		{"new", "failed", 5, "new"},
+		{"tie", "cancelled", 5, "tie"},
+		{"later", "queued", 4, "later"},
+		{"early", "queued", 2, "early"},
+		{"same", "queued", 2, "same"},
+		{"active", "running", 3, "active"},
+	} {
+		_, err := s.pool.Exec(ctx, `INSERT INTO operator_runs(id,conversation_id,request_id,model,status,created_at)
+ VALUES($1,$2,$1,'test',$3,$4)`, item.id, c.ID, item.status, time.Unix(int64(item.minute)*60, 0))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.LatestOperatorRun(ctx, c.ID)
+		if err != nil || got == nil || got.ID != item.want {
+			t.Fatalf("after inserting %s: got %v, %v, want %s", item.id, got, err, item.want)
+		}
+	}
+}
+
+func TestOperatorEventDataSurvivesRowReuse(t *testing.T) {
+	s, c, _ := operatorFixture(t)
+	ctx := t.Context()
+	_, err := s.pool.Exec(ctx, `INSERT INTO operator_events(conversation_id,kind,data)
+ SELECT $1,'text',jsonb_build_object('step',i) FROM generate_series(1,301) i ORDER BY i`, c.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := s.OperatorEvents(ctx, c.ID, 0)
+	if err != nil || len(events) != 300 {
+		t.Fatalf("first page: %d events, %v", len(events), err)
+	}
+	tail, err := s.OperatorEvents(ctx, c.ID, events[299].Sequence)
+	if err != nil || len(tail) != 1 {
+		t.Fatalf("next page: %d events, %v", len(tail), err)
+	}
+	for i, event := range append(events, tail...) {
+		var data struct{ Step int }
+		if err := json.Unmarshal(event.Data, &data); err != nil || data.Step != i+1 {
+			t.Fatalf("event %d: %s (%v)", i, event.Data, err)
+		}
 	}
 }
