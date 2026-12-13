@@ -45,8 +45,8 @@ type config struct {
 }
 
 type session struct {
-	Token, ComputeURL, ImageURL, NetworkURL string
-	Expires                                 time.Time
+	Token, ComputeURL, ImageURL, NetworkURL, ProjectID string
+	Expires                                            time.Time
 }
 
 type ProbeResult struct {
@@ -561,6 +561,13 @@ func (c *Client) CreateManaged(ctx context.Context, input ManagedServerRequest) 
 	}
 	if input.ConfigDrive {
 		server["config_drive"] = true
+		id, err := c.sandboxBootGroup(ctx, s)
+		if err != nil {
+			return Server{}, err
+		}
+		if id != "" {
+			server["security_groups"] = []map[string]string{{"name": id}}
+		}
 	}
 	payload := map[string]any{"server": server}
 	var out struct {
@@ -1005,7 +1012,10 @@ func (c *Client) authenticate(ctx context.Context) (session, error) {
 	var body struct {
 		Token struct {
 			ExpiresAt time.Time `json:"expires_at"`
-			Catalog   []struct {
+			Project   struct {
+				ID string `json:"id"`
+			} `json:"project"`
+			Catalog []struct {
 				Type      string
 				Endpoints []struct{ Interface, Region, URL string }
 			}
@@ -1014,7 +1024,7 @@ func (c *Client) authenticate(ctx context.Context) (session, error) {
 	if err := decodeProviderJSON(resp.Body, &body); err != nil {
 		return session{}, err
 	}
-	s := session{Token: resp.Header.Get("X-Subject-Token"), Expires: body.Token.ExpiresAt}
+	s := session{Token: resp.Header.Get("X-Subject-Token"), Expires: body.Token.ExpiresAt, ProjectID: body.Token.Project.ID}
 	for _, svc := range body.Token.Catalog {
 		for _, ep := range svc.Endpoints {
 			if ep.Interface != "public" || ep.Region != c.config.Region || !validProviderURL(ep.URL) {
