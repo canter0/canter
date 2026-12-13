@@ -50,6 +50,37 @@ func TestPersistReleaseManifestRejectsDigestPrefixCollision(t *testing.T) {
 	}
 }
 
+func TestRollbackAndRestartNotifyNodeStateHook(t *testing.T) {
+	store := newFakeStore()
+	client := &Client{m1: store}
+	system := testSystem()
+	digest := strings.Repeat("c", 64)
+	manifest := ReleaseManifest{SchemaVersion: "v1", System: system.Metadata.Name, Version: digest[:12], ArtifactSHA: digest, Command: []string{"./app"}, Replicas: 1}
+	if err := store.PutJSON(t.Context(), releaseKey(system, manifest.Version), manifest); err != nil {
+		t.Fatal(err)
+	}
+	notifications := make(chan string, 2)
+	client.SetNodeStateChangeHook(func(changed System) {
+		notifications <- changed.Metadata.Name
+	})
+	if _, err := client.RollbackRelease(t.Context(), system, manifest.Version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.RestartRelease(t.Context(), system); err != nil {
+		t.Fatal(err)
+	}
+	for index := 0; index < 2; index++ {
+		select {
+		case name := <-notifications:
+			if name != system.Metadata.Name {
+				t.Fatalf("notification system=%q", name)
+			}
+		default:
+			t.Fatalf("missing node state notification %d", index)
+		}
+	}
+}
+
 func TestSystemdQuoteArgRejectsControlCharactersAndEscapesSpecifiers(t *testing.T) {
 	for _, value := range []string{"line\nbreak", "carriage\rreturn", "nul\x00byte"} {
 		if _, err := systemdQuoteArg(value); err == nil {

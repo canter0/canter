@@ -26,6 +26,10 @@ func TestClientUsesScopedBearerAndTypedRoutes(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(sdk.NodeSnapshot{SchemaVersion: "v1", System: "api", Generation: "one"})
 		case "/v1/node/artifacts/abc":
 			_, _ = w.Write([]byte("artifact"))
+		case "/v1/node/manifests/def":
+			_, _ = w.Write([]byte("manifest"))
+		case "/v1/node/blobs/ghi":
+			_, _ = w.Write([]byte("blob"))
 		case "/v1/node/observed":
 			_ = json.NewDecoder(r.Body).Decode(&observed)
 			_ = json.NewEncoder(w).Encode(map[string]bool{"accepted": true})
@@ -50,11 +54,56 @@ func TestClientUsesScopedBearerAndTypedRoutes(t *testing.T) {
 	if err != nil || string(b) != "artifact" {
 		t.Fatalf("artifact=%q err=%v", b, err)
 	}
+	b, err = client.Manifest(t.Context(), "def")
+	if err != nil || string(b) != "manifest" {
+		t.Fatalf("manifest=%q err=%v", b, err)
+	}
+	b, err = client.Blob(t.Context(), "ghi")
+	if err != nil || string(b) != "blob" {
+		t.Fatalf("blob=%q err=%v", b, err)
+	}
 	if err := client.PutObserved(t.Context(), sdk.ObservedRelease{SchemaVersion: "v1", System: "api"}); err != nil {
 		t.Fatal(err)
 	}
 	if observed.System != "api" {
 		t.Fatalf("observed=%#v", observed)
+	}
+}
+
+func TestClientWatchHandlesSnapshotAndNotModified(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/node/watch" {
+			http.NotFound(w, r)
+			return
+		}
+		if r.Header.Get("Authorization") != "Bearer cn_test" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Query().Get("since") == "one" {
+			w.Header().Set("ETag", `"one"`)
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		w.Header().Set("ETag", `"two"`)
+		_ = json.NewEncoder(w).Encode(sdk.NodeSnapshot{SchemaVersion: "v1", System: "api", Generation: "two"})
+	}))
+	defer server.Close()
+	tokenFile := filepath.Join(t.TempDir(), "node.token")
+	if err := os.WriteFile(tokenFile, []byte("cn_test\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	client, err := NewWithHTTPClient(server.URL, tokenFile, server.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, etag, changed, err := client.Watch(t.Context(), "")
+	if err != nil || !changed || etag != "two" || snapshot.Generation != "two" {
+		t.Fatalf("watch snapshot=%#v etag=%q changed=%t err=%v", snapshot, etag, changed, err)
+	}
+	snapshot, etag, changed, err = client.Watch(t.Context(), "one")
+	if err != nil || changed || etag != "one" || snapshot.SchemaVersion != "" {
+		t.Fatalf("not-modified snapshot=%#v etag=%q changed=%t err=%v", snapshot, etag, changed, err)
 	}
 }
 

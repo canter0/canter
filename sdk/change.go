@@ -586,6 +586,7 @@ func (c *Client) executeChangeOperation(ctx context.Context, system System, chan
 		if err := c.m1.PutJSON(ctx, runtimeActionRequestKey(system), action); err != nil {
 			return "", err
 		}
+		c.notifyNodeStateChanged(system)
 		result, err := c.waitRuntimeAction(ctx, system, action.ID)
 		if err != nil {
 			return "", err
@@ -610,6 +611,7 @@ func (c *Client) executeChangeOperation(ctx context.Context, system System, chan
 		if err := c.m1.PutJSON(ctx, desiredKey(system), change.Plan.Release); err != nil {
 			return "", err
 		}
+		c.notifyNodeStateChanged(system)
 		return "desired release set to exact artifact " + change.Plan.Release.ArtifactSHA, nil
 	case "release.scale":
 		if change.Plan.Scale == nil || change.Plan.Release.Replicas != change.Plan.Scale.ToReplicas {
@@ -624,6 +626,7 @@ func (c *Client) executeChangeOperation(ctx context.Context, system System, chan
 		if err := c.m1.PutJSON(ctx, desiredKey(system), change.Plan.Release); err != nil {
 			return "", err
 		}
+		c.notifyNodeStateChanged(system)
 		return fmt.Sprintf("desired application capacity set to %d replicas without changing the release artifact", change.Plan.Scale.ToReplicas), nil
 	case "release.wait-healthy":
 		observed, err := c.waitReleaseVersion(ctx, system, change.Plan.Release.Version, 45*time.Second)
@@ -698,6 +701,7 @@ func (c *Client) compensateChange(ctx context.Context, system System, change *Ch
 			_ = c.saveChange(ctx, system, change)
 			return err
 		}
+		c.notifyNodeStateChanged(system)
 		if _, err := c.waitReleaseReplicas(ctx, system, restore.Version, restore.Replicas, 45*time.Second); err != nil {
 			change.Phase = "escalated"
 			_ = c.saveChange(ctx, system, change)
@@ -722,6 +726,7 @@ func (c *Client) compensateChange(ctx context.Context, system System, change *Ch
 			_ = c.saveChange(ctx, system, change)
 			return err
 		}
+		c.notifyNodeStateChanged(system)
 		if _, err := c.waitReleaseVersion(ctx, system, base.Version, 45*time.Second); err != nil {
 			change.Phase = "escalated"
 			_ = c.saveChange(ctx, system, change)

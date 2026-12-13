@@ -97,8 +97,9 @@ func main() {
 	}
 	nodeGatewayURL := os.Getenv("CANTER_NODE_GATEWAY_URL")
 	service := &controlplane.Service{Store: store, Engine: client, NodeGateway: client, NodeGatewayURL: nodeGatewayURL}
+	client.SetNodeStateChangeHook(service.NotifyNodeChangedForSystem)
 	workerID, _ := os.Hostname()
-	dispatcher := &controlplane.Dispatcher{Store: store, Engine: client, WorkerID: "control-plane/" + workerID}
+	dispatcher := &controlplane.Dispatcher{Store: store, Engine: client, Service: service, WorkerID: "control-plane/" + workerID}
 
 	var nodeBinary []byte
 	if nodePath := os.Getenv("CANTER_NODE_BINARY_PATH"); nodePath != "" {
