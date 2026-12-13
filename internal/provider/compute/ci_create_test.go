@@ -699,6 +699,33 @@ func TestCIRunnerCreatePublicCapacityFallback(t *testing.T) {
 		return subnet
 	}
 
+	for _, body := range []string{"", " \r\n"} {
+		t.Run("empty success tries next feed", func(t *testing.T) {
+			hit := make(chan struct{}, 1)
+			first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				select {
+				case hit <- struct{}{}:
+				default:
+				}
+				if r.Header.Get("X-Auth-Token") != "" || r.Header.Get("Authorization") != "" {
+					t.Error("public feed received credentials")
+				}
+				w.WriteHeader(http.StatusOK)
+				_, _ = w.Write([]byte(body))
+			}))
+			defer first.Close()
+			t.Setenv("CANTER_COMPUTE_REGIONS_FEED_URL", first.URL)
+			if got := check(t, func(f *ciCreateFixture) { f.avail = nil }); got != "subnet-a" {
+				t.Fatalf("subnet=%s", got)
+			}
+			select {
+			case <-hit:
+			default:
+				t.Fatal("override feed was not queried")
+			}
+		})
+	}
+
 	t.Run("member 404 falls back", func(t *testing.T) {
 		if subnet := check(t, func(f *ciCreateFixture) { f.avail = nil }); subnet != "subnet-a" {
 			t.Fatalf("subnet=%s", subnet)
@@ -734,6 +761,32 @@ func TestCIRunnerCreatePublicCapacityFallback(t *testing.T) {
 			t.Fatalf("subnet=%s", subnet)
 		}
 	})
+}
+
+func TestCIRunnerCreatePublicCapacityOutOfStockDoesNotFallBack(t *testing.T) {
+	first := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Auth-Token") != "" || r.Header.Get("Authorization") != "" {
+			t.Error("public feed received credentials")
+		}
+		ciCreateWriteJSON(w, http.StatusOK, []any{map[string]any{
+			"region": "test", "is_available": true, "is_maintenance": false, "is_read_only": false,
+			"is_out_of_stock": true, "dynamic_status": "ok", "dynamic_age_seconds": 3,
+			"networks": []any{map[string]any{"network_id": "net-1", "available_ips_v4": 5}},
+		}})
+	}))
+	defer first.Close()
+	t.Setenv("CANTER_COMPUTE_REGIONS_FEED_URL", first.URL)
+	srv, f := newCICreateFixture(t)
+	f.avail = nil
+	res, err := ciCreateClient(t, srv).CreateCIRunner(context.Background(), ciCreateRequest(2))
+	if err == nil || len(f.postLog()) != 0 || res.MutationAttempted || !res.CreationSettled {
+		t.Fatalf("err=%v res=%+v posts=%d", err, res, len(f.postLog()))
+	}
+	for _, call := range f.requestLog() {
+		if call == "GET /api/regions/" {
+			t.Fatal("substantive out-of-stock response fell back to another feed")
+		}
+	}
 }
 
 func TestCIRunnerCreatePublicCapacityRejects(t *testing.T) {
