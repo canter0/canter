@@ -15,10 +15,11 @@ import SandboxEnvironmentFields, { emptyEnvironmentDraft, parseSandboxEnvironmen
 // The captured source never changes while the dialog is open; the submitted
 // body and idempotency key are held across retries so an uncertain response
 // cannot create a second machine.
-export function SandboxCopyDialog({ workspaceId, source, sizes, onClose }: {
+export function SandboxCopyDialog({ workspaceId, source, sizes, unlimitedHours, onClose }: {
 	workspaceId: string;
 	source: SandboxCreateSource;
 	sizes: SandboxSize[];
+	unlimitedHours?: boolean;
 	onClose: () => void;
 }) {
 	const { signal } = useRequestScope();
@@ -84,7 +85,7 @@ export function SandboxCopyDialog({ workspaceId, source, sizes, onClose }: {
 				<span>Desktop</span>
 			</label>
 			<p className={dialogStyles.field} style={{ marginTop: -8 }}>A shared graphical desktop. Requires at least 2 vCPUs and 4 GiB RAM.</p>
-			<p>Free sandboxes sleep after 15 idle minutes and share 50 awake-hours monthly; paid sizes bill while running.</p>
+			<p>Free sandboxes sleep after 15 idle minutes. {unlimitedHours ? "This workspace has unlimited free hours." : "Free sandboxes share 50 awake-hours per month."} Paid sizes bill while running.</p>
 			<SandboxEnvironmentFields workspaceId={workspaceId} draft={environment} onChange={setEnvironment} restoring disabled={pending || locked} />
 			{error ? <p className={dialogStyles.error} role="alert">{error}</p> : null}
 			{locked && !pending ? <p>Retry sends the same request. Check your sandbox list before starting a separate request. <button type="button" className={styles.secondaryButton} onClick={() => {

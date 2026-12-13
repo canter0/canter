@@ -453,9 +453,9 @@ func TestSandboxFreeClockStartsWhenReady(t *testing.T) {
 	actor := sdk.ActorRef{Kind: "human", ID: f.account.ID}
 	usage := func(want int64) {
 		t.Helper()
-		got, err := f.s.SandboxFreeUsage(ctx, f.s.pool, f.space.ID, now)
-		if err != nil || got != want {
-			t.Fatalf("used %d seconds, want %d: %v", got, want, err)
+		got, err := f.h.config.Sandboxes.freeUsage(ctx, f.s.pool, f.space.ID, now)
+		if err != nil || got.UsedSeconds != want {
+			t.Fatalf("used %d seconds, want %d: %v", got.UsedSeconds, want, err)
 		}
 	}
 	failed := f.create(t, "first", "free-1x1", http.StatusAccepted)
@@ -754,9 +754,9 @@ func TestSandboxFlushIsPerSandbox(t *testing.T) {
 	if err := f.s.pool.QueryRow(ctx, `SELECT awake_seconds FROM sandbox_free_usage WHERE workspace_id=$1`, f.space.ID).Scan(&stored); err != nil || stored < 560 || stored > 660 {
 		t.Fatalf("only slept sandbox's time flushed: %d %v", stored, err)
 	}
-	used, err := f.s.SandboxFreeUsage(ctx, f.s.pool, f.space.ID, f.s.now())
-	if err != nil || used <= stored {
-		t.Fatalf("remaining sandbox not accruing: stored=%d used=%d", stored, used)
+	used, err := f.h.config.Sandboxes.freeUsage(ctx, f.s.pool, f.space.ID, f.s.now())
+	if err != nil || used.UsedSeconds <= stored {
+		t.Fatalf("remaining sandbox not accruing: stored=%d used=%d", stored, used.UsedSeconds)
 	}
 }
 
@@ -2427,9 +2427,9 @@ func TestSandboxFreeUsageAcrossUTCMonth(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Only February's 30 live seconds belong to February's allowance.
-	used, err := f.s.SandboxFreeUsage(ctx, tx, f.space.ID, now)
-	if err != nil || used != 41 {
-		t.Fatalf("February live usage: %d, %v", used, err)
+	used, err := f.h.config.Sandboxes.freeUsage(ctx, tx, f.space.ID, now)
+	if err != nil || used.UsedSeconds != 41 {
+		t.Fatalf("February live usage: %d, %v", used.UsedSeconds, err)
 	}
 	for i := 0; i < 2; i++ {
 		if err := flushSandboxAwake(ctx, tx, f.space.ID, v.ID, now); err != nil {
@@ -2442,9 +2442,9 @@ func TestSandboxFreeUsageAcrossUTCMonth(t *testing.T) {
 			t.Fatalf("%s ledger: %d, want %d (%v)", month, seconds, expected, err)
 		}
 	}
-	used, err = f.s.SandboxFreeUsage(ctx, tx, f.space.ID, now)
-	if err != nil || used != 41 {
-		t.Fatalf("February flushed usage: %d, %v", used, err)
+	used, err = f.h.config.Sandboxes.freeUsage(ctx, tx, f.space.ID, now)
+	if err != nil || used.UsedSeconds != 41 {
+		t.Fatalf("February flushed usage: %d, %v", used.UsedSeconds, err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		t.Fatal(err)
@@ -4545,5 +4545,82 @@ func TestSandboxTouchThrottlesWrites(t *testing.T) {
 		if got.LastUsedAt == nil || !got.LastUsedAt.Equal(want) {
 			t.Fatalf("touch at +%ds: last_used_at = %v, want %v", step.elapsed, got.LastUsedAt, want)
 		}
+	}
+}
+
+func TestSandboxUnlimitedHoursGrant(t *testing.T) {
+	f := sandboxFixture(t)
+	ctx := context.Background()
+	f.enable(t)
+	workspace := f.space.ID
+	actor := sdk.ActorRef{Kind: "human", ID: f.account.ID}
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := f.s.pool.Exec(ctx, query, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`INSERT INTO sandbox_free_usage(workspace_id,month,awake_seconds) VALUES($1,$2,183600)`, workspace, sandboxMonth(f.s.now()))
+	exec(`INSERT INTO sandbox_unlimited_hours(workspace_id) VALUES($1)`, workspace)
+	_, other, _ := workspaceSession(t, f.s, "other-sandbox-owner@example.com")
+	for _, tc := range []struct {
+		id        string
+		when      time.Time
+		unlimited bool
+	}{
+		{other.ID, f.s.now(), false},
+		{workspace, f.s.now().AddDate(0, 1, 0), true},
+	} {
+		u, err := f.h.config.Sandboxes.freeUsage(ctx, f.s.pool, tc.id, tc.when)
+		if err != nil || u.Unlimited != tc.unlimited || u.UsedSeconds != 0 || (!u.Unlimited && u.LimitSeconds != 50*3600) {
+			t.Fatalf("workspace and month scope: %+v, %v", u, err)
+		}
+	}
+	checkList := func(unlimited bool, limit int64) {
+		t.Helper()
+		resp := requestJSON(t, f.h, http.MethodGet, "/v1/workspaces/"+workspace+"/sandboxes", nil, f.cookie)
+		requireStatus(t, resp, http.StatusOK)
+		var list struct {
+			Usage sandboxFreeUsage `json:"freeUsage"`
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &list); err != nil || list.Usage.Unlimited != unlimited || list.Usage.LimitSeconds != limit || list.Usage.UsedSeconds < 51*3600 {
+			t.Fatalf("HTTP usage: %+v, %v", list.Usage, err)
+		}
+		tool, err := f.h.callSandboxTool(ctx, workspace, f.account.ID, actor, false, "canter_sandbox_list", json.RawMessage(`{}`))
+		if err != nil || tool.(map[string]any)["freeUsage"] != list.Usage {
+			t.Fatalf("tool usage differs from HTTP: %v", err)
+		}
+	}
+	checkList(true, 0)
+	f.create(t, "paid", "s-1x2", http.StatusConflict)
+	v := f.create(t, "always-free", "free-1x1", http.StatusAccepted)
+	d := &SandboxDispatcher{Server: f.h}
+	reconcile := func(want string) {
+		t.Helper()
+		if err := d.Reconcile(ctx, workspace, v.ID); err != nil {
+			t.Fatal(err)
+		}
+		current, err := f.s.Sandbox(ctx, workspace, v.ID)
+		if err != nil || current.Phase != want {
+			t.Fatalf("want %s, got %s: %v", want, current.Phase, err)
+		}
+	}
+	reconcile("ready")
+	reconcile("ready")
+	exec(`UPDATE sandboxes SET awake_since=now()-interval '30 minutes' WHERE id=$1`, v.ID)
+	reconcile("asleep")
+	if err := f.h.RequestSandboxWake(ctx, workspace, v.ID, f.account.ID, actor); err != nil {
+		t.Fatal(err)
+	}
+	reconcile("ready")
+	for i := 1; i < 5; i++ {
+		f.create(t, fmt.Sprintf("extra-%d", i), "free-1x1", http.StatusAccepted)
+	}
+	f.create(t, "over", "free-1x1", http.StatusTooManyRequests)
+	exec(`DELETE FROM sandbox_unlimited_hours WHERE workspace_id=$1`, workspace)
+	reconcile("asleep")
+	checkList(false, 50*3600)
+	if err := f.h.RequestSandboxWake(ctx, workspace, v.ID, f.account.ID, actor); !errors.Is(err, ErrCapacity) {
+		t.Fatalf("wake after revocation: %v", err)
 	}
 }

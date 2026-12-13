@@ -312,20 +312,33 @@ func sandboxMonth(now time.Time) string {
 	return now.UTC().Format("2006-01") + "-01"
 }
 
-// SandboxFreeUsage returns accrued free-tier awake seconds for the current UTC
-// month, including not-yet-flushed time on running free sandboxes.
-func (s *Store) SandboxFreeUsage(ctx context.Context, q artifactQueryer, workspace string, now time.Time) (int64, error) {
-	var stored int64
-	if err := q.QueryRow(ctx, `SELECT COALESCE(awake_seconds,0) FROM sandbox_free_usage WHERE workspace_id=$1 AND month=$2`, workspace, sandboxMonth(now)).Scan(&stored); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return 0, err
-	}
-	var live int64
+type sandboxFreeUsage struct {
+	UsedSeconds  int64 `json:"usedSeconds"`
+	LimitSeconds int64 `json:"limitSeconds"` // Zero only for an unlimited grant.
+	Unlimited    bool  `json:"unlimited,omitempty"`
+}
+
+func (u sandboxFreeUsage) exhausted() bool {
+	return !u.Unlimited && u.UsedSeconds >= u.LimitSeconds
+}
+
+// Read the grant, current UTC month's ledger and unflushed time in one
+// snapshot. Unlimited workspaces still accrue usage, including across revocation.
+func (c SandboxConfig) freeUsage(ctx context.Context, q artifactQueryer, workspace string, now time.Time) (sandboxFreeUsage, error) {
 	utc := now.UTC()
 	monthStart := time.Date(utc.Year(), utc.Month(), 1, 0, 0, 0, 0, time.UTC)
-	if err := q.QueryRow(ctx, `SELECT COALESCE(sum(GREATEST(0,EXTRACT(EPOCH FROM $2-GREATEST(awake_since,$3::timestamptz)))),0)::bigint FROM sandboxes WHERE workspace_id=$1 AND tier='free' AND awake_since IS NOT NULL AND phase<>'deleted'`, workspace, now, monthStart).Scan(&live); err != nil {
-		return 0, err
+	var u sandboxFreeUsage
+	err := q.QueryRow(ctx, `
+        SELECT COALESCE((SELECT awake_seconds FROM sandbox_free_usage WHERE workspace_id=$1 AND month=$2), 0)
+             + COALESCE(sum(GREATEST(0, EXTRACT(EPOCH FROM $3::timestamptz - GREATEST(awake_since,$4::timestamptz)))), 0)::bigint,
+               EXISTS (SELECT 1 FROM sandbox_unlimited_hours WHERE workspace_id=$1)
+        FROM sandboxes
+        WHERE workspace_id=$1 AND tier='free' AND awake_since IS NOT NULL AND phase<>'deleted'`,
+		workspace, sandboxMonth(now), now, monthStart).Scan(&u.UsedSeconds, &u.Unlimited)
+	if !u.Unlimited {
+		u.LimitSeconds = c.freeSecondsPerMonth()
 	}
-	return stored + live, nil
+	return u, err
 }
 
 // flushSandboxAwake moves one free sandbox's awake time into the monthly row
@@ -489,11 +502,11 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 		return Sandbox{}, fmt.Errorf("%w: this organization already has its allowed %s sandboxes", ErrCapacity, tier)
 	}
 	if tier == "free" {
-		used, err := h.service.Store.SandboxFreeUsage(ctx, tx, workspace, now)
+		usage, err := cfg.freeUsage(ctx, tx, workspace, now)
 		if err != nil {
 			return Sandbox{}, err
 		}
-		if used >= cfg.freeSecondsPerMonth() {
+		if usage.exhausted() {
 			return Sandbox{}, fmt.Errorf("%w: this month's free sandbox hours are used up", ErrCapacity)
 		}
 	} else {
@@ -695,11 +708,11 @@ func (h *HTTPServer) RequestSandboxWake(ctx context.Context, workspace, id, acco
 		return ErrNotFound
 	}
 	if v.Tier == "free" {
-		used, err := h.service.Store.SandboxFreeUsage(ctx, tx, workspace, now)
+		usage, err := cfg.freeUsage(ctx, tx, workspace, now)
 		if err != nil {
 			return err
 		}
-		if used >= cfg.freeSecondsPerMonth() {
+		if usage.exhausted() {
 			return fmt.Errorf("%w: this month's free sandbox hours are used up", ErrCapacity)
 		}
 	} else {
@@ -1098,8 +1111,8 @@ func (d *SandboxDispatcher) Reconcile(ctx context.Context, workspace, id string)
 	now := s.now()
 	// Free-tier accounting: force sleep once the monthly budget is spent.
 	if v.Tier == "free" && (v.Phase == "ready" || v.Phase == "queued" || v.Phase == "provisioning" || v.Phase == "waking") {
-		used, e := s.SandboxFreeUsage(ctx, conn, workspace, now)
-		if e == nil && used >= h.config.Sandboxes.freeSecondsPerMonth() {
+		usage, e := h.config.Sandboxes.freeUsage(ctx, conn, workspace, now)
+		if e == nil && usage.exhausted() {
 			if v.Phase == "waking" && !v.SleepRequested {
 				v.Failure = ""
 			}

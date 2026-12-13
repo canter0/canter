@@ -316,7 +316,7 @@ export function SandboxSavedEnvironments({ workspaceId, writer, sandbox, onResto
 		</> : null}
 		{dialog?.kind === "rename" && writer && enabled ? <RenameDialog snapshot={dialog.snapshot} pending={busy !== ""} error={error} onSubmit={async name => { const signal = requestSignal(); if (await rename(dialog.snapshot, name) && !signal.aborted) setDialog(null); }} onClose={() => setDialog(null)} /> : null}
 		{dialog?.kind === "template" && writer && enabled ? <TemplateDialog snapshot={dialog.snapshot} templates={templates} pending={busy !== ""} error={error} onSubmit={async (templateId, name) => { const signal = requestSignal(); if (await saveAsTemplate(dialog.snapshot, templateId, name) && !signal.aborted) setDialog(null); }} onClose={() => setDialog(null)} /> : null}
-		{dialog?.kind === "copy" && writer && enabled ? <SandboxCopyDialog workspaceId={workspaceId} source={dialog.source} sizes={sizes} onClose={() => setDialog(null)} /> : null}
+		{dialog?.kind === "copy" && writer && enabled ? <SandboxCopyDialog workspaceId={workspaceId} source={dialog.source} sizes={sizes} unlimitedHours={list?.freeUsage.unlimited} onClose={() => setDialog(null)} /> : null}
 	</section>;
 }
 
