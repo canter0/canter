@@ -123,10 +123,12 @@ export function SandboxDashboard({ workspaceId, onSelect, onRequest }: { workspa
         <div className={styles.usage}>
           <dt>Free hours</dt>
           <dd>
-            <span className={styles.mono}>{freeUsed}<small> / {freeLimit} h</small></span>
-            <Meter value={Math.min(freeUsed, freeLimit)} max={freeLimit} aria-label={`${freeUsed} of ${freeLimit} free hours used this month`} className={styles.meter}>
-              <MeterTrack className={styles.meterTrack}><MeterIndicator className={styles.meterIndicator} /></MeterTrack>
-            </Meter>
+            {result.freeUsage.unlimited ? <span className={styles.mono}>Unlimited<small> · {freeUsed} h used this month</small></span> : <>
+              <span className={styles.mono}>{freeUsed}<small> / {freeLimit} h</small></span>
+              <Meter value={Math.min(freeUsed, freeLimit)} max={freeLimit} aria-label={`${freeUsed} of ${freeLimit} free hours used this month`} className={styles.meter}>
+                <MeterTrack className={styles.meterTrack}><MeterIndicator className={styles.meterIndicator} /></MeterTrack>
+              </Meter>
+            </>}
           </dd>
         </div>
       </dl>

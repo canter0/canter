@@ -22,7 +22,7 @@ export type Sandbox = {
 };
 export type SandboxSize = { id: string; vcpus: number; memoryMiB: number; diskGiB: number; free: boolean; monthlyCents: number };
 export type SandboxLimits = { maxCommandSeconds: number; maxFileBytes: number; uploadChunkBytes: number; defaultIdleSeconds: number; maxJobLogBytes: number };
-export type SandboxListResponse = { sandboxes: Sandbox[]; enabled: boolean; previewsEnabled?: boolean; sizes?: SandboxSize[]; limits?: SandboxLimits; freeUsage: { usedSeconds: number; limitSeconds: number } };
+export type SandboxListResponse = { sandboxes: Sandbox[]; enabled: boolean; previewsEnabled?: boolean; sizes?: SandboxSize[]; limits?: SandboxLimits; freeUsage: { usedSeconds: number; limitSeconds: number; unlimited?: boolean } };
 export type SandboxJob = { jobId: string; status: string; exitCode?: number; updatedAt?: string; logTruncated?: boolean; error?: string };
 export type JobLogChunk = { jobId: string; stream: string; dataBase64: string; offset: number; nextOffset: number; eof: boolean; status: string; exitCode?: number; logTruncated?: boolean };
 export type SandboxMetrics = { sampledAt: string; uptimeSeconds: number; cpu: { count: number; load1: number; load5: number; load15: number }; memory: { totalBytes: number; availableBytes: number; usedBytes: number }; disk: { totalBytes: number; usedBytes: number; availableBytes: number } };
