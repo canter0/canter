@@ -101,7 +101,7 @@ function SidebarDropdown({ label, glyph, upward = false, children }: { label: st
   </div>;
 }
 
-export function AppShell({ active, context, children, onNewInstruction, agentView, settingsNavigation, pageTitle, pageKey, workspaceCommands = [], onboarding = false, onboardingTransition = false, sidebarContent, pageIcon, pageAction, pageTitleAction }: { active: NavItem; context?: string; children: ReactNode; onNewInstruction?: () => void; agentView?: boolean; settingsNavigation?: ReactNode; pageTitle?: string; pageKey?: string; workspaceCommands?: SpotlightCommand[]; onboarding?: boolean; onboardingTransition?: boolean; sidebarContent?: ReactNode; pageIcon?: ReactNode; pageAction?: ReactNode; pageTitleAction?: () => void }) {
+export function AppShell({ active, context, children, onNewInstruction, agentView, settingsNavigation, pageTitle, pageKey, workspaceCommands = [], onboarding = false, onboardingTransition = false, sidebarContent, pageIcon, pageAction, pageTitleAction }: { active: NavItem; context?: string; children: ReactNode; onNewInstruction?: () => void; agentView?: boolean; settingsNavigation?: ReactNode; pageTitle?: string; pageKey?: string; workspaceCommands?: SpotlightCommand[]; onboarding?: boolean; onboardingTransition?: boolean; sidebarContent?: ReactNode | ((closeNavigation: () => void) => ReactNode); pageIcon?: ReactNode; pageAction?: ReactNode; pageTitleAction?: () => void }) {
   const { data, loading, unavailable, error, retry, collapsed, setCollapsed, setPageTitle, releaseUpdate } = useWorkspace();
   const embedded = useSurfaceWorkspace();
   const pageFocused = useSyncExternalStore(subscribeToPageFocus, pageIsFocused, serverPageIsFocused);
@@ -139,6 +139,7 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
   const navigationBackdrop = useRef<HTMLDivElement>(null);
   const closeNavigation = useCallback(() => setMobileOpen(false), []);
   const navigationModal = mobile && mobileOpen;
+  const customSidebar = typeof sidebarContent === "function" ? sidebarContent(closeNavigation) : sidebarContent;
   useFocusContainment(navigationModal, sidebar, closeNavigation, navigationTrigger, navigationBackdrop);
   useEffect(() => {
     const media = window.matchMedia("(max-width: 1023px)");
@@ -242,12 +243,12 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
           <div className={styles.historyControls}><button className={`${styles.iconButton} ${styles.historyBack}`} type="button" title="Back" aria-label="Go back" disabled={showTabs ? !sessionTabs?.canBack : !canGoBack} onClick={() => { if (showTabs) sessionTabs?.back(); else router.back(); }}><WorkspaceIcon name="right" width="20" height="20" /></button><button className={styles.iconButton} type="button" title="Forward" aria-label="Go forward" disabled={showTabs ? !sessionTabs?.canForward : !canGoForward} onClick={() => { if (showTabs) sessionTabs?.forward(); else router.forward(); }}><WorkspaceIcon name="right" width="20" height="20" /></button></div>
           <button className={`${styles.iconButton} ${styles.mobileClose}`} aria-label="Close navigation" onClick={() => setMobileOpen(false)}><WorkspaceIcon name="close" /></button>
         </div>
-        {navActive !== "Customize" && <div className={styles.workspaceIdentity}>
+        {navActive !== "Customize" && navActive !== "CI" && <div className={styles.workspaceIdentity}>
           <div className={`${styles.navigation} ${styles.newSessionSlot}`}>{renderNavLink(navigation[0])}</div>
           <button type="button" className={`${styles.iconButton} ${styles.workspaceSearch}`} aria-label="Search organization" title="Spotlight · ⌘K" aria-haspopup="dialog" aria-expanded={searchOpen} onClick={() => setSearchOpen(true)}><WorkspaceIcon name="search" width="20" height="20" /></button>
           <WorkspaceInbox collapsed={collapsed} onOpen={closeNavigation} navigationTrigger={navigationTrigger} />
         </div>}
-        {sidebarSettings ?? <>{sidebarContent ?? <><MotionNav name="workspace" className={styles.navigation} label="Main navigation">
+        {sidebarSettings ?? <>{customSidebar ?? <><MotionNav name="workspace" className={styles.navigation} label="Main navigation">
           {navigation.slice(1).map(renderNavLink)}
         </MotionNav>
         <div className={styles.recentSection} role="region" aria-label="Conversations" tabIndex={0}>
