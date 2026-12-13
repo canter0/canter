@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { Check, ChevronDown, ChevronUp, Link2, Search } from "lucide-react";
 import { CanterAPIError, canterFetch } from "@/lib/canter-api";
 import { ciLogCollectionNotice, type CILogCollection } from "@/lib/ci";
 import ci from "./ci.module.css";
@@ -25,15 +26,12 @@ export function CiLogReader({ workspaceId, endpoint, anchor, active, collection,
   onAnchor: (offset: number) => void;
 }) {
   const [page, setPage] = useState<LogPage | null>(null);
-  const [input, setInput] = useState("");
+  const [query, setQuery] = useState("");
   const [match, setMatch] = useState(0);
-  const [offset, setOffset] = useState(0);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [ignoreSearch, setIgnoreSearch] = useState(false);
   const scrollBox = useRef<HTMLDivElement>(null);
-  const query = ignoreSearch ? "" : input;
   const queryTooLong = new TextEncoder().encode(query).length > 256;
   const collectionState = collection?.state;
   const collectionTruncated = collection?.truncated === true;
@@ -42,7 +40,7 @@ export function CiLogReader({ workspaceId, endpoint, anchor, active, collection,
     const controller = new AbortController();
     if (queryTooLong) return;
     const timer = window.setTimeout(() => {
-      const params = new URLSearchParams({ offset: String(anchor ?? offset) });
+      const params = new URLSearchParams({ offset: String(anchor ?? 0) });
       if (query) {
         params.set("q", query);
         params.set("match", String(match));
@@ -63,7 +61,7 @@ export function CiLogReader({ workspaceId, endpoint, anchor, active, collection,
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [endpoint, anchor, offset, query, match, queryTooLong, retry, collectionState, collectionTruncated]);
+  }, [endpoint, anchor, query, match, queryTooLong, retry, collectionState, collectionTruncated]);
 
   const highlighted = page?.matchOffset ?? anchor;
   useEffect(() => {
@@ -75,8 +73,9 @@ export function CiLogReader({ workspaceId, endpoint, anchor, active, collection,
   }, [highlighted]);
 
   function movePage(target: number) {
-    setIgnoreSearch(true);
-    setOffset(target);
+    setQuery("");
+    setMatch(0);
+    setCopied(false);
     onAnchor(target);
     if (scrollBox.current) scrollBox.current.scrollTop = 0;
   }
@@ -93,37 +92,39 @@ export function CiLogReader({ workspaceId, endpoint, anchor, active, collection,
 
   const notice = ciLogCollectionNotice(collection);
   return <section className={ci.detailSection} aria-label="CI logs">
-    <h3>Logs</h3>
     <div className={ci.logToolbar}>
-      <input className={ci.filterInput} type="search" aria-label="Search retained output" placeholder="Search retained output…" value={input} maxLength={256} onChange={event => {
-        setInput(event.target.value);
-        setIgnoreSearch(false);
-        setMatch(0);
-        setCopied(false);
-      }} />
-      {query && !queryTooLong ? <span className={ci.logCount} role="status">{page?.match == null ? "No matches" : `${page.match + 1} of ${page.matches}`}</span> : null}
-      <button type="button" className={ci.copyButton} disabled={!query || !page?.match} onClick={() => { setMatch(match - 1); setCopied(false); }}>Previous match</button>
-      <button type="button" className={ci.copyButton} disabled={!query || page?.match == null || page.match + 1 >= page.matches} onClick={() => { setMatch(match + 1); setCopied(false); }}>Next match</button>
-      <button type="button" className={ci.copyButton} onClick={copyLink}>{copied ? "Copied" : "Copy link"}</button>
+      <h2>Logs</h2>
+      <label className={ci.search}>
+        <Search size={14} aria-hidden="true" />
+        <input type="search" aria-label="Search retained output" placeholder="Search logs…" value={query} maxLength={256} onChange={event => {
+          setQuery(event.target.value);
+          setMatch(0);
+          setCopied(false);
+        }} />
+      </label>
+      {query && !queryTooLong && <>
+        <span className={ci.logCount} role="status">{page?.match == null ? "No matches" : `${page.match + 1} of ${page.matches}`}</span>
+        <button type="button" className={ci.copyButton} aria-label="Previous match" disabled={!page?.match} onClick={() => { setMatch(match - 1); setCopied(false); }}><ChevronUp size={15} /></button>
+        <button type="button" className={ci.copyButton} aria-label="Next match" disabled={page?.match == null || page.match + 1 >= page.matches} onClick={() => { setMatch(match + 1); setCopied(false); }}><ChevronDown size={15} /></button>
+      </>}
+      <button type="button" className={ci.copyButton} onClick={copyLink}>{copied ? <Check size={14} /> : <Link2 size={14} />}{copied ? "Copied" : "Copy link"}</button>
     </div>
-    {queryTooLong ? <p role="status" className={ci.logNotice}>Use a search of at most 256 bytes.</p> : null}
-    {error ? <p role="alert" className={ci.logNotice}>{page ? "Showing previously loaded output. " : ""}{error} <button type="button" className={ci.copyButton} onClick={() => setRetry(retry + 1)}>Retry</button></p> : null}
-    {collectionTruncated || page?.truncated ? <p role="status" className={ci.logNotice}>Canter retains up to 1 MiB of job output. {githubURL ? <a href={githubURL} target="_blank" rel="noreferrer">Open the job on GitHub</a> : null}</p> :
-      <p role="status" className={ci.logNotice}>{notice ?? (active ? "GitHub output is collected after the job finishes." : page?.lines.length ? "Retained output available." : page ? "No retained output is available." : "Loading retained output…")}</p>}
+    {queryTooLong && <p role="status" className={ci.logNotice}>Use a search of at most 256 bytes.</p>}
+    {error && <p role="alert" className={ci.logNotice}>{page ? "Showing previously loaded output. " : ""}{error} <button type="button" className={ci.copyButton} onClick={() => setRetry(retry + 1)}>Retry</button></p>}
     {page?.lines.length ? <>
       <div ref={scrollBox} className={`${ci.log} ${ci.logViewport}`} tabIndex={0} aria-label="Recorded log text">
-        {page.lines.map(line => <div key={line.offset} className={ci.logLine} data-offset={line.offset} data-current={highlighted === line.offset}>
-          <button type="button" className={ci.lineAnchor} aria-label={`Select ${line.stream} line at byte ${line.offset}`} onClick={() => {
-            setIgnoreSearch(true);
-            setCopied(false);
-            onAnchor(line.offset);
-          }}>{line.offset}</button><span className={ci.lineStream}>{line.stream}</span><span>{line.text.replace(/\n$/, "") || " "}</span>
+        {page.lines.map((line, index) => <div key={line.offset} className={ci.logLine} data-offset={line.offset} data-current={highlighted === line.offset} data-stream={line.stream}>
+          <button type="button" className={ci.lineAnchor} aria-label={`Select ${line.stream} line at byte ${line.offset}`} title={`${line.stream} · byte ${line.offset}`} onClick={() => movePage(line.offset)}>
+            {page.lines[0].offset === 0 ? index + 1 : <Link2 size={12} aria-hidden="true" />}
+          </button><span>{line.text.replace(/\n$/, "") || " "}</span>
         </div>)}
       </div>
-      <div className={ci.logToolbar}>
+      {(page.previous != null || page.next != null) && <div className={ci.logToolbar}>
         <button type="button" className={ci.copyButton} disabled={page.previous == null} onClick={() => movePage(page.previous!)}>Earlier output</button>
         <button type="button" className={ci.copyButton} disabled={page.next == null} onClick={() => movePage(page.next!)}>Later output</button>
-      </div>
+      </div>}
     </> : null}
+    {collectionTruncated || page?.truncated ? <p role="status" className={ci.logNotice}>Canter retains up to 1 MiB of job output. {githubURL ? <a href={githubURL} target="_blank" rel="noreferrer">Open the job on GitHub</a> : null}</p> :
+      <p role="status" className={ci.logNotice}>{notice ?? (active ? "GitHub output is collected after the job finishes." : page?.lines.length ? "Retained output available." : page ? "No retained output is available." : "Loading retained output…")}</p>}
   </section>;
 }
