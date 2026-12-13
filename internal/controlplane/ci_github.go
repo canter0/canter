@@ -208,7 +208,8 @@ type ciAppInstallation struct {
 		Login string `json:"login"`
 		Type  string `json:"type"`
 	} `json:"account"`
-	SuspendedAt *time.Time `json:"suspended_at"`
+	SuspendedAt         *time.Time `json:"suspended_at"`
+	RepositorySelection string     `json:"repository_selection"`
 }
 
 type ciGitHubUser struct {
@@ -265,6 +266,28 @@ func (c *ciGitHubClient) appInstallation(ctx context.Context, installationID int
 		return out, errors.New("invalid installation account")
 	}
 	return out, nil
+}
+
+// GitHub may not redirect an existing installation back to Canter. Offer
+// it as an option only; the normal callback rechecks ownership and scope.
+func (c *ciGitHubClient) personalInstallation(ctx context.Context, userToken string) *ciAppInstallation {
+	if userToken == "" {
+		return nil
+	}
+	discovery, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	user, err := c.userIdentity(discovery, userToken)
+	if err != nil || user.Login == "." || user.Login == ".." || strings.ContainsAny(user.Login, "/\\") {
+		return nil
+	}
+	var inst ciAppInstallation
+	if err := c.call(discovery, http.MethodGet, "/users/"+url.PathEscape(user.Login)+"/installation", "app", nil, &inst); err != nil {
+		return nil
+	}
+	if inst.ID <= 0 || inst.AppID != c.appID || inst.Account.Type != "User" || inst.Account.ID != user.ID || !strings.EqualFold(inst.Account.Login, user.Login) || inst.SuspendedAt != nil || (inst.RepositorySelection != "all" && inst.RepositorySelection != "selected") {
+		return nil
+	}
+	return &inst
 }
 
 func (c *ciGitHubClient) userIdentity(ctx context.Context, userToken string) (ciGitHubUser, error) {
@@ -338,8 +361,7 @@ func (h *HTTPServer) ciConnect(w http.ResponseWriter, r *http.Request, p Princip
 		writeError(w, http.StatusServiceUnavailable, errCINotConfigured)
 		return
 	}
-	_ = client
-	state, _, err := h.githubAccess(r.Context(), p.Account.ID, workspaceID)
+	state, userToken, err := h.githubAccess(r.Context(), p.Account.ID, workspaceID)
 	if err != nil {
 		writeStoreError(w, err)
 		return
@@ -348,6 +370,7 @@ func (h *HTTPServer) ciConnect(w http.ResponseWriter, r *http.Request, p Princip
 		writeError(w, http.StatusConflict, errCINoGitHub)
 		return
 	}
+	existing := client.personalInstallation(r.Context(), userToken)
 	raw := make([]byte, 32)
 	if _, err = rand.Read(raw); err != nil {
 		writeStoreError(w, err)
@@ -360,7 +383,11 @@ func (h *HTTPServer) ciConnect(w http.ResponseWriter, r *http.Request, p Princip
 		return
 	}
 	installURL := "https://github.com/apps/" + h.config.CI.AppSlug + "/installations/new?state=" + stateValue
-	writeJSON(w, http.StatusOK, map[string]any{"url": installURL})
+	out := map[string]any{"url": installURL}
+	if existing != nil {
+		out["existing"] = map[string]string{"id": strconv.FormatInt(existing.ID, 10), "owner": existing.Account.Login, "selection": existing.RepositorySelection}
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 func (h *HTTPServer) ciGitHubCallback(w http.ResponseWriter, r *http.Request) {

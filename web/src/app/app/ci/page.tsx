@@ -12,10 +12,10 @@ import { CanterAPIError, canterFetch, relativeTime, type Workspace } from "@/lib
 import { formatBytes } from "@/lib/sandboxes";
 import {
   ciJobActive, ciJobPhase, ciJobStateText, ciSizeLabel, ciStateText, featureStateText,
-  filterCIFJobs, formatDurationSeconds, formatMoneyMicros, formatReportedDurationMs,
+  existingCIPath, filterCIFJobs, formatDurationSeconds, formatMoneyMicros, formatReportedDurationMs,
   formatRatePerMinute, freePeriodText, metricText, monthlyQuotaText, parseCount,
   parseSpendCapCents, poolStateText, runsOnLabel, safeGitHubURL, shortSha, sizeSummary,
-  spendCapText, ciRunnerEvidenceRows, ciLogCollectionNotice, type CIJob, type CIJobDetail, type CIOverview, type CIPricingSize,
+  spendCapText, ciRunnerEvidenceRows, ciLogCollectionNotice, type CIExistingInstallation, type CIJob, type CIJobDetail, type CIOverview, type CIPricingSize,
 } from "@/lib/ci";
 import styles from "@/components/workspace.module.css";
 import ci from "./ci.module.css";
@@ -56,6 +56,7 @@ function CiDashboard({ workspace, memberships, productName }: { workspace: Works
   const [jobFilter, setJobFilter] = useState("");
   const [actionError, setActionError] = useState("");
   const [connecting, setConnecting] = useState(false);
+  const [existing, setExisting] = useState<{ install: CIExistingInstallation; path: string; github: string } | null>(null);
   const [connectError, setConnectError] = useState("");
   const loadSequence = useRef(0);
   const base = `/workspaces/${encodeURIComponent(workspace.id)}/ci`;
@@ -90,12 +91,16 @@ function CiDashboard({ workspace, memberships, productName }: { workspace: Works
     setConnecting(true);
     setConnectError("");
     try {
-      const result = await canterFetch<{ url: string }>(`${base}/github/connect`, { method: "POST", signal });
+      const result = await canterFetch<{ url: string; existing?: CIExistingInstallation }>(`${base}/github/connect`, { method: "POST", signal });
       if (signal.aborted) return;
       const url = safeGitHubURL(result.url);
       if (!url) {
         setConnectError("The server returned an unexpected GitHub connect URL.");
         return;
+      }
+      if (result.existing && !overview?.installations.length) {
+        const path = existingCIPath(url, result.existing);
+        if (path) { setExisting({ install: result.existing, path, github: url }); return; }
       }
       window.location.assign(url);
     } catch (cause) {
@@ -126,7 +131,11 @@ function CiDashboard({ workspace, memberships, productName }: { workspace: Works
     <div className={styles.pageHeading} data-motion="reveal"><div><h1>{productName}</h1><p>GitHub Actions runners for this organization.</p></div></div>
     {loadError ? <div role="alert" className={styles.error}>{loadError} <button onClick={() => void load()}>Try again</button></div> : null}
     {!overview ? <p role="status" className={styles.loading}>Loading CI…</p> : !overview.enabled || !overview.installations.length ? <div className={styles.emptyState} data-motion="reveal"><span className={styles.emptyIcon}><WorkspaceIcon name="changes" width="24" height="24" /></span><h2>Run GitHub Actions on Canter</h2><p>Connect GitHub, then point a workflow at a Canter runner. {pricing?.freeSecondsPerRun ? `The first ${freePeriodText(pricing.freeSecondsPerRun)} of every run is free.` : "Every run starts with a free period."}</p>
-      {owner ? <button type="button" className={styles.primaryButton} disabled={connecting || !githubAppReady} onClick={() => void connectGitHub()}>{connecting ? "Connecting…" : "Connect GitHub"}</button> : <p className={styles.status}>Ask an owner to connect GitHub.</p>}
+      {owner && existing ? <div role="status">
+        <p>Canter CI is installed for @{existing.install.owner}. Connect {existing.install.selection === "all" ? "all repositories" : "the repositories selected on GitHub"} to {workspace.name}?</p>
+        <button type="button" className={styles.primaryButton} onClick={() => window.location.assign(existing.path)}>Connect installation</button>{" "}
+        <button type="button" className={styles.secondaryButton} onClick={() => window.location.assign(existing.github)}>Manage on GitHub</button>
+      </div> : owner ? <button type="button" className={styles.primaryButton} disabled={connecting || !githubAppReady} onClick={() => void connectGitHub()}>{connecting ? "Connecting…" : "Connect GitHub"}</button> : <p className={styles.status}>Ask an owner to connect GitHub.</p>}
       {owner && !githubAppReady ? <p className={styles.status}>GitHub connections aren’t available yet.</p> : null}
       {connectError ? <p role="alert" className={styles.error}>{connectError}</p> : null}
     </div> : <>

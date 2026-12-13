@@ -46,6 +46,7 @@ type ciMockGitHub struct {
 	server           *httptest.Server
 	appID            int64
 	installationID   int64
+	personal         *ciAppInstallation
 	accountType      string
 	accountID        int64
 	accountLogin     string
@@ -119,6 +120,13 @@ func (m *ciMockGitHub) handle(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fmt.Fprintf(w, `{"id":%d,"login":%q}`, m.userID, m.userLogin)
+	case r.Method == http.MethodGet && path == "/users/octo/installation" && m.personal != nil:
+		auth := r.Header.Get("Authorization")
+		if !strings.HasPrefix(auth, "Bearer ") || auth == "Bearer user-tok" || strings.Count(strings.TrimPrefix(auth, "Bearer "), ".") != 2 {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(m.personal)
 	case strings.HasPrefix(path, "/orgs/") && strings.Contains(path, "/memberships/"):
 		fmt.Fprintf(w, `{"role":%q,"state":%q}`, m.membershipRole, m.membershipState)
 	case path == "/installation/repositories":
@@ -319,6 +327,99 @@ func ciJobRowCount(t *testing.T, s *Store, ctx context.Context, githubJobID int6
 		t.Fatal(err)
 	}
 	return count, status
+}
+
+func TestCIExistingPersonalInstallation(t *testing.T) {
+	s, c, token := operatorFixture(t)
+	ctx := context.Background()
+	mock := newCIMockGitHub(t)
+	personal := ciAppInstallation{ID: 7001, AppID: 1234, RepositorySelection: "all"}
+	personal.Account.ID, personal.Account.Login, personal.Account.Type = 4242, "octo", "User"
+	mock.personal = &personal
+	mock.repos = []ciGitHubRepo{{ID: 8001, FullName: "octo/app", Private: true, DefaultBranch: "main"}}
+	h := ciHardeningServer(s, ciHardeningConfig(t, mock), true)
+	ciSaveGitHub(t, h, ctx, c.AccountID, c.WorkspaceID)
+
+	req := ciAuthedRequest(t, http.MethodPost, "/v1/workspaces/"+c.WorkspaceID+"/ci/github/connect", token, "")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("connect: %d %s", rec.Code, rec.Body.String())
+	}
+	var out struct {
+		URL      string            `json:"url"`
+		Existing map[string]string `json:"existing"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Existing["id"] != "7001" || out.Existing["owner"] != "octo" || out.Existing["selection"] != "all" || len(out.Existing) != 3 {
+		t.Fatalf("existing installation: %v", out.Existing)
+	}
+	u, err := url.Parse(out.URL)
+	if err != nil || u.Scheme != "https" || u.Host != "github.com" || u.Path != "/apps/canter-ci/installations/new" {
+		t.Fatalf("install URL: %q err=%v", out.URL, err)
+	}
+	state := u.Query().Get("state")
+	if raw, err := hex.DecodeString(state); err != nil || len(raw) != 32 {
+		t.Fatalf("invalid connect state %q: %v", state, err)
+	}
+	var count int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM ci_github_installations WHERE workspace_id=$1`, c.WorkspaceID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("bindings before consent: %d %v", count, err)
+	}
+	assertFirstUseProduct(t, s, c.WorkspaceID, "ci", false, 0)
+	if rec = ciCallback(t, h, 7001, state); rec.Code != http.StatusSeeOther {
+		t.Fatalf("callback: %d %s", rec.Code, rec.Body.String())
+	}
+	assertFirstUseProduct(t, s, c.WorkspaceID, "ci", true, 1)
+	if rec = ciCallback(t, h, 7001, state); rec.Code != http.StatusBadRequest {
+		t.Fatalf("replay: %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestCIExistingPersonalDiscovery(t *testing.T) {
+	key, err := parseCIRSAKey(ciTestKey(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name      string
+		mutate    func(*ciMockGitHub, *ciAppInstallation)
+		token     string
+		wantFound bool
+	}{
+		{name: "all", token: "user-tok", wantFound: true},
+		{name: "selected", token: "user-tok", wantFound: true, mutate: func(m *ciMockGitHub, i *ciAppInstallation) { i.RepositorySelection = "selected" }},
+		{name: "missing", token: "user-tok", mutate: func(m *ciMockGitHub, i *ciAppInstallation) { m.personal = nil }},
+		{name: "wrong-account-id", token: "user-tok", mutate: func(m *ciMockGitHub, i *ciAppInstallation) { i.Account.ID = 9 }},
+		{name: "wrong-login", token: "user-tok", mutate: func(m *ciMockGitHub, i *ciAppInstallation) { i.Account.Login = "other" }},
+		{name: "organization", token: "user-tok", mutate: func(m *ciMockGitHub, i *ciAppInstallation) { i.Account.Type = "Organization" }},
+		{name: "suspended", token: "user-tok", mutate: func(m *ciMockGitHub, i *ciAppInstallation) { now := time.Now(); i.SuspendedAt = &now }},
+		{name: "wrong-app", token: "user-tok", mutate: func(m *ciMockGitHub, i *ciAppInstallation) { i.AppID = 99 }},
+		{name: "invalid-id", token: "user-tok", mutate: func(m *ciMockGitHub, i *ciAppInstallation) { i.ID = 0 }},
+		{name: "unexpected-selection", token: "user-tok", mutate: func(m *ciMockGitHub, i *ciAppInstallation) { i.RepositorySelection = "unknown" }},
+		{name: "unsafe-login", token: "user-tok", mutate: func(m *ciMockGitHub, i *ciAppInstallation) { m.userLogin = ".." }},
+		{name: "no-token"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mock := newCIMockGitHub(t)
+			personal := ciAppInstallation{ID: 7001, AppID: 1234, RepositorySelection: "all"}
+			personal.Account.ID, personal.Account.Login, personal.Account.Type = 4242, "octo", "User"
+			mock.personal = &personal
+			if tc.mutate != nil {
+				tc.mutate(mock, &personal)
+			}
+			client := &ciGitHubClient{appID: 1234, key: key, base: mock.server.URL, hc: mock.server.Client()}
+			got := client.personalInstallation(context.Background(), tc.token)
+			if (got != nil) != tc.wantFound {
+				t.Fatalf("personal installation=%+v wantFound=%v", got, tc.wantFound)
+			}
+			if got != nil && (got.ID != personal.ID || got.RepositorySelection != personal.RepositorySelection) {
+				t.Fatalf("unexpected personal installation: %+v", got)
+			}
+		})
+	}
 }
 
 func TestCIHardeningCallbackUserSuccessAndReplay(t *testing.T) {
