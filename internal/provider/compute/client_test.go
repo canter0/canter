@@ -166,7 +166,18 @@ func TestCreateManagedWritesDeterministicIntentMetadata(t *testing.T) {
 func TestCreateManagedConfigDriveTransport(t *testing.T) {
 	captured := make(chan map[string]any, 2)
 	var requests atomic.Int32
+	var lookups atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/v2.0/security-groups" {
+			lookups.Add(1)
+			if len(r.URL.Query()) != 2 || r.URL.Query().Get("name") != sandboxBootGroupName || r.URL.Query().Get("project_id") != "project-1" {
+				t.Errorf("unexpected security group query: %s", r.URL.RawQuery)
+				http.Error(w, "unexpected query", http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write([]byte(`{"security_groups":[]}`))
+			return
+		}
 		requests.Add(1)
 		if r.Method != http.MethodPost || r.URL.Path != "/servers" {
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
@@ -192,7 +203,7 @@ func TestCreateManagedConfigDriveTransport(t *testing.T) {
 	}))
 	defer server.Close()
 
-	client := &Client{http: server.Client(), session: session{Token: "test", ComputeURL: server.URL, Expires: time.Now().Add(time.Hour)}}
+	client := &Client{http: server.Client(), session: session{Token: "test", ComputeURL: server.URL, NetworkURL: server.URL, ProjectID: "project-1", Expires: time.Now().Add(time.Hour)}}
 	const script = "#!/bin/sh\necho boot\n"
 	for _, enabled := range []bool{false, true} {
 		_, err := client.CreateManaged(context.Background(), ManagedServerRequest{Name: "canter-demo-1", Sandbox: "demo", OperationID: "op-1", FlavorID: "shape", ImageID: "image", NetworkID: "network", UserData: script, ConfigDrive: enabled})
@@ -203,6 +214,16 @@ func TestCreateManagedConfigDriveTransport(t *testing.T) {
 		flag, present := got["config_drive"]
 		if present != enabled || enabled && flag != true || got["user_data"] != base64.StdEncoding.EncodeToString([]byte(script)) {
 			t.Fatalf("unexpected boot transport: enabled=%v payload=%v", enabled, got)
+		}
+		if _, present := got["security_groups"]; present {
+			t.Fatalf("unexpected security groups for enabled=%v", enabled)
+		}
+		wantLookups := int32(0)
+		if enabled {
+			wantLookups = 1
+		}
+		if lookups.Load() != wantLookups {
+			t.Fatalf("lookups=%d, want %d for enabled=%v", lookups.Load(), wantLookups, enabled)
 		}
 	}
 	if requests.Load() != 2 {
