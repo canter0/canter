@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ciJobActive, ciJobPhase, ciJobStateText, ciRunnerEvidenceRows, ciSizeLabel, ciStateText, featureStateText,
-  filterCIFJobs, formatDurationMs, formatDurationSeconds, formatMoneyMicros, formatReportedDurationMs,
+  existingCIPath, filterCIFJobs, formatDurationMs, formatDurationSeconds, formatMoneyMicros, formatReportedDurationMs,
   formatRatePerMinute, freePeriodText, metricText, monthlyQuotaText, parseCount,
   parseSpendCapCents, poolStateText, runsOnLabel, safeGitHubURL, shortSha, sizeSummary,
   spendCapText, ciLogCollectionNotice,
@@ -21,6 +21,23 @@ test('safeGitHubURL allows only plain https github.com links', () => {
   for (const bad of ['javascript:alert(1)', 'data:text/html,x', 'http://github.com/a/b', 'https://evil.com/a', 'https://github.com.evil.com/a', 'https://sub.github.com/a', 'https://user:pw@github.com/a', 'https://github.com:444/a', '', null, undefined, 'not a url']) {
     assert.equal(safeGitHubURL(bad), null, String(bad));
   }
+});
+
+test('existingCIPath builds only validated local callbacks', () => {
+  const state = 'abcdef0123456789'.repeat(4);
+  const installURL = `https://github.com/apps/canter-ci/installations/new?state=${state}`;
+  const existing = { id: '7001', owner: 'octo', selection: 'all' };
+  const expected = `/api/canter/ci/github/callback?state=${state}&installation_id=7001`;
+  assert.equal(existingCIPath(installURL, existing), expected);
+  assert.equal(existingCIPath(installURL, { ...existing, selection: 'selected' }), expected);
+  for (const bad of ['javascript:alert(1)', `https://github.com.evil.test/?state=${state}`, `https://github.com@evil.test/?state=${state}`, `http://github.com/?state=${state}`, 'https://github.com/apps/canter-ci/installations/new', 'https://github.com/?state=abc', `https://github.com/?state=${'G'.repeat(64)}`]) {
+    assert.equal(existingCIPath(bad, existing), null, bad);
+  }
+  for (const id of ['', '0', '01', '-1', '1.5', '1&state=x', '1'.repeat(20)]) {
+    assert.equal(existingCIPath(installURL, { ...existing, id }), null, id);
+  }
+  assert.equal(existingCIPath(installURL, { ...existing, owner: '' }), null);
+  assert.equal(existingCIPath(installURL, { ...existing, selection: 'unknown' }), null);
 });
 
 test('money and rate formatting comes from server micros values', () => {

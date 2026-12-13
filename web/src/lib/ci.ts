@@ -125,6 +125,15 @@ export function safeGitHubURL(value: string | null | undefined) {
   return url.href;
 }
 
+export type CIExistingInstallation = { id: string; owner: string; selection: "all" | "selected" };
+export function existingCIPath(installURL: string, existing: CIExistingInstallation) {
+  const url = safeGitHubURL(installURL);
+  if (!url || !/^[1-9][0-9]{0,18}$/.test(existing.id) || !existing.owner || !["all", "selected"].includes(existing.selection)) return null;
+  const state = new URL(url).searchParams.get("state");
+  if (!state || !/^[a-f0-9]{64}$/.test(state)) return null;
+  return `/api/canter/ci/github/callback?${new URLSearchParams({ state, installation_id: existing.id })}`;
+}
+
 export function runsOnLabel(size: CIPricingSize) {
   return size.label;
 }
