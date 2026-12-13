@@ -18,6 +18,9 @@ type ciManagedClaim struct {
 
 // Demand is repository/installation/size scoped, not webhook-job ownership:
 // GitHub may assign a matching runner a different job from its trigger.
+// Setup failures must not repeatedly commit funding for one GitHub job.
+// Keep it eligible for adoption by another matching runner; a GitHub rerun
+// has its own job ID and can request fresh capacity.
 const ciManagedCandidate = `
  FROM ci_jobs j
  JOIN ci_github_installations i ON i.workspace_id=j.workspace_id AND i.id=j.installation_id
@@ -26,6 +29,10 @@ const ciManagedCandidate = `
  AND EXISTS(SELECT 1 FROM workspace_products wp WHERE wp.workspace_id=j.workspace_id AND wp.product='ci')
  AND j.document#>>'{job,size}'=ANY($1::text[])
  AND (SELECT count(*) FROM ci_provisioning_reservations f WHERE f.workspace_id=j.workspace_id AND f.released_at IS NULL)<$2
+ AND NOT EXISTS(
+   SELECT 1 FROM ci_runners r JOIN ci_runner_lifecycles l ON l.workspace_id=r.workspace_id AND l.runner_id=r.id
+   WHERE r.workspace_id=j.workspace_id AND r.trigger_job_id=j.id AND l.stop_reason='setup_failed'
+     AND r.assigned_job_id IS NULL AND r.execution_started_at IS NULL)
  AND NOT EXISTS(
    SELECT 1 FROM ci_runners r WHERE r.workspace_id=j.workspace_id AND r.trigger_job_id=j.id
    AND r.phase IN ('queued','provisioning','registering','idle')

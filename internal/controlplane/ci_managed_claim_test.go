@@ -258,3 +258,100 @@ func TestCIManagedClaim(t *testing.T) {
 		ciManagedClaimCounts(t, s, workspace, 3)
 	})
 }
+
+func TestCIManagedClaimSetupFailure(t *testing.T) {
+	for _, mode := range []string{"unstarted-stop", "requested-stop"} {
+		t.Run(mode, func(t *testing.T) {
+			s, workspace, _ := ciFinancialFixture(t)
+			ciBudgetReset(t, s)
+			ciAdmissionEnable(t, s, workspace)
+			profile := ciManagedClaimProfile()
+			policy := ciBudgetPolicy(s.now())
+			policy.ProfileDigest, _ = profile.digest()
+			policy.MaxConcurrent, policy.MaxPerWorkspace = 3, 3
+			ciBudgetGrant(t, s, "credit_claim", 1000, policy)
+			ctx := context.Background()
+			job := ciManagedQueuedJob(t, s, workspace, "linux-x64-2", 1)
+			claim, err := s.claimCIManagedRunner(ctx, profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mode == "unstarted-stop" {
+				stopped, err := s.stopUnstartedCIManagedRunner(ctx, workspace, claim.Runner, claim.Spec.Plan)
+				if err != nil || !stopped {
+					t.Fatalf("unstarted stop: stopped=%v err=%v", stopped, err)
+				}
+			} else if _, err := s.requestCIRunnerStop(ctx, workspace, claim.Runner, "setup_failed", nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.claimCIManagedRunner(ctx, profile); !errors.Is(err, errCIRunnerJobPending) {
+				t.Fatalf("repeated setup: %v", err)
+			}
+			ciManagedClaimCounts(t, s, workspace, 1)
+			ciBudgetProofs(t, s, workspace, claim.Runner, s.now())
+			if err := s.releaseCIProvisioningCapacity(ctx, workspace, claim.Runner); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.claimCIManagedRunner(ctx, profile); !errors.Is(err, errCIRunnerJobPending) {
+				t.Fatalf("repeated setup after release: %v", err)
+			}
+			active, committed := ciSchedulerBudgetState(t, s)
+			if active != 0 || committed != 100 {
+				t.Fatalf("after release: active=%d committed=%d", active, committed)
+			}
+			var status string
+			var assigned *string
+			if err := s.pool.QueryRow(ctx, `SELECT status,runner_id FROM ci_jobs WHERE workspace_id=$1 AND id=$2`, workspace, job).Scan(&status, &assigned); err != nil || status != "queued" || assigned != nil {
+				t.Fatalf("original job: status=%s runner=%v err=%v", status, assigned, err)
+			}
+			newJob := ciManagedQueuedJob(t, s, workspace, "linux-x64-2", 2)
+			next, err := s.claimCIManagedRunner(ctx, profile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var trigger string
+			if err := s.pool.QueryRow(ctx, `SELECT trigger_job_id FROM ci_runners WHERE workspace_id=$1 AND id=$2`, workspace, next.Runner).Scan(&trigger); err != nil || trigger != newJob {
+				t.Fatalf("new claim trigger=%s want=%s err=%v", trigger, newJob, err)
+			}
+			if active, committed := ciSchedulerBudgetState(t, s); active != 1 || committed != 200 {
+				t.Fatalf("new claim funding: active=%d committed=%d", active, committed)
+			}
+			ciBudgetTotalsZero(t, s, workspace)
+		})
+	}
+}
+
+func TestCIManagedClaimSetupFailureAfterAdoption(t *testing.T) {
+	s, workspace, _ := ciFinancialFixture(t)
+	ciBudgetReset(t, s)
+	ciAdmissionEnable(t, s, workspace)
+	profile := ciManagedClaimProfile()
+	policy := ciBudgetPolicy(s.now())
+	policy.ProfileDigest, _ = profile.digest()
+	policy.MaxConcurrent, policy.MaxPerWorkspace = 3, 3
+	ciBudgetGrant(t, s, "credit_claim", 1000, policy)
+	ctx := context.Background()
+	job := ciManagedQueuedJob(t, s, workspace, "linux-x64-2", 1)
+	other := ciManagedQueuedJob(t, s, workspace, "linux-x64-2", 2)
+	claim, err := s.claimCIManagedRunner(ctx, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE ci_runners SET assigned_job_id=$3,phase='running',execution_started_at=$4 WHERE workspace_id=$1 AND id=$2`, workspace, claim.Runner, other, s.now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE ci_jobs SET status='running',runner_id=$3 WHERE workspace_id=$1 AND id=$2`, workspace, other, claim.Runner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.requestCIRunnerStop(ctx, workspace, claim.Runner, "setup_failed", nil); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.claimCIManagedRunner(ctx, profile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trigger string
+	if err := s.pool.QueryRow(ctx, `SELECT trigger_job_id FROM ci_runners WHERE workspace_id=$1 AND id=$2`, workspace, next.Runner).Scan(&trigger); err != nil || trigger != job {
+		t.Fatalf("adopted runner blocked original job: trigger=%s want=%s err=%v", trigger, job, err)
+	}
+}

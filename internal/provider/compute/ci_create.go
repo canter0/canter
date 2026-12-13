@@ -433,7 +433,9 @@ func (c *Client) ciCreatePublicIPv4Subnet(ctx context.Context, s session, scope 
 		}
 		data, err = io.ReadAll(io.LimitReader(resp.Body, maxProviderJSONBody+1))
 		resp.Body.Close()
-		if err == nil && len(data) <= maxProviderJSONBody {
+		// An empty success is not a feed. Keep looking, but never override a
+		// substantive response that reports unavailable or invalid capacity.
+		if err == nil && len(data) <= maxProviderJSONBody && len(bytes.TrimSpace(data)) != 0 {
 			break
 		}
 		data = nil
