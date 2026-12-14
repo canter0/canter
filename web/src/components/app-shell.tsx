@@ -125,8 +125,8 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
   const closeAccount = useCallback(() => setAccountOpen(false), []);
   usePopover(accountOpen, accountMenu, closeAccount);
   const pathname = usePathname();
-  const isSettings = pathname.startsWith("/app/settings") || pathname.startsWith("/app/account") || pathname.startsWith("/app/billing");
-  const settingsActive = pathname.startsWith("/app/settings/people") ? "People" : pathname.startsWith("/app/settings/products") ? "Products" : pathname.startsWith("/app/settings/memory") ? "Memory" : pathname.startsWith("/app/settings/audit") ? "Audit log" : pathname.startsWith("/app/settings/agent") ? "Agents" : pathname.startsWith("/app/settings/secrets") ? "Secrets" : pathname.startsWith("/app/account/connections") ? "Connections" : pathname.startsWith("/app/account") ? "Profile" : pathname.startsWith("/app/billing") ? "Usage" : "General";
+  const isSettings = pathname.startsWith("/app/settings") || pathname.startsWith("/app/account");
+  const settingsActive = pathname.startsWith("/app/settings/people") ? "People" : pathname.startsWith("/app/settings/products") ? "Products" : pathname.startsWith("/app/settings/memory") ? "Memory" : pathname.startsWith("/app/settings/audit") ? "Audit log" : pathname.startsWith("/app/settings/agent") ? "Agents" : pathname.startsWith("/app/settings/secrets") ? "Secrets" : pathname.startsWith("/app/account/connections") ? "Connections" : pathname.startsWith("/app/account") ? "Profile" : "General";
   const sidebarSettings = settingsNavigation ?? (isSettings ? <SettingsNavigation active={settingsActive} /> : null);
   const navActive = pathname.startsWith("/app/conversations/") ? "Task" : pathname.startsWith("/app/customize") ? "Customize" : pathname.startsWith("/app/agents") ? "Agents" : pathname.startsWith("/app/system") ? "System" : pathname.startsWith("/app/changes") ? "Changes" : pathname === "/app" ? "Home" : active;
   const conversationTitle = data?.conversations.find(item => pathname === `/app/conversations/${encodeURIComponent(item.id)}`)?.title;
@@ -243,7 +243,7 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
           <div className={styles.historyControls}><button className={`${styles.iconButton} ${styles.historyBack}`} type="button" title="Back" aria-label="Go back" disabled={showTabs ? !sessionTabs?.canBack : !canGoBack} onClick={() => { if (showTabs) sessionTabs?.back(); else router.back(); }}><WorkspaceIcon name="right" width="20" height="20" /></button><button className={styles.iconButton} type="button" title="Forward" aria-label="Go forward" disabled={showTabs ? !sessionTabs?.canForward : !canGoForward} onClick={() => { if (showTabs) sessionTabs?.forward(); else router.forward(); }}><WorkspaceIcon name="right" width="20" height="20" /></button></div>
           <button className={`${styles.iconButton} ${styles.mobileClose}`} aria-label="Close navigation" onClick={() => setMobileOpen(false)}><WorkspaceIcon name="close" /></button>
         </div>
-        {navActive !== "Customize" && navActive !== "CI" && <div className={styles.workspaceIdentity}>
+        {navActive !== "Customize" && navActive !== "CI" && navActive !== "Billing" && <div className={styles.workspaceIdentity}>
           <div className={`${styles.navigation} ${styles.newSessionSlot}`}>{renderNavLink(navigation[0])}</div>
           <button type="button" className={`${styles.iconButton} ${styles.workspaceSearch}`} aria-label="Search organization" title="Spotlight · ⌘K" aria-haspopup="dialog" aria-expanded={searchOpen} onClick={() => setSearchOpen(true)}><WorkspaceIcon name="search" width="20" height="20" /></button>
           <WorkspaceInbox collapsed={collapsed} onOpen={closeNavigation} navigationTrigger={navigationTrigger} />

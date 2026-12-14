@@ -32,6 +32,7 @@
 .navGroup a:hover { color: rgb(var(--ui-text-primary)); background: rgb(var(--ui-tint-secondary)); }
 .navGroup a[aria-current] { color: rgb(var(--ui-text-primary)); background: rgb(var(--ui-tint-secondary)); }
 .navGroup svg { flex: none; color: rgb(var(--ui-text-secondary)); }
+.navChevron { margin-left: auto; }
 .navGroup a[aria-current] svg { color: rgb(var(--ui-text-primary)); }
 .navGroup a > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -114,8 +115,6 @@
 .copyStatus { width: 100%; color: rgb(var(--ui-text-secondary)); font-size: 11px; line-height: 16px; }
 .copyStatus:empty { display: none; }
 
-/* Billing keeps its functional views inside the shared settings frame. */
-.page:is([data-settings-page="Usage"], [data-settings-page="Plans"], [data-settings-page="Invoices"]) > div { max-width: none; margin: 0; padding: 0; font-family: inherit; font-size: 13px; }
 /* Existing security and deletion dialogs retain their presence and motion logic. */
 .page dialog { padding: 20px; border-color: rgb(var(--ui-border-primary)); border-radius: 12px; background: rgb(var(--ui-bg-elevated)); color: rgb(var(--ui-text-primary)); }
 

@@ -43,7 +43,6 @@ export default function GeneralSettingsPage() {
       <SettingRow title="Shared secrets" description="Keep integration credentials in one place."><Link className={styles.button} href="/app/settings/secrets">Manage secrets</Link></SettingRow>
       <SettingRow title="People" description="Invite people and manage their roles."><Link className={styles.button} href="/app/settings/people">Manage people</Link></SettingRow>
       <SettingRow title="Agent access" description="Manage each agent’s permissions and revoke access."><Link className={styles.button} href="/app/settings/agent">Manage agents</Link></SettingRow>
-      <SettingRow title="Plans & usage" description="Review organization usage and payment details."><Link className={styles.button} href="/app/billing">View usage</Link></SettingRow>
     </div></section>
   </SettingsShell>;
 }
