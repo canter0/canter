@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { PrefetchKind } from "next/dist/client/components/router-reducer/router-reducer-types";
 import { AgentConnectionDialog } from "./agent-connection-dialog";
 import { useWorkspaceOverview } from "@/lib/workspace-overview";
+import { billingTitles, billingView } from "@/lib/billing";
 import type { WorkspaceBootstrap } from "@/lib/workspace-data";
 import { createConversationCache, type ConversationCache } from "@/lib/conversation-cache";
 import { conversationDetail } from "@/lib/operator-api";
@@ -59,7 +60,7 @@ export function WorkspaceProvider({ children, initial }: { children: ReactNode; 
     : pathname.startsWith("/app/settings/audit") ? "Audit log settings"
     : pathname.startsWith("/app/settings/agent") ? "Agents settings"
     : pathname.startsWith("/app/settings") ? "General settings"
-    : pathname.startsWith("/app/billing") ? `${searchParams.get("view") === "plans" ? "Plans" : searchParams.get("view") === "invoices" ? "Invoices" : "Usage"} settings`
+    : pathname.startsWith("/app/billing") ? billingTitles[billingView(searchParams.get("view"), searchParams.get("plan"), searchParams.get("checkout"))]
     : pathname.endsWith("/policies") ? "Standing policies"
     : pathname.startsWith("/app/system/") ? "App details"
     : pathname.startsWith("/app/system") ? "Apps"

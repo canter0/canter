@@ -9,7 +9,7 @@ import { MorphLabel } from "./conversation-motion";
 import styles from "./settings.module.css";
 
 export function SettingsShell({ active, title, description, titleAction, children }: { active: string; title: string; description?: string; titleAction?: ReactNode; children: ReactNode }) {
-  return <AppShell active={["Usage", "Plans", "Invoices"].includes(active) ? "Billing" : "Account"} pageTitle={`${title} settings`} settingsNavigation={<SettingsNavigation active={active} />}>
+  return <AppShell active="Account" pageTitle={`${title} settings`} settingsNavigation={<SettingsNavigation active={active} />}>
     <nav className={styles.breadcrumb} aria-label="Breadcrumb">
       <ol><li><Link href="/app/settings">Settings</Link></li><li aria-hidden="true"><WorkspaceIcon name="chevron" width="12" height="12" /></li><li><span aria-current="page">{title}</span></li></ol>
     </nav>
