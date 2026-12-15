@@ -6,13 +6,77 @@
 .panel form { display:grid;gap:12px;padding:12px 0; }
 .panel label { display:grid;gap:6px; }
 .panel input,.panel select { width:100%;padding:9px;border:1px solid var(--rule);border-radius:8px;background:transparent;color:inherit; }
-.panel button { border:1px solid var(--rule);border-radius:7px;padding:7px 10px;background:transparent;color:inherit;cursor:pointer;justify-self:start; }
+.panel button:not([aria-haspopup="menu"], [role="menuitemradio"]) { border:1px solid var(--rule);border-radius:7px;padding:7px 10px;background:transparent;color:inherit;cursor:pointer;justify-self:start; }
 .panel button:disabled { opacity:.45;cursor:default; }
 .person { border-bottom:1px solid var(--rule);padding:14px 0;display:grid;gap:5px; }
 .person strong { font-weight:500;overflow-wrap:anywhere; }
-.person span { color:var(--muted); }
+.person > span { color:var(--muted); }
 .checkbox { display:flex!important;align-items:center;gap:8px!important; }
 .checkbox input { width:auto; }
 .join { width:min(440px,calc(100vw - 40px));margin:12vh auto; }
 
 .panel button.changeAccount { border:0;padding:0;background:transparent;color:var(--text-secondary);text-decoration:underline;text-underline-offset:3px; }
+
+.panel[data-settings] {
+  width: 100%;
+  max-width: none;
+  padding: 10px;
+  border-radius: 20px;
+  background: var(--settings-surface);
+  box-shadow: inset 0 1px #ffffff0d;
+  font-size: 14px;
+}
+.panel[data-settings] .person { border: none; padding: 12px; gap: 6px; }
+.panel[data-settings] details { margin: 0; }
+.panel[data-settings] summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 46px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  list-style: none;
+}
+.panel[data-settings] summary::-webkit-details-marker { display: none; }
+.panel[data-settings] summary:hover { background: var(--surface-hover); }
+.panel[data-settings] summary::after {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-right: 4px;
+  border: solid var(--text-secondary);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+  transition: transform var(--motion-fast);
+}
+.panel[data-settings] details[open] > summary::after { transform: rotate(45deg); }
+.panel[data-settings] details[open] { background: #ffffff06; border-radius: 12px; padding-bottom: 10px; }
+.panel[data-settings] details > :not(summary) { margin-inline: 14px; }
+.panel[data-settings] button:not([aria-haspopup="menu"], [role="menuitemradio"]) { border: 0; box-shadow: var(--glass-edge); background: var(--surface-hover); border-radius: 10px; }
+.panel[data-settings] .person > details:not([open]) summary { min-height: 32px; gap: 16px; padding: 6px 12px; background: var(--surface-hover); border-radius: 10px; font-size: 13px; }
+.panel[data-settings] .person > details:not([open]) { justify-self: start; }
+@media (min-width: 640px) {
+  .panel[data-settings] .person { grid-template-columns: minmax(0,1fr) auto; }
+  .panel[data-settings] .person > :not(details), .panel[data-settings] .person > details[open] { grid-column: 1 / -1; }
+  .panel[data-settings] .person:has(> details:not([open])) > :not(details) { grid-column: 1; }
+  .panel[data-settings] .person > details:not([open]) { grid-area: 1 / 2 / 3 / 3; align-self: center; }
+}
+
+/* An open role menu can extend beyond the animated disclosure. */
+.panel details[open]:has([role="menu"])::details-content { overflow: visible; }
+.panel .roleForm { align-items: center; }
+.panel .roleForm > button { min-height: 38px; }
+.panel .roleForm > label { min-width: 0; }
+.panel .person > span { text-transform: capitalize; font-size: 13px; }
+@media (min-width: 700px) {
+  .panel[data-settings] .roleForm { grid-template-columns: minmax(0, 1fr) auto; }
+  .panel[data-settings] .roleForm > label {
+    grid-template-columns: 1fr minmax(170px, 210px);
+    gap: 12px;
+    align-items: center;
+    color: var(--text-secondary);
+  }
+}
+@media (pointer: coarse) {
+  .panel .roleForm > button { min-height: 44px; }
+}

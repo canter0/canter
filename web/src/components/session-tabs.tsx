@@ -1,12 +1,16 @@
 "use client";
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { useHorizontalWheel } from "./use-horizontal-wheel";
+import { useShellMotion } from "./use-shell-motion";
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { useSessionTabs } from "./session-tabs-context";
 import { useWorkspace } from "./workspace-context";
 import { WorkspaceIcon, type WorkspaceIconName } from "./workspace-icon";
+import { WorkspaceGlass } from "./workspace-glass";
 import { WrenMark } from "./wren-mark";
 import type { Conversation } from "@/lib/operator-api";
 import styles from "./workspace.module.css";
 
+const visibleTabs = 4;
 const sectionIcons: Array<[RegExp, WorkspaceIconName]> = [
   [/^\/app\/system/, "apps"],
   [/^\/app\/changes/, "activity"],
@@ -34,35 +38,44 @@ function tabGlyph(path: string, running: boolean): ReactNode {
 // the WorkspaceProvider session-tabs controller; this component only renders it.
 export function SessionTabs() {
   const controller = useSessionTabs();
-  const { data } = useWorkspace();
+  const { data, navigationPositionRef } = useWorkspace();
   const conversations = data?.conversations;
   const state = controller?.state ?? null;
-  const pendingFocus = useRef<string | null>(null);
-  const tabRefs = useRef(new Map<string, HTMLAnchorElement>());
+  const activeLink = controller?.activeLink;
+  const strip = useRef<HTMLDivElement>(null);
+  const ready = !!state;
 
-  // After closing the active tab, keyboard focus lands on the newly selected
-  // neighbour; the selected tab stays scrolled into view. Inactive closes
-  // never steal focus.
+  const count = Math.min(visibleTabs, state?.tabs.length ?? 0);
+  const selected = state?.tabs.findIndex(tab => tab.id === state.active) ?? 0;
+  useHorizontalWheel(strip, ready);
+  const resizing = useShellMotion(strip, "tabCount", count);
+  useShellMotion(strip, "activeTab", selected);
+
   useLayoutEffect(() => {
-    if (state) tabRefs.current.get(state.active)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-    const target = pendingFocus.current;
-    if (target === null) return;
-    pendingFocus.current = null;
-    tabRefs.current.get(target)?.focus();
-  }, [state]);
+    const scroller = strip.current;
+    if (!scroller) return;
+    const position = navigationPositionRef.current;
+    scroller.scrollLeft = position.tabScroll ?? 0;
+    return () => { position.tabScroll = scroller.scrollLeft; };
+  }, [navigationPositionRef, ready]);
+
+  useLayoutEffect(() => {
+    const item = activeLink?.current?.parentElement;
+    if (!item) return;
+    const reveal = () => item.scrollIntoView({
+      block: "nearest", inline: "nearest",
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+    });
+    // Let a growing strip uncover its new slot before checking for overflow.
+    const animation = resizing.current;
+    if (animation?.playState === "running") {
+      animation.addEventListener("finish", reveal);
+      return () => animation.removeEventListener("finish", reveal);
+    }
+    reveal();
+  }, [activeLink, resizing, selected, count, ready]);
 
   if (!controller || !state) return null;
-
-  function requestClose(id: string) {
-    if (!state) return;
-    const index = state.tabs.findIndex(tab => tab.id === id);
-    if (index === -1) return;
-    if (state.active === id) {
-      const neighbour = state.tabs[index + 1] ?? state.tabs[index - 1];
-      pendingFocus.current = neighbour?.id ?? null;
-    }
-    controller!.close(id);
-  }
 
   function glyphFor(href: string): ReactNode {
     const path = href.split(/[?#]/, 1)[0];
@@ -73,12 +86,16 @@ export function SessionTabs() {
   }
 
   return <div className={styles.sessionTabs} data-session-tabs role="navigation" aria-label="Workspace tabs">
-    <div className={styles.sessionTabsScroll}>
+    <div className={styles.sessionTabsScroll} ref={strip}
+      style={{ "--canter-tab-count": count, "--canter-active-tab": selected } as CSSProperties}>
+      <span className={styles.sessionTabHighlight} data-glass-host aria-hidden="true">
+        <WorkspaceGlass surface="selection" />
+      </span>
       {state.tabs.map(tab => {
         const entry = tab.entries[tab.index] ?? tab.entries[0];
         const active = tab.id === state.active;
         return <span key={tab.id} className={styles.sessionTabItem} data-active={active || undefined}>
-          <a ref={element => { if (element) tabRefs.current.set(tab.id, element); else tabRefs.current.delete(tab.id); }} href={entry.href} className={styles.sessionTabLink} title={entry.title} aria-current={active ? "page" : undefined}
+          <a ref={active ? activeLink : undefined} href={entry.href} className={styles.sessionTabLink} title={entry.title} aria-current={active ? "page" : undefined}
             onClick={event => {
               if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
               event.preventDefault();
@@ -87,13 +104,13 @@ export function SessionTabs() {
             onAuxClick={event => {
               if (event.button !== 1) return;
               event.preventDefault();
-              requestClose(tab.id);
+              controller.close(tab.id);
             }}
           ><span className={styles.sessionTabMark} aria-hidden="true">{glyphFor(entry.href)}</span><span className={styles.sessionTabTitle}>{entry.title}</span></a>
-          <button type="button" className={styles.sessionTabClose} aria-label={`Close ${entry.title} tab`} onClick={() => requestClose(tab.id)}><WorkspaceIcon name="close" width="12" height="12" /></button>
+          <button type="button" className={styles.sessionTabClose} aria-label={`Close ${entry.title} tab`} onClick={() => controller.close(tab.id)}><WorkspaceIcon name="close" width="12" height="12" /></button>
         </span>;
       })}
     </div>
-    <button type="button" className={styles.sessionTabNew} aria-label="New tab" title="New tab" onClick={() => controller!.openTab()}><WorkspaceIcon name="plus" width="14" height="14" /></button>
+    <button type="button" className={styles.sessionTabNew} aria-label="New tab" title="New tab" onClick={() => controller!.openTab()}><WorkspaceIcon name="plus" width="16" height="16" /></button>
   </div>;
 }

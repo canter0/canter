@@ -1,9 +1,10 @@
 "use client";
-import { createContext, useContext } from "react";
+import { createContext, useContext, type RefObject } from "react";
 import type { SessionTabsState } from "@/lib/session-tabs";
 
 export type SessionTabsController = {
   state: SessionTabsState | null;
+  activeLink: RefObject<HTMLAnchorElement | null>;
   canBack: boolean;
   canForward: boolean;
   select: (id: string) => void;

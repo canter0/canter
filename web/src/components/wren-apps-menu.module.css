@@ -1,4 +1,4 @@
-.menu { position:absolute;z-index:25;top:auto!important;bottom:calc(100% + 12px);left:0;width:292px;max-width:calc(100vw - 64px);max-height:min(430px,62dvh);overflow-y:auto;padding:var(--menu-inset);border-color:#424242;box-shadow:0 16px 40px #0005; }
+.menu { position:absolute;z-index:25;top:auto!important;bottom:calc(100% + 12px);left:0;width:292px;max-width:calc(100vw - 64px);max-height:min(430px,62dvh);overflow-y:auto;padding:var(--menu-inset);border:0;border-radius:18px;background:var(--glass-popover);box-shadow:var(--glass-edge),var(--glass-depth);backdrop-filter:blur(24px); }
 .heading { margin:5px 8px 2px;color:#939393;font-size:10px;line-height:16px; }
 .note { margin:0;padding:6px 8px;color:#939393;font-size:11px;line-height:1.5; }
 .note button { color:#d0d0d0;text-decoration:underline;text-underline-offset:2px; }

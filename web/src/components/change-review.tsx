@@ -8,14 +8,18 @@ import { AppShell } from "@/components/app-shell";
 import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./detail-page.module.css";
 import { activityLabel, phaseTone } from "@/lib/workspace-overview";
+import { changeImpact, changeSteps } from "@/lib/review-summary";
+import { ReviewPrompt, type InlineReview } from "./review-prompt";
 import { canterFetch, CanterAPIError, relativeTime, type ChangeDetail } from "@/lib/canter-api";
 
-export function ChangeReview({ id, system }: { id: string; system: string }) {
+type ChangeProps = { id: string; system: string; inline?: InlineReview };
+
+export function ChangeReview({ id, system, inline }: ChangeProps) {
   const scopedWorkspace = useSurfaceWorkspace();
-  return <ChangeReviewContent key={`${scopedWorkspace ?? ""}:${system}:${id}`} id={id} system={system} scopedWorkspace={scopedWorkspace} />;
+  return <ChangeReviewContent key={`${scopedWorkspace ?? ""}:${system}:${id}`} id={id} system={system} scopedWorkspace={scopedWorkspace} inline={inline} />;
 }
 
-function ChangeReviewContent({ id, system, scopedWorkspace }: { id: string; system: string; scopedWorkspace: string | undefined }) {
+function ChangeReviewContent({ id, system, scopedWorkspace, inline }: ChangeProps & { scopedWorkspace?: string }) {
   const [workspaceId, setWorkspaceId] = useState("");
   const [change, setChange] = useState<ChangeDetail | null>(null);
   const [execution, setExecution] = useState<ChangeDetail["execution"]>();
@@ -37,6 +41,7 @@ function ChangeReviewContent({ id, system, scopedWorkspace }: { id: string; syst
   }
 
   useEffect(() => {
+    if (inline?.detailsOpen) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -46,15 +51,16 @@ function ChangeReviewContent({ id, system, scopedWorkspace }: { id: string; syst
         if (cancelled) return;
         setWorkspaceId(workspace.id);
         setChange(result);
+        setError("");
       } catch (cause) {
         if (!cancelled) setError(cause instanceof Error ? cause.message : "Canter could not load this Change.");
       }
     })();
     return () => { cancelled = true; };
-  }, [id, system, scopedWorkspace]);
+  }, [id, system, scopedWorkspace, inline?.detailsOpen]);
 
   useEffect(() => {
-    if (!workspaceId || !executionActive) return;
+    if (!workspaceId || !executionActive || inline?.detailsOpen) return;
     const controller = new AbortController();
     let timer: number;
     const refresh = async () => {
@@ -69,7 +75,7 @@ function ChangeReviewContent({ id, system, scopedWorkspace }: { id: string; syst
     };
     timer = window.setTimeout(refresh, 2_000);
     return () => { controller.abort(); window.clearTimeout(timer); };
-  }, [workspaceId, system, id, executionActive]);
+  }, [workspaceId, system, id, executionActive, inline?.detailsOpen]);
 
   async function authorize() {
     if (!change || !workspaceId || pending || isStale) return;
@@ -99,6 +105,25 @@ function ChangeReviewContent({ id, system, scopedWorkspace }: { id: string; syst
     } finally {
       setPending(false);
     }
+  }
+
+  if (inline) {
+    const action = !isStale && !executionActive && change?.phase === "drafted" && change.digest
+      ? { label: "Approve change", pendingLabel: "Approving…", run: authorize }
+      : !isStale && !executionActive && change?.phase === "authorized"
+        ? { label: "Apply approved change", pendingLabel: "Applying…", run: apply }
+        : undefined;
+    const status = !action && change ? activityLabel(currentExecution?.phase ?? change.phase) : undefined;
+    const steps = change ? changeSteps(change) : [];
+    const note = change && changeImpact(change);
+    return <ReviewPrompt inline={inline} icon="pipeline" target={system}
+      title={change?.phase === "authorized" ? "Approved change" : "What will happen"}
+      status={status} action={action} pending={pending}
+      error={isStale ? "This change is out of date. Ask Canter for a new proposal." : error}>
+      {!change && !error && <p role="status">Loading change…</p>}
+      {steps.length > 1 ? <ol>{steps.map((step, index) => <li key={index}>{step}</li>)}</ol> : <p>{steps[0]}</p>}
+      {note && <small>{note}</small>}
+    </ReviewPrompt>;
   }
 
   const impact = change?.plan?.impact;

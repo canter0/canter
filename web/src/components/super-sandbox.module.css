@@ -4,10 +4,10 @@
 .identifier { display: block; color: rgb(var(--ui-text-tertiary)); font: 11px var(--font-mono), monospace; margin-top: 4px; overflow-wrap: anywhere; }
 .tableScroll { overflow-x: auto; max-width: 100%; }
 .table { width: 100%; border-collapse: collapse; table-layout: fixed; text-align: left; font-size: 12px; }
-.table th, .table td { padding: 11px 6px; vertical-align: top; border-bottom: 1px solid rgb(var(--ui-border-secondary)); overflow-wrap: anywhere; }
+.table th, .table td { padding: 11px 6px; vertical-align: top;  overflow-wrap: anywhere; }
 .table tr:last-child td, .table tr:last-child th { border-bottom: 0; }
 .table thead th { padding: 0 6px 7px; color: rgb(var(--ui-text-tertiary)); font-size: 11px; font-weight: 400; letter-spacing: .04em; }
-.table tbody { border-top: 1px solid rgb(var(--ui-border-secondary)); border-bottom: 1px solid rgb(var(--ui-border-secondary)); }
+.table tbody {  }
 .table tbody th { font-size: 13px; font-weight: 500; }
 .table tbody td { color: rgb(var(--ui-text-secondary)); }
 .table tbody tr:hover { background: rgb(var(--ui-tint-secondary)); }
@@ -34,16 +34,11 @@
 .timestamps dt { color: rgb(var(--ui-text-tertiary)); font-size: 11px; margin-bottom: 4px; }
 .timestamps dd { margin: 0; font: 12px var(--font-mono), monospace; }
 .root :where(button, a, [tabindex]):focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
-@media (max-width: 1100px) {
-  /* The general-chat overlay is viewport-fixed, unlike the Wren overlay.
-     Keep these views clear of the persistent 56px Quicknav rail only. */
-  :global([data-has-surface]:not([data-wren="true"])) > :global([data-workspace-surface]):has(.root) { left: 70px; }
-}
 @container (max-width: 640px) {
   .root > header { flex-wrap: wrap; }
   .table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .table tbody { display: block; }
-  .table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 11px 6px; border-bottom: 1px solid rgb(var(--ui-border-secondary)); }
+  .table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; padding: 11px 6px;  }
   .table tbody tr:last-child { border-bottom: 0; }
   .table tbody th, .table tbody td { display: block; min-width: 0; max-width: none; width: auto; padding: 0; border: 0; }
   .batchTable tbody td:nth-child(2) { text-align: right; }

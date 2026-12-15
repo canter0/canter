@@ -1,6 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { WorkspaceGlass } from "./workspace-glass";
 import { motion, playMotion } from "@/lib/motion";
 
 type Position = { left: number; top: number; width: number; height: number };
@@ -53,6 +54,6 @@ export function MotionNav({ name, label, className, role, children }: { name: st
   }, [name]);
   useLayoutEffect(() => { update.current(); }, [children]);
   return <nav ref={root} className={className} role={role} aria-label={label} data-motion-nav={name}>
-    <span ref={indicator} className="motion-nav-indicator" aria-hidden="true" hidden />{children}
+    <span ref={indicator} className="motion-nav-indicator" aria-hidden="true" data-glass-host hidden><WorkspaceGlass surface="selection" /></span>{children}
   </nav>;
 }

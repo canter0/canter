@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { JobLinkWorkspace } from "@/components/job-link-workspace";
+import { ProductTour } from "@/components/product-tour";
 import { AppShell } from "@/components/app-shell";
 import { useWorkspace } from "@/components/workspace-context";
 import { useRequestScope } from "@/components/use-request-scope";
@@ -135,7 +136,10 @@ function CiDashboard({ workspace, memberships, productName }: { workspace: Works
     {connectError && <p role="alert" className={styles.error}>{connectError}</p>}
   </> : !connected && <p>Ask an organization owner to connect GitHub.</p>;
 
-  return <AppShell active="CI" pageTitle={productName} sidebarContent={close => <CiNavigation onNavigate={close} view={view} repository={repository} jobs={connected ? overview.jobs : []} />}>
+  return <AppShell active="CI" pageTitle={productName} sidebarContent={close => <>
+    <CiNavigation onNavigate={close} view={view} repository={repository} jobs={connected ? overview.jobs : []} />
+    {overview && <ProductTour key={workspace.id} product="CI" pricing={overview.pricing} onOpen={close} />}
+  </>}>
     <section className={ci.page} key={selected ? `job-${selected}` : view} data-motion="reveal">
       {loadError && <div role="alert" className={styles.error}>{loadError} <button onClick={() => void load()}>Try again</button></div>}
       {!overview ? !loadError && <p role="status" className={styles.loading}>Loading CI…</p> : <>

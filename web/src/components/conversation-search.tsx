@@ -1,5 +1,6 @@
 "use client";
 
+import { WorkspaceGlass } from "./workspace-glass";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
@@ -90,8 +91,9 @@ export function ConversationSearch({ conversations, commands, shortcutsEnabled, 
     requestAnimationFrame(() => { input.current?.setSelectionRange(selected.title.length, selected.title.length); });
   }
 
-  return createPortal(<dialog ref={dialog} className={styles.dialog} data-motion-handled data-closing={closing} aria-label="Spotlight" onCancel={event => { event.preventDefault(); close(); }} onClick={event => { if (event.target === event.currentTarget) close(); }}>
-    <div className={styles.panel}>
+  return createPortal(<dialog ref={dialog} className={`dashboard-theme ${styles.dialog}`} data-motion-handled data-closing={closing} aria-label="Spotlight" onCancel={event => { event.preventDefault(); close(); }} onClick={event => { if (event.target === event.currentTarget) close(); }}>
+    <div className={styles.panel} data-glass-host>
+      <WorkspaceGlass surface="frost" />
       <div className={styles.searchBar}>
         <WorkspaceIcon name="search" width="22" height="22" />
         <div className={styles.inputWrap}>

@@ -4,21 +4,22 @@ import { SignInAccounts, RepositoryAccess, AppAccountConnections } from "@/compo
 import { appsPageHref } from "@/lib/wren-apps";
 import styles from "@/components/settings.module.css";
 
-export default function ConnectionsPage() {
-  return <SettingsShell active="Connections" title="Connections" description="Manage sign-in accounts, repository access, and personal app accounts.">
+export default async function ConnectionsPage({ searchParams }: { searchParams: Promise<{ from?: string }> }) {
+  const fromChat = (await searchParams).from === "github";
+  const repositories = <section id="repositories" className={styles.section}>
+    <h2>Repository access</h2>
+    <div className={styles.card}><RepositoryAccess /></div>
+  </section>;
+  return <SettingsShell active="Connections" title="Connections" description="Only you can use these connections. Teammates link their own accounts.">
+    {fromChat && repositories}
     <section className={styles.section}>
       <h2>Sign-in</h2>
-      <p className="text-sm text-[var(--muted)]">Accounts you can use to sign in to Canter. Only you can use them.</p>
       <div className={styles.card}><SignInAccounts /></div>
     </section>
-    <section className={styles.section}>
-      <h2>GitHub repository access</h2>
-      <p className="text-sm text-[var(--muted)]">Read repositories using your GitHub account. Your chats and Wrens use this connection for your requests; teammates connect their own.</p>
-      <div className={styles.card}><RepositoryAccess /></div>
-    </section>
+    {!fromChat && repositories}
     <section className={styles.section}>
       <h2>Linear accounts</h2>
-      <p className="text-sm text-[var(--muted)]">Personal read-only Linear accounts for apps you install. Your account is used only for your requests, never for unattended work.</p>
+      <p className="text-sm text-[var(--muted)]">Canter only reads Linear when you make a request.</p>
       <div className={styles.card}><AppAccountConnections /></div>
     </section>
     <p className="text-sm text-[var(--muted)]"><Link className="rule-link" href={appsPageHref()}>Manage apps in Customize</Link> — pick which chat or room can use each connection.</p>

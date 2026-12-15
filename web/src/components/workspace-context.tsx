@@ -1,10 +1,11 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { PrefetchKind } from "next/dist/client/components/router-reducer/router-reducer-types";
-import { AgentConnectionDialog } from "./agent-connection-dialog";
+import { AgentConnectionDialog, useAgentConnection } from "./agent-connection-dialog";
 import { useWorkspaceOverview } from "@/lib/workspace-overview";
+import { productTitle } from "@/lib/quicknav-items";
 import { billingTitles, billingView } from "@/lib/billing";
 import type { WorkspaceBootstrap } from "@/lib/workspace-data";
 import { createConversationCache, type ConversationCache } from "@/lib/conversation-cache";
@@ -14,7 +15,8 @@ import { appendSessionTab, canTravelSessionTab, closeSessionTab, createSessionTa
 import { SessionTabsContext, type SessionTabsController } from "./session-tabs-context";
 export { useSessionTabs } from "./session-tabs-context";
 
-const WorkspaceContext = createContext<(ReturnType<typeof useWorkspaceOverview> & { releaseUpdate: ReturnType<typeof useReleaseUpdate>; conversationCache: ConversationCache; prefetchConversation: (id: string) => void; collapsed: boolean; setCollapsed: (value: boolean) => void; setPageTitle: (value: string) => void; connectAgent: () => void }) | null>(null);
+type NavigationPosition = { compose?: number; sidebar?: number; sessions?: number; tabScroll?: number; tabCount?: number; activeTab?: number };
+const WorkspaceContext = createContext<(ReturnType<typeof useWorkspaceOverview> & { releaseUpdate: ReturnType<typeof useReleaseUpdate>; conversationCache: ConversationCache; navigationPositionRef: RefObject<NavigationPosition>; prefetchConversation: (id: string) => void; collapsed: boolean; setCollapsed: (value: boolean) => void; setPageTitle: (value: string) => void; connectAgent: () => void }) | null>(null);
 const sidebarKey = "canter:sidebar-collapsed";
 const subscribeSidebar = (onChange: () => void) => {
   window.addEventListener("storage", onChange);
@@ -27,6 +29,7 @@ export function WorkspaceProvider({ children, initial }: { children: ReactNode; 
   const releaseUpdate = useReleaseUpdate();
   const router = useRouter();
   const [conversationCache] = useState(() => createConversationCache(initial.data.workspace.id, id => conversationDetail(initial.data.workspace.id, id)));
+  const navigationPositionRef = useRef<NavigationPosition>({});
   const prefetched = useRef(new Set<string>());
   const prefetchConversation = useCallback((id: string) => {
     if (prefetched.current.has(id)) return;
@@ -50,7 +53,7 @@ export function WorkspaceProvider({ children, initial }: { children: ReactNode; 
   // Update during the route render so Next's announcer never reads the previous
   // screen's title while the destination shell is still mounting.
   const conversationTitle = overview.data?.conversations.find(item => pathname === `/app/conversations/${encodeURIComponent(item.id)}`)?.title;
-  const routeTitle = conversationTitle ?? (pathname === "/app" ? "New conversation"
+  const routeTitle = conversationTitle ?? productTitle(pathname) ?? (pathname === "/app" ? "New conversation"
     : pathname === "/app/customize" ? "Customize"
     : pathname === "/app/account" ? "Profile settings"
     : pathname.startsWith("/app/account/connections") ? "Connections settings"
@@ -58,7 +61,7 @@ export function WorkspaceProvider({ children, initial }: { children: ReactNode; 
     : pathname.startsWith("/app/settings/people") ? "People settings"
     : pathname.startsWith("/app/settings/memory") ? "Memory settings"
     : pathname.startsWith("/app/settings/audit") ? "Audit log settings"
-    : pathname.startsWith("/app/settings/agent") ? "Agents settings"
+    : pathname.startsWith("/app/settings/agent") ? "Agent permissions"
     : pathname.startsWith("/app/settings") ? "General settings"
     : pathname.startsWith("/app/billing") ? billingTitles[billingView(searchParams.get("view"), searchParams.get("plan"), searchParams.get("checkout"))]
     : pathname.endsWith("/policies") ? "Standing policies"
@@ -75,7 +78,7 @@ export function WorkspaceProvider({ children, initial }: { children: ReactNode; 
     setFallbackCollapsed(value);
     try { localStorage.setItem(sidebarKey, String(value)); window.dispatchEvent(new Event("canter-sidebar")); } catch { /* The sidebar remains usable without storage. */ }
   }
-  const [connectionOpen, setConnectionOpen] = useState(false);
+  const { connection, openConnection, closeConnection } = useAgentConnection(initial.data.account.id, initial.data.workspace.id);
 
   // Session tab controller: browser-style per-tab history, persisted per
   // account/workspace in sessionStorage. State starts null so the server render
@@ -83,6 +86,8 @@ export function WorkspaceProvider({ children, initial }: { children: ReactNode; 
   const tabScope = `${initial.data.account.id}:${initial.data.workspace.id}`;
   const tabsRef = useRef<SessionTabsState | null>(null);
   const [tabsState, setTabsState] = useState<SessionTabsState | null>(null);
+  const activeLink = useRef<HTMLAnchorElement>(null);
+  const focusAfterClose = useRef<string | null>(null);
   const pendingNavigation = useRef<{ from: string; to: string } | null>(null);
   const pendingTravel = useRef<string | null>(null);
   const tabSequence = useRef(0);
@@ -96,12 +101,24 @@ export function WorkspaceProvider({ children, initial }: { children: ReactNode; 
   const currentHref = sanitizeSessionHref(`${pathname}${query ? `?${query}` : ""}`) ?? "/app";
   const currentHrefRef = useRef(currentHref);
   useEffect(() => { currentHrefRef.current = currentHref; }, [currentHref]);
+  // The strip can remount with the destination page. Wait for that page's
+  // link before restoring keyboard focus after closing an active tab.
+  useEffect(() => {
+    if (!tabsState || !focusAfterClose.current) return;
+    if (tabsState.active !== focusAfterClose.current) {
+      focusAfterClose.current = null;
+      return;
+    }
+    if (currentSessionEntry(tabsState)?.href !== currentHref) return;
+    focusAfterClose.current = null;
+    activeLink.current?.focus({ preventScroll: true });
+  }, [currentHref, tabsState]);
   const tabRouteTitle = pathname === "/app" ? "Home" : pageTitle;
   const titleForHref = useCallback((href: string) => {
     const path = href.split(/[?#]/, 1)[0];
     if (path === "/app") return "Home";
     const conversation = overview.data.conversations.find(item => path === `/app/conversations/${encodeURIComponent(item.id)}`);
-    return conversation?.title ?? "Workspace";
+    return conversation?.title ?? productTitle(path) ?? "Workspace";
   }, [overview.data.conversations]);
   useEffect(() => {
     if (tabsRef.current) return;
@@ -152,6 +169,7 @@ export function WorkspaceProvider({ children, initial }: { children: ReactNode; 
   }, [router]);
   const controllerValue: SessionTabsController = {
     state: tabsState,
+    activeLink,
     canBack: !!tabsState && canTravelSessionTab(tabsState, -1),
     canForward: !!tabsState && canTravelSessionTab(tabsState, 1),
     select(id: string) {
@@ -166,6 +184,7 @@ export function WorkspaceProvider({ children, initial }: { children: ReactNode; 
       const state = tabsRef.current;
       if (!state) return;
       const next = closeSessionTab(state, id, newTabId());
+      if (state.active === id) focusAfterClose.current = next.active;
       applyTabs(next);
       if (state.active === id) {
         const entry = currentSessionEntry(next);
@@ -198,7 +217,10 @@ export function WorkspaceProvider({ children, initial }: { children: ReactNode; 
       if (entry) navigateTab(entry.href);
     },
   };
-  return <WorkspaceContext.Provider value={{ ...overview, releaseUpdate, conversationCache, prefetchConversation, collapsed, setCollapsed, setPageTitle, connectAgent: () => setConnectionOpen(true) }}><SessionTabsContext.Provider value={controllerValue}><title>{`${pageTitle} — Canter`}</title>{children}{connectionOpen && overview.data ? <AgentConnectionDialog workspaceId={overview.data.workspace.id} defaultAuthority={overview.data.workspace.agentAuthority} onClose={() => setConnectionOpen(false)} onConnected={overview.retry} /> : null}</SessionTabsContext.Provider></WorkspaceContext.Provider>;
+  return <WorkspaceContext.Provider value={{ ...overview, releaseUpdate, conversationCache, navigationPositionRef, prefetchConversation, collapsed, setCollapsed, setPageTitle, connectAgent: openConnection }}><SessionTabsContext.Provider value={controllerValue}><title>{`${pageTitle} — Canter`}</title>{children}
+    {connection && <AgentConnectionDialog accountId={overview.data.account.id} workspace={overview.data.workspace}
+      review={connection.review} onClose={closeConnection} onConnected={overview.retry} />}
+  </SessionTabsContext.Provider></WorkspaceContext.Provider>;
 }
 
 export function useWorkspace() {

@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { SandboxStart, sandboxDraft } from "./sandbox-start";
 import { useMemo, useRef, useState } from "react";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { Meter, MeterIndicator, MeterTrack } from "@ui-sdk/react/meter";
@@ -107,19 +108,20 @@ export function SandboxDashboard({ workspaceId, onSelect, onRequest }: { workspa
 
   return <section className={styles.root} aria-label="Sandboxes dashboard">
     <header className={shared.pageHeading} data-motion="reveal">
-      <div><h1>Sandboxes</h1>{result ? <p>{counts.all} {counts.all === 1 ? "computer" : "computers"}{counts.running ? ` · ${counts.running} running` : ""}</p> : null}</div>
-      {writable && result?.enabled ? <Link href="/app" className={shared.primaryButton}><WorkspaceIcon name="plus" width="16" height="16" />Ask Canter</Link> : null}
+      <h1>Computers</h1>
+      {sandboxes.length && writable && result?.enabled ? <Link href={sandboxDraft("computer")} className={shared.primaryButton}><WorkspaceIcon name="plus" width="16" height="16" />Ask Canter</Link> : null}
+      {!sandboxes.length && result && <span className={styles.allowance}>{freeUsed} h used{!result.freeUsage.unlimited && ` of ${freeLimit} free hours`} this month</span>}
     </header>
 
     {list.error ? <div role="alert" className={shared.error}>{result ? "Couldn’t refresh sandboxes. Showing the last loaded list. " : ""}{list.error} <button onClick={list.refresh}>Try again</button></div> : null}
-    {result && !result.enabled ? <p role="status" className={styles.notice}>Sandboxes are temporarily unavailable. Existing resources are shown below.</p> : null}
+    {result && !result.enabled && sandboxes.length ? <p role="status" className={styles.notice}>Sandboxes are temporarily unavailable. Existing resources are shown below.</p> : null}
 
-    {!result ? (list.error ? null : <div className={styles.skeleton} role="status" aria-label="Loading sandboxes"><span /><span /><span /></div>) : <>
+    {!result ? (list.error ? null : <div className={styles.skeleton} role="status" aria-label="Loading sandboxes"><span /><span /><span /></div>) : sandboxes.length ? <>
       <dl className={styles.stats}>
         <div><dt>Running</dt><dd><span className={styles.dot} data-tone="running" />{counts.running}</dd></div>
         <div><dt>Asleep</dt><dd><span className={styles.dot} data-tone="asleep" />{counts.asleep}</dd></div>
         <div><dt>Attention</dt><dd><span className={styles.dot} data-tone={counts.attention ? "attention" : "asleep"} />{counts.attention}</dd></div>
-        <div><dt>Estimated running rate</dt><dd className={styles.mono}>{runningRate ? `$${(runningRate / 100).toFixed(3)}/h` : "$0/h"}</dd></div>
+        <div><dt>Running cost</dt><dd className={styles.mono}>{runningRate ? `$${(runningRate / 100).toFixed(3)}/h` : "$0/h"}</dd></div>
         <div className={styles.usage}>
           <dt>Free hours</dt>
           <dd>
@@ -133,8 +135,7 @@ export function SandboxDashboard({ workspaceId, onSelect, onRequest }: { workspa
         </div>
       </dl>
 
-      {sandboxes.length ? <>
-        <div className={styles.toolbar}>
+      <div className={styles.toolbar}>
           <SegmentedControl value={filter} onValueChange={value => { if (value) setFilter(value); }} aria-label="Filter by state" className={styles.segments}>
             <SegmentedControlIndicator className={styles.segmentIndicator} />
             {shownFilters.map(item => <SegmentedControlItem key={item.value} value={item.value} className={styles.segment}>
@@ -159,11 +160,7 @@ export function SandboxDashboard({ workspaceId, onSelect, onRequest }: { workspa
           <p>No matching sandboxes</p>
           <button type="button" className={shared.secondaryButton} onClick={() => { setSearch(""); setFilter("all"); }}>Clear filters</button>
         </div>}
-      </> : <div className={styles.empty} data-motion="reveal">
-        <WorkspaceIcon name="desktop" width="22" height="22" />
-        <p>No sandboxes yet</p>
-      </div>}
-    </>}
+    </> : <SandboxStart kind="computer" available={result.enabled} writable={writable} />}
     {dialog && !onRequest ? <DashboardRequestDialog source={dialog.source} prompt={dialog.prompt} surface={{ kind: "sandbox", id: dialog.id }} onClose={() => setDialog(null)} /> : null}
   </section>;
 }

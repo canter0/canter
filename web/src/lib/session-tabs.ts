@@ -15,7 +15,7 @@ const MAX_TITLE = 200;
 const TRANSIENT_PARAMS = new Set([
   "code", "state", "token", "access_token", "id_token", "nonce",
   "error", "error_description", "error_uri",
-  "github", "welcome", "prompt", "prefillPrompt",
+  "github", "githubAt", "welcome", "prompt", "prefillPrompt",
 ]);
 
 export function sessionTabsKey(scope: string) {

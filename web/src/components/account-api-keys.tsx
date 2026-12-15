@@ -244,12 +244,13 @@ export function AccountAPIKeys() {
       </div>
       {error ? <p className={`${styles.notice} ${styles.error}`} role="alert">{error} <button type="button" onClick={() => void load()}>Retry</button></p> : null}
       <div className={keys.tableViewport} tabIndex={0} role="region" aria-label="API key list" ref={tableViewport}>
-        <table className={keys.table}>
+        {!data && !error ? <div className={keys.emptyRow} role="status">Loading API keys…</div> : null}
+        {data?.length === 0 && !error ? <div className={keys.emptyRow}>No API keys yet.</div> : null}
+        {data && data.length > 0 && !filtered.length ? <div className={keys.emptyRow}>No keys match your filters.<span className={keys.emptyHint}><button type="button" className={keys.clearFilters} onClick={() => { setQuery(""); setStatus("all"); }}>Clear filters</button></span></div> : null}
+        {filtered.length > 0 && <table className={keys.table}>
           <colgroup><col /><col className={keys.dateCol} /><col className={keys.dateCol} /><col className={keys.dateCol} /><col className={keys.statusCol} /><col className={keys.actionCol} /></colgroup>
           <thead><tr><th scope="col">Key</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col">Status</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
           <tbody>
-            {!data && !error ? <tr><td colSpan={6} className={keys.emptyRow} role="status">Loading API keys…</td></tr> : null}
-            {data && data.length > 0 && !filtered.length ? <tr><td colSpan={6} className={keys.emptyRow}>No keys match your filters.<span className={keys.emptyHint}><button type="button" className={keys.clearFilters} onClick={() => { setQuery(""); setStatus("all"); }}>Clear filters</button></span></td></tr> : null}
             {filtered.map(key => { const state = statusOf(key); return <tr key={key.id}>
               <td><span className={keys.keyName}>{key.name}</span><span className={keys.keyPrefix}>{key.prefix}…</span></td>
               <td><time dateTime={key.createdAt} title={fullDate(key.createdAt)}>{shortDate(key.createdAt)}</time></td>
@@ -259,7 +260,7 @@ export function AccountAPIKeys() {
               <td>{state === "active" ? <button type="button" className={keys.revoke} aria-label={`Revoke ${key.name}`} onClick={() => { setRevoking(key); setRevokeError(""); }}>Revoke</button> : null}</td>
             </tr>; })}
           </tbody>
-        </table>
+        </table>}
       </div>
     </section>
 

@@ -21,3 +21,78 @@
 .profile:hover .avatar,.profile[aria-expanded="true"] .avatar,.profile[aria-current="location"] .avatar { border-color:rgb(var(--ui-text-secondary)); }
 .profile:focus-visible { outline:1px solid var(--focus);outline-offset:1px; }
 @media(pointer:coarse) { .rail { padding-inline:6px; }.link,.profile { width:44px;height:44px; } }
+
+.group { gap: 5px; }
+.link { border-radius: 13px; }
+.link[aria-current="location"] { position: relative; color: #fff; background: #242424; box-shadow: var(--glass-edge); }
+.card { background: var(--glass-popover); box-shadow: var(--glass-depth); border-radius: var(--radius-menu); padding: 6px; backdrop-filter: blur(24px); }
+.card :is(a) { border-radius: var(--radius-menu-item); }
+.workspace::before { content: ""; width: 22px; height: 1px; background: #ffffff24; margin: 10px auto 6px; }
+@media (max-height: 540px) {
+  .rail .group { gap: 1px; }
+  .rail :is(.link,.profile) { height: clamp(24px, 8dvh, 36px); margin: 0; }
+}
+
+/* One progress value keeps the rail contour and the button together. */
+@property --canter-compose-open {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+.rail { --canter-compose-open: 0; }
+.rail[data-compose] { --canter-compose-open: 1; }
+.homeShoulder {
+  position: absolute;
+  top: 0;
+  left: 100%;
+  pointer-events: none;
+  overflow: hidden;
+  fill: rgb(var(--ui-layout-ground));
+  stroke: var(--frame-line);
+  transform-origin: top left;
+  transform: scaleX(var(--canter-compose-open));
+}
+.home {
+  position: relative;
+  display: flex;
+  align-items: center;
+  background: #131313;
+  box-shadow: var(--glass-edge);
+  --button-size: 32px;
+  --reach: calc((var(--button-size) + 1px) * var(--canter-compose-open));
+  flex-direction: row;
+  padding: 2px;
+  /* Counter the extra width so Home stays centered on the other rail icons. */
+  width: calc(var(--button-size) + 4px + var(--reach));
+  margin-right: calc(-1 * var(--reach));
+  border-radius: 18px;
+}
+.home .item { z-index: 1; }
+.home .card { top: calc(100% + 6px); left: calc(100% + 6px); }
+.home :is(.link,.create) { width: var(--button-size); height: var(--button-size); border-radius: 14px; }
+.home .create {
+  position: absolute;
+  right: 2px;
+  opacity: var(--canter-compose-open);
+  transform: scale(calc(.5 + .5 * var(--canter-compose-open)));
+}
+.create:disabled { pointer-events: none; }
+.create {
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+.create:hover { color: white; background: var(--glass-fill); }
+@media (max-width: 1023px) {
+  .homeShoulder { display: none; }
+  .home { --button-size: 38px; border-radius: 20px; }
+  .home :is(.link,.create) { border-radius: 17px; }
+}
+@media (max-height: 540px) {
+  .rail { padding-bottom: 4px; }
+  .home :is(.link,.create), .rail .group .link, .rail .profile { height: min(29px, 7dvh); }
+  .workspace::before { margin: 8px auto 6px; }
+}

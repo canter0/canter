@@ -1,6 +1,7 @@
 "use client";
 import { WrenActionReview } from "./wren-action-review";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { MorphLabel, ResponseText } from "./conversation-motion";
 export { ResponseText } from "./conversation-motion";
@@ -9,6 +10,7 @@ import { operatorActivity, operatorToolLabel } from "@/lib/operator-activity";
 import { operatorWebSources } from "@/lib/operator-web-sources";
 import { OperatorSources } from "./operator-sources";
 import { turnTimeline } from "@/lib/operator-timeline";
+import { turnReviews } from "@/lib/operator-surface-events";
 import { isSurface, surfaceKey, surfaceLabels, type Conversation, type OperatorEvent, type OperatorMessage, type OperatorSurface } from "@/lib/operator-api";
 import { WrenAppsCard } from "./wren-apps-card";
 import { appDiscoverySnapshot } from "@/lib/wren-app-status";
@@ -16,6 +18,7 @@ import { OperatorAttachments } from "./operator-attachments";
 import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./operator-workspace.module.css";
 
+const ConversationReview = dynamic(() => import("./conversation-review").then(module => module.ConversationReview));
 
 export function OperatorMessageContext({ surface, conversations }: { surface?: OperatorSurface | null; conversations: Conversation[] }) {
   if (!surface) return null;
@@ -23,7 +26,12 @@ export function OperatorMessageContext({ surface, conversations }: { surface?: O
   const content = <><WorkspaceIcon name={surface.kind === "conversation" ? "message" : surface.kind === "repository" || surface.kind === "github" ? "folder" : surface.kind === "apps" || surface.kind === "app" ? "apps" : "file"} width="13" height="13" /><span>Context</span><strong title={title}>{title}</strong></>;
   return surface.kind === "conversation" && surface.id ? <Link className={styles.messageContext} href={`/app/conversations/${encodeURIComponent(surface.id)}`} aria-label={`Open referenced conversation: ${title}`}>{content}</Link> : <span className={styles.messageContext} aria-label={`Context: ${title}`}>{content}</span>;
 }
-export function OperatorTurn({ message, answer, events, running, onSelect, conversations, inline, hidePrompt, userOnly, speaker, resultEvents }: { resultEvents?: OperatorEvent[]; hidePrompt?: boolean; userOnly?: boolean; speaker?: ReactNode; message: OperatorMessage; answer?: OperatorMessage; events: OperatorEvent[]; running: boolean; onSelect: (surface: OperatorSurface) => void; conversations: Conversation[]; inline?: ReactNode }) {
+export function OperatorTurn({ message, answer, events, running, onSelect, conversations, inline, hidePrompt, userOnly, speaker, resultEvents, reviewWorkspace, latest, openView }: {
+  resultEvents?: OperatorEvent[]; hidePrompt?: boolean; userOnly?: boolean; speaker?: ReactNode;
+  message: OperatorMessage; answer?: OperatorMessage; events: OperatorEvent[]; running: boolean;
+  onSelect: (surface: OperatorSurface) => void; conversations: Conversation[]; inline?: ReactNode;
+  reviewWorkspace?: string; latest?: boolean; openView?: string;
+}) {
   // Mount the log on first use. Keep it through collapse for the grid transition.
   const [log, setLog] = useState<"unopened" | "open" | "closed">("unopened");
   const expanded = log === "open";
@@ -32,7 +40,13 @@ export function OperatorTurn({ message, answer, events, running, onSelect, conve
   const hasAnswer = !!answer?.content;
   const activity = useMemo(() => operatorActivity(events, running, hasAnswer), [events, running, hasAnswer]);
   const label = useActivityLabel(activity.label, running);
-  const surfaces = [...new Map(events.filter(event => event.kind === "surface" && isSurface(event.data) && !["github", "compute", "storage"].includes(String(event.data.kind))).map(event => [surfaceKey(event.data as OperatorSurface), event.data as OperatorSurface])).values()];
+  const reviews = reviewWorkspace ? turnReviews(events) : [];
+  const results = new Map<string, OperatorSurface>();
+  for (const { kind, data } of events) {
+    if (kind === "surface" && isSurface(data) && !["github", "compute", "storage"].includes(data.kind)) results.set(surfaceKey(data), data);
+  }
+  for (const review of reviews) results.delete(surfaceKey(review));
+  const surfaces = [...results.values()];
   return <section className={styles.turn} aria-label="Conversation turn" data-live={running}>
     {!hidePrompt ? <article className={styles.message} data-role="user">{message.senderName ? <span className={styles.messageSender}>{message.senderName}</span> : null}<div className={styles.messageText}>{message.content}</div><OperatorMessageContext surface={message.surface} conversations={conversations} />{message.attachments?.length ? <OperatorAttachments items={message.attachments} /> : null}</article> : null}
     {!userOnly ? <div className={styles.agentTurn}>
@@ -55,6 +69,14 @@ export function OperatorTurn({ message, answer, events, running, onSelect, conve
       <ResponseText streaming={running} text={answer?.content ?? timeline.tail?.data.content} />
       {webSources.length ? <OperatorSources sources={webSources} /> : null}
       {inline}
+      {reviewWorkspace && reviews.map(review => <ConversationReview
+        key={`${reviewWorkspace}:${surfaceKey(review)}`}
+        surface={review}
+        workspaceId={reviewWorkspace}
+        latest={!!latest}
+        detailsOpen={openView === surfaceKey(review)}
+        onDetails={() => onSelect(review)}
+      />)}
       {[...new Set(events.filter(event=>event.kind==="extension_review"&&typeof event.data.reviewId==="string").map(event=>String(event.data.reviewId)))].map(id=><WrenActionReview key={id} id={id}/>)}
       {surfaces.some(surface=>surface.kind==="wren-extensions")?<WrenAppsCard discovery={appDiscoverySnapshot(events)} onOpen={(id,catalogSlug)=>onSelect({kind:"wren-extensions",id,catalogSlug})}/>:null}
       {surfaces.some(surface=>surface.kind!=="wren-extensions") ? <div className={styles.surfaces} aria-label="Results">{surfaces.filter(surface=>surface.kind!=="wren-extensions").map(surface => <button key={surfaceKey(surface)} onClick={() => onSelect(surface)}><WorkspaceIcon name={surface.kind === "file" || surface.kind === "repository-changes" ? "file" : "panel"} width="15" height="15" />{surfaceResultName(surface, resultEvents ?? events) ?? surface.path ?? surface.system ?? surfaceLabels[surface.kind]}</button>)}</div> : null}

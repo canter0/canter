@@ -33,7 +33,7 @@ export function ConversationList({ compact = false, order = "recent" }: { compac
   const menuId = useId();
   const closeMenu = useCallback(() => setMenu(null), []);
 
-  if (!data?.conversations.length) return <p className={styles.empty} data-compact={compact}>Your conversations will appear here.</p>;
+  if (!data?.conversations.length) return <p className={styles.empty} data-compact={compact}>No sessions yet</p>;
 
   function closeAction() {
     const trigger = action?.trigger;
@@ -48,7 +48,15 @@ export function ConversationList({ compact = false, order = "recent" }: { compac
         <span className={styles.sessionLeading} aria-hidden="true"><span /></span>
         <Link className={styles.link} aria-label={conversation.title} aria-current={pathname === href ? "page" : undefined} href={href} prefetch={false} onPointerEnter={() => prefetchConversation(conversation.id)} onFocus={() => prefetchConversation(conversation.id)} onTouchStart={() => prefetchConversation(conversation.id)} title={conversation.title}>
           <span>{conversation.title}</span>
-          <small className={styles.sessionMetadata}><span className={styles.sessionAgent} aria-hidden="true" />{conversation.ownerAccountId && conversation.ownerAccountId !== data.account.id ? <span className={styles.sharedMarker}>{conversation.ownerEmail || "Shared"} · </span> : conversation.shared ? <span className={styles.sharedMarker}>Shared · </span> : null}{["queued", "running"].includes(conversation.status) ? "Working…" : conversation.status === "failed" ? "Needs attention" : <time dateTime={conversation.updatedAt}>{sessionUpdatedAt(conversation.updatedAt)}</time>}</small>
+          <small className={styles.sessionMetadata}>
+            {conversation.ownerAccountId && conversation.ownerAccountId !== data.account.id
+              ? <span className={styles.sharedMarker}>{conversation.ownerEmail || "Shared"}</span>
+              : conversation.shared && <span className={styles.sharedMarker}>Shared</span>}
+            {["queued", "running"].includes(conversation.status) ? "Working…" : conversation.status === "failed" ? "Needs attention" :
+              <time dateTime={conversation.updatedAt} title={sessionUpdatedAt(conversation.updatedAt)}>
+                {relativeTime(conversation.updatedAt).replace(" min", "m").replace(" hr", "h").replace(" days", "d")}
+              </time>}
+          </small>
         </Link>
         <button type="button" className={styles.more} aria-label={`Options for ${conversation.title}`} aria-haspopup="menu" aria-expanded={menu?.conversation.id === conversation.id} aria-controls={menu?.conversation.id === conversation.id ? menuId : undefined} onClick={event => setMenu(menu?.conversation.id === conversation.id ? null : { conversation, trigger: event.currentTarget, isOwner: !conversation.ownerAccountId || conversation.ownerAccountId === data?.account.id })}>
           <WorkspaceIcon name="more" width="18" height="18" />

@@ -1,5 +1,6 @@
 "use client";
 
+import { WorkspaceGlass } from "./workspace-glass";
 import Link from "next/link";
 import {useRef,useState,type KeyboardEvent} from "react";
 import type {GitHubConnection} from "@/lib/github-connection";
@@ -75,7 +76,8 @@ export function WrenAppsMenu({workspaceId,conversationId,onClose}:{workspaceId:s
    await addCatalogConnector(base,target,entry,attempt.current.id);refresh();notifyWorkUpdate(workspaceId,conversationId);
   }catch(cause){setProblem(cause instanceof Error?cause.message:"Couldn’t add this app.");}finally{setBusy("");}
  }
- return <div className={`${shared.contextMenu} ${styles.menu}`} role="dialog" aria-label={room?"Apps for this room":"Apps for this chat"} onKeyDown={moveFocus}>
+ return <div data-glass-host className={`${shared.contextMenu} ${styles.menu}`} role="dialog" aria-label={room?"Apps for this room":"Apps for this chat"} onKeyDown={moveFocus}>
+    <WorkspaceGlass surface="frost" />
   <p className={styles.heading}>{room?"In this room":"In this chat"}</p>
   {loading&&!installations?<p className={styles.note} role="status">Loading apps…</p>:null}
   {error?<p className={styles.note} role="alert">{error} <button type="button" onClick={refresh}>Retry</button></p>:null}

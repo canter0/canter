@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { SandboxStart, sandboxDraft } from "./sandbox-start";
 import { useState } from "react";
 import type { OperatorSurface } from "@/lib/operator-api";
 import { runtimeAllocation, superSandboxBlockerLabel, superSandboxRequestPrompt, superSandboxStateLabel, superSandboxTerminal, type SuperSandboxState, type SuperSandboxSummaryResponse } from "@/lib/super-sandboxes";
@@ -33,6 +34,8 @@ export function SuperSandboxRequest({ workspaceId, id, onRequest }: { workspaceI
 }
 
 function SuperSandboxDashboardInner({ workspaceId, onSelect, onRequest }: Props) {
+  const { data } = useWorkspace();
+  const writable = data?.workspace.id === workspaceId && ["owner", "operator"].includes(data.workspace.role ?? "");
   const [cursor, setCursor] = useState("");
   const [history, setHistory] = useState<string[]>([]);
   const base = `${workBase(workspaceId)}/super-sandboxes?view=summary&limit=25`;
@@ -48,12 +51,12 @@ function SuperSandboxDashboardInner({ workspaceId, onSelect, onRequest }: Props)
   return <section className={styles.root} aria-label="Super Sandboxes dashboard">
     <header className={shared.pageHeading}>
       <h1>Super Sandboxes</h1>
-      <Link href="/app" className={shared.primaryButton}>Ask Canter</Link>
+      {writable && !!runs.length && result?.enabled && <Link href={sandboxDraft("batch")} className={shared.primaryButton}>Ask Canter</Link>}
     </header>
     {list.error ? <p role="alert" className={shared.error}>{result ? "Couldn’t refresh. Showing the last loaded batches. " : ""}{list.error} <button type="button" onClick={list.refresh}>Retry</button></p> : null}
     {!result && !list.error ? <p role="status" className={shared.loading}>Loading Super Sandboxes…</p> : null}
     {result ? <>
-      {!result.enabled ? <p className={styles.note}>New Super Sandbox batches are disabled on this server. Existing batches remain available to inspect and cancel.</p> : null}
+      {!result.enabled && runs.length ? <p className={styles.note}>New Super Sandbox batches are disabled on this server. Existing batches remain available to inspect and cancel.</p> : null}
       {result.superSandboxes.length ? <>
         <div className={consoleStyles.toolbar}>
           <SandboxSearch label="Search this page of Super Sandboxes" placeholder="Search this page" value={search} onChange={setSearch} />
@@ -97,7 +100,7 @@ function SuperSandboxDashboardInner({ workspaceId, onSelect, onRequest }: Props)
         </div>
         <p className={styles.note}>Runtime is the worst-case sum of task timeouts, reserved upfront—not a spending cap. Worker VM billing continues separately.</p>
         {!visible.length ? <div className={consoleStyles.empty}>No matching Super Sandboxes <button type="button" className={shared.secondaryButton} onClick={() => { setSearch(""); setState(""); }}>Clear</button></div> : null}
-      </> : <p className={consoleStyles.empty}>No Super Sandboxes yet</p>}
+      </> : <SandboxStart kind="batch" available={result.enabled} writable={writable} />}
       {result.enabled ? <div className={styles.actions}><SuperSandboxRequest workspaceId={workspaceId} onRequest={onRequest} /></div> : null}
     </> : null}
   </section>;

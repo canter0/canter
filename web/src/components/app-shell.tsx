@@ -1,5 +1,7 @@
 "use client";
 import { WrenShell } from "./wren-shell";
+import { ProductTour } from "./product-tour";
+import { SandboxNav } from "./sandbox-nav";
 import { SandboxShell } from "./sandbox-shell";
 import {selectWorkspace,openSelectedWorkspace,workspaceDisplayName} from "@/lib/workspace-selection";
 import { CreateOrganizationDialog } from "./create-organization-dialog";
@@ -31,10 +33,12 @@ import { WorkspaceInbox } from "./workspace-inbox";
 import { WorkspaceLoading } from "./workspace-loading";
 import { ConversationList } from "./conversation-list";
 import { ConversationSearch } from "./conversation-search";
+import { ComposerSessions } from "./session-dots";
+import { useShellMotion } from "./use-shell-motion";
 import { SessionTabs } from "./session-tabs";
+import { WorkspaceGlass } from "./workspace-glass";
 import { MorphLabel } from "./conversation-motion";
 import { ReleaseUpdateNotice } from "./release-update-notice";
-import { MotionNav } from "./motion-nav";
 import { MotionPresence } from "./motion-presence";
 import styles from "./workspace.module.css";
 
@@ -44,6 +48,17 @@ export function Metric({ label, value }: { label: string; value: string }) {
 
 export function SectionHeader({ left, right }: { left: string; right?: string }) {
   return <div className="flex justify-between border-b border-[var(--rule-strong)] pb-3 text-[10px] tracking-[0.075em]"><span>{left}</span>{right ? <span>{right}</span> : null}</div>;
+}
+
+// Fixed 45° shoulders join the expanding strip to the inset workspace.
+// Only the flat span stretches, so a new tab never distorts either curve.
+function WorkspaceEdge() {
+  const shoulder = (
+    <svg width="62" height="43" viewBox="0 0 62 43" focusable="false">
+      <path d="M0 42.5 Q10 42.5 17 35.5 L45 7.5 Q52 .5 62 .5 H63 V44 H-1" />
+    </svg>
+  );
+  return <div className={styles.workspaceEdge} aria-hidden="true">{shoulder}<span />{shoulder}</div>;
 }
 
 function subscribeToPageFocus(onChange: () => void) {
@@ -64,15 +79,6 @@ function pageIsFocused() {
 function serverPageIsFocused() { return true; }
 
 type NavItem = "Home" | "Task" | "System" | "Changes" | "Agents" | "Account" | "Billing" | "Customize" | "Wrens" | "Products" | "Sandboxes" | "CI";
-const navigation: Array<{ label: string; active: NavItem; href: string; icon: WorkspaceIconName; key: string }> = [
-  { label: "New session", active: "Home", href: "/app", icon: "plus", key: "n" },
-  { label: "Apps", active: "System", href: "/app/system", icon: "apps", key: "s" },
-  { label: "Activity", active: "Changes", href: "/app/changes", icon: "activity", key: "d" },
-  { label: "Agents", active: "Agents", href: "/app/agents", icon: "agent", key: "g" },
-  { label: "Usage", active: "Billing", href: "/app/billing", icon: "usage", key: "b" },
-  { label: "Customize", active: "Customize", href: "/app/customize", icon: "customize", key: "c" },
-];
-
 type BrowserNavigation = EventTarget & { canGoBack: boolean; canGoForward: boolean };
 function browserNavigation() { return (window as Window & { navigation?: BrowserNavigation }).navigation; }
 function subscribeToNavigation(changed: () => void) {
@@ -132,14 +138,45 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
   const conversationTitle = data?.conversations.find(item => pathname === `/app/conversations/${encodeURIComponent(item.id)}`)?.title;
   const title = pageTitle ?? conversationTitle ?? (isSettings ? settingsActive : { Home: "New conversation", Task: "Task", System: "Apps", Changes: "Activity", Agents: "Agents", Account: "Profile", Billing: "Billing", Customize: "Customize", Wrens: "Wrens", Products: "Products", Sandboxes: "Sandboxes", CI: "CI" }[navActive]);
   useLayoutEffect(() => { if (!embedded) setPageTitle(title); }, [title, pathname, embedded, setPageTitle]);
-  const [mobileOpen, setMobileOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const mobile = useMediaQuery("(max-width: 1023px)");
   const sessionTabs = useSessionTabs();
   const showTabs = !!sessionTabs?.state && !mobile && !onboarding;
   const navigationBackdrop = useRef<HTMLDivElement>(null);
-  const closeNavigation = useCallback(() => setMobileOpen(false), []);
-  const navigationModal = mobile && mobileOpen;
-  const customSidebar = typeof sidebarContent === "function" ? sidebarContent(closeNavigation) : sidebarContent;
+  const closeNavigation = useCallback(() => setDrawerOpen(false), []);
+  const customSidebar = navActive === "Sandboxes" ? <SandboxNav onNavigate={closeNavigation} /> : typeof sidebarContent === "function" ? sidebarContent(closeNavigation) : sidebarContent;
+  const floating = !sidebarSettings && !customSidebar;
+  const navigationModal = (mobile || floating) && drawerOpen;
+  const heading = useRef<HTMLDivElement>(null);
+  useShellMotion(heading, "sidebar", !floating);
+  const composerSessions = !!(floating && agentView && !mobile && !onboarding && data?.conversations.length);
+  function showSessions() {
+    setAccountOpen(false);
+    setDrawerOpen(true);
+  }
+  useLayoutEffect(() => {
+    const anchor = navigationTrigger.current?.parentElement;
+    const panel = sidebar.current;
+    if (!composerSessions || !drawerOpen || !anchor || !panel) return;
+    // Keep the expanded history attached to the composer's upper-right corner.
+    const place = () => {
+      const { right, bottom } = anchor.getBoundingClientRect();
+      panel.style.setProperty("--sessions-right", `${window.innerWidth - right}px`);
+      panel.style.setProperty("--sessions-bottom", `${window.innerHeight - bottom}px`);
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(anchor.parentElement ?? anchor);
+    window.addEventListener("resize", place);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("resize", place);
+    };
+  }, [composerSessions, drawerOpen]);
+  function openSearch() {
+    closeNavigation();
+    setSearchOpen(true);
+  }
   useFocusContainment(navigationModal, sidebar, closeNavigation, navigationTrigger, navigationBackdrop);
   useEffect(() => {
     const media = window.matchMedia("(max-width: 1023px)");
@@ -153,6 +190,7 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k" && !event.altKey && !event.repeat && !event.isComposing && !document.querySelector('dialog[open], [aria-modal="true"]')) {
         event.preventDefault();
         setAccountOpen(false);
+        setDrawerOpen(false);
         setSearchOpen(true);
       }
     };
@@ -173,18 +211,18 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
     sessionTabs.openBackground(href);
   }
   function newConversation() {
-    setMobileOpen(false);
+    setDrawerOpen(false);
     if (onNewInstruction) onNewInstruction();
     else router.push("/app?compose=1");
   }
   const commands: SpotlightCommand[] = [
     { id: "new", title: active === "Wrens" ? "New Wren" : "New conversation", key: "n", icon: "plus", run: newConversation },
-    { id: "sidebar", title: `${(mobile ? mobileOpen : !collapsed) ? "Close" : "Open"} left sidebar`, key: "q", icon: "panel", run: () => { if(active === "Wrens"){router.push("/app/wrens");return;} setAccountOpen(false); if (mobile) setMobileOpen(value => !value); else setCollapsed(!collapsed); } },
+    { id: "sidebar", title: `${(mobile || floating ? drawerOpen : !collapsed) ? "Close" : "Open"} ${floating && !mobile ? "sessions" : "navigation"}`, key: "q", icon: "panel", run: () => { if(active === "Wrens"){router.push("/app/wrens");return;} setAccountOpen(false); if (mobile || floating) setDrawerOpen(value => !value); else setCollapsed(!collapsed); } },
     ...workspaceCommands,
-    ...shortcutPages.map(page => ({ ...page, run: () => { setMobileOpen(false); router.push(page.href); } })),
+    ...shortcutPages.map(page => ({ ...page, run: () => { setDrawerOpen(false); router.push(page.href); } })),
   ];
   useAShortcuts(!embedded && !onboarding && shortcuts.enabled, key => {
-    if (key === " ") { setAccountOpen(false); setSearchOpen(true); return true; }
+    if (key === " ") { setAccountOpen(false); openSearch(); return true; }
     const command = commands.find(command => command.key === key);
     if (!command) return false;
     command.run();
@@ -194,79 +232,111 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
   const accountName = data?.account ? profileName(data.account) : "Account";
 
   function startNewConversation(event: { preventDefault: () => void }) {
-    setMobileOpen(false);
+    setDrawerOpen(false);
     if (active === "Home" && onNewInstruction) {
       event.preventDefault();
       onNewInstruction();
     }
   }
 
-  const renderNavLink = (item: typeof navigation[number]) => <Link key={item.active} prefetch={true} href={item.href} title={`${item.label} · ${shortcutLabel(item.key)}`} aria-label={item.active === "Home" ? "New conversation" : item.label} aria-current={navActive === item.active ? "page" : undefined} data-motion-nav-skip={item.active === "Home" || undefined} className={styles.navLink} onNavigate={event => {
-            setMobileOpen(false);
-            if (item.active === "Home") startNewConversation(event);
-          }}><WorkspaceIcon name={item.icon} width="20" height="20" /><span>{item.label}</span></Link>;
   const accountControl = <div className={styles.profileAnchor} ref={accountMenu}>
     <ProfileButton name={accountName} aria-label={`Account menu for ${accountName}`} aria-haspopup="menu" aria-controls={accountOpen ? accountId : undefined} aria-expanded={accountOpen} onKeyDown={event => { if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); setAccountOpen(true); } }} onClick={() => setAccountOpen(!accountOpen)} />
-    <MotionPresence open={accountOpen}><div id={accountId} className={styles.accountMenu} role="menu" aria-label="Account" onKeyDown={moveMenuFocus}>
-      {data?.account && <div className={profileStyles.menuIdentity}><AccountAvatar account={data.account} size={48} status /><div><strong>{accountName}</strong><small>{data.account.profile?.username ? `@${data.account.profile.username} · ` : ""}{presenceLabels[data.account.profile?.presence ?? "online"]}</small></div>{data.account.profile?.status && <p>{data.account.profile.status}</p>}</div>}
-      {(data?.workspaces??(data?[data.workspace]:[])).map(workspace=><button type="button" role="menuitemradio" tabIndex={-1} aria-checked={workspace.id===data?.workspace.id} key={workspace.id} className={styles.workspaceChoice} disabled={!!switchingWorkspace} onClick={()=>void switchWorkspace(workspace.id)}><span>{workspaceDisplayName(workspace.name)}</span><small>{workspace.id===data?.workspace.id?"Current":switchingWorkspace===workspace.id?"Opening…":workspace.role}</small></button>)}
-      <button type="button" role="menuitem" tabIndex={-1} className={styles.workspaceChoice} onClick={()=>{closeAccount();setCreateOpen(true);}}><span>Create organization</span><WorkspaceIcon name="plus" width="14" height="14" /></button>
-      {workspaceSwitchError?<p role="alert" className={styles.menuLabel}>{workspaceSwitchError}</p>:null}
-      <Link role="menuitem" tabIndex={-1} prefetch={true} href="/app/account" onNavigate={closeAccount}><WorkspaceIcon name="profile" />Profile</Link>
-      <Link role="menuitem" tabIndex={-1} prefetch={true} href="/app/settings" onNavigate={closeAccount}><WorkspaceIcon name="settings" />Settings</Link>
-      <Link role="menuitem" tabIndex={-1} prefetch={true} href="/app/billing" onNavigate={closeAccount}><WorkspaceIcon name="invoice" />Usage & billing</Link>
+    <MotionPresence open={accountOpen} anchor={accountMenu}><div id={accountId} className={styles.accountMenu} role="menu" aria-label="Account" onKeyDown={moveMenuFocus} data-glass-host>
+      <WorkspaceGlass surface="frost" />
+      {data?.account && <div className={profileStyles.menuIdentity}>
+        <AccountAvatar account={data.account} size={44} status />
+        <div><strong>{accountName}</strong><small>{data.account.profile?.username ? `@${data.account.profile.username} · ` : ""}{presenceLabels[data.account.profile?.presence ?? "online"]}</small></div>
+        {data.account.profile?.status && <p>{data.account.profile.status}</p>}
+      </div>}
+      <Link role="menuitem" tabIndex={-1} prefetch={true} href="/app/account" onNavigate={() => { closeAccount(); closeNavigation(); }}><WorkspaceIcon name="profile" />Profile</Link>
+      <Link role="menuitem" tabIndex={-1} prefetch={true} href="/app/billing" onNavigate={() => { closeAccount(); closeNavigation(); }}><WorkspaceIcon name="invoice" />Usage & billing</Link>
+      <div className={profileStyles.orgHeading}>Organizations</div>
+      {(data?.workspaces ?? (data ? [data.workspace] : [])).map(workspace => {
+        const current = workspace.id === data?.workspace.id;
+        const name = workspaceDisplayName(workspace.name);
+        return <button type="button" role="menuitemradio" tabIndex={-1} aria-checked={current} key={workspace.id}
+          className={styles.workspaceChoice} title={name} disabled={!!switchingWorkspace} onClick={() => void switchWorkspace(workspace.id)}>
+          <span className={profileStyles.orgMark} aria-hidden="true">{Array.from(name)[0]?.toUpperCase()}</span>
+          <span>{name}</span>
+          {current ? <WorkspaceIcon name="check" width="16" height="16" /> : <small>{switchingWorkspace === workspace.id ? "Opening…" : workspace.role}</small>}
+        </button>;
+      })}
+      <button type="button" role="menuitem" tabIndex={-1} className={styles.workspaceChoice} onClick={() => { closeAccount(); setCreateOpen(true); }}>
+        <WorkspaceIcon name="plus" width="17" height="17" />Create organization
+      </button>
+      {workspaceSwitchError && <p role="alert" className={styles.menuLabel}>{workspaceSwitchError}</p>}
     </div></MotionPresence>
   </div>;
 
+  const workspaceHeading = <div ref={heading} className={styles.workspaceHeading}>
+          {!mobile && <button ref={floating ? undefined : navigationTrigger} type="button" inert={floating} aria-hidden={floating || undefined} className={`${styles.iconButton} ${styles.desktopToggle}`}
+            title="Toggle navigation · A + Q" aria-controls={sidebarId}
+            aria-label={collapsed ? "Expand sidebar" : "Minimize sidebar"}
+            aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
+            <WorkspaceIcon name="panel" width="20" height="20" />
+          </button>}
+          <Link className={`wordmark ${styles.sidebarWordmark}`} href="/app" prefetch={true} aria-label="Canter home">canter</Link>
+          <div className={styles.historyControls} data-glass-host><WorkspaceGlass surface="selection" /><button className={`${styles.iconButton} ${styles.historyBack}`} type="button" title="Back" aria-label="Go back" disabled={showTabs ? !sessionTabs?.canBack : !canGoBack} onClick={() => { if (showTabs) sessionTabs?.back(); else router.back(); }}><WorkspaceIcon name="right" width="20" height="20" /></button><button className={styles.iconButton} type="button" title="Forward" aria-label="Go forward" disabled={showTabs ? !sessionTabs?.canForward : !canGoForward} onClick={() => { if (showTabs) sessionTabs?.forward(); else router.forward(); }}><WorkspaceIcon name="right" width="20" height="20" /></button></div>
+          <button className={`${styles.iconButton} ${styles.mobileClose}`} aria-label="Close navigation" onClick={() => setDrawerOpen(false)}><WorkspaceIcon name="close" /></button>
+        </div>;
+
   if (embedded) return <>{children}</>;
   if (navActive === "Wrens") return <><WrenShell title={title} icon={pageIcon} tabs={showTabs ? <SessionTabs/> : undefined} actions={<>{pageAction}<ReleaseUpdateNotice update={releaseUpdate}/></>} onDetails={pageTitleAction}>{loading ? <WorkspaceLoading variant="rows"/> : error && unavailable ? <section className={styles.loadFailure} role="alert"><h1>Couldn’t load this view</h1><p>{error}</p><button onClick={retry}>Try again</button></section> : children}</WrenShell>{searchOpen ? <ConversationSearch conversations={data?.conversations ?? []} commands={commands} shortcutsEnabled={shortcuts.enabled} onShortcutsChange={shortcuts.setEnabled} onClose={closeSearch} onNavigate={closeNavigation}/> : null}</>;
-  if (navActive === "Sandboxes") return <><SandboxShell tabs={showTabs ? <SessionTabs/> : undefined} actions={<>{pageAction}<ReleaseUpdateNotice update={releaseUpdate}/></>}>{loading ? <WorkspaceLoading variant="rows"/> : error && unavailable ? <section className={styles.loadFailure} role="alert"><h1>Couldn’t load this view</h1><p>{error}</p><button onClick={retry}>Try again</button></section> : children}</SandboxShell>{searchOpen ? <ConversationSearch conversations={data?.conversations ?? []} commands={commands} shortcutsEnabled={shortcuts.enabled} onShortcutsChange={shortcuts.setEnabled} onClose={closeSearch} onNavigate={closeNavigation}/> : null}</>;
 
   return (
-    <div className={`dashboard-theme ${styles.shell}`} data-page-inactive={!pageFocused} data-collapsed={collapsed} data-mobile-open={mobileOpen} data-agent-view={agentView} data-settings={!!sidebarSettings} data-onboarding={onboarding || undefined} data-onboarding-transition={onboardingTransition || undefined}>
+    <div className={`dashboard-theme ${styles.shell}`} data-page-inactive={!pageFocused} data-floating={floating || undefined} data-collapsed={!floating && collapsed} data-mobile-open={drawerOpen} data-agent-view={agentView} data-settings={!!sidebarSettings} data-onboarding={onboarding || undefined} data-onboarding-transition={onboardingTransition || undefined}>
       <a className={styles.skipLink} href="#workspace-main" inert={navigationModal}>Skip to content</a>
-      <Quicknav className={styles.homeRail} inert={navigationModal || onboarding} onNavigate={closeAccount} account={mobile ? undefined : accountControl} />
-      <header className={styles.topBar} data-conversation={agentView || undefined} data-session-tabs={showTabs || undefined} data-update-available={!!releaseUpdate.available || undefined} inert={navigationModal || onboarding}>
-        <button ref={navigationTrigger} className={`${styles.iconButton} ${styles.mobileMenu}`} aria-label="Open navigation" aria-expanded={navigationModal} aria-controls={sidebarId} onClick={() => { setAccountOpen(false); setMobileOpen(true); }}><WorkspaceIcon name="panel" /></button>
-        {showTabs ? <SessionTabs/> : null}
+      <Quicknav onTabClick={interceptTabClick} className={styles.homeRail} inert={navigationModal || onboarding} onNavigate={closeAccount} account={mobile ? undefined : accountControl}
+        onCompose={() => { closeAccount(); if (showTabs) sessionTabs.openTab(); else newConversation(); }}
+      />
+      <header className={styles.topBar} data-conversation={agentView || undefined} data-endcap data-session-tabs={showTabs || undefined} data-update-available={!!releaseUpdate.available || undefined} inert={navigationModal || onboarding}>
+        <button ref={mobile ? navigationTrigger : undefined} className={`${styles.iconButton} ${styles.mobileMenu}`} aria-label="Open navigation" aria-expanded={navigationModal} aria-controls={sidebarId} onClick={() => { setAccountOpen(false); setDrawerOpen(true); }}><WorkspaceIcon name="panel" /></button>
+        {!mobile && workspaceHeading}
+        {showTabs && <SessionTabs />}
+        <WorkspaceEdge />
         {agentView ? <h1 className={styles.topBarTitle} title={title}>{pageTitleAction ? <button type="button" className={styles.titleAction} data-page-title-action aria-label={`${title} settings`} onClick={pageTitleAction}>{pageIcon}<span>{title}</span><WorkspaceIcon name="settings" width="12" height="12" /></button> : <>{pageIcon}{pageIcon ? <span>{title}</span> : title}</>}</h1> : <Link className={`wordmark ${styles.mobileWordmark}`} prefetch={true} href="/app">canter</Link>}
-        {pageAction}
-        <ReleaseUpdateNotice update={releaseUpdate} />
+        <div className={styles.headerActions}>
+          {pageAction}
+          <ReleaseUpdateNotice update={releaseUpdate} />
+          <div className={styles.headerTools} data-glass-host>
+            <WorkspaceGlass surface="selection" />
+            <button type="button" className={styles.iconButton} aria-label="Search organization" title="Spotlight · ⌘K" aria-haspopup="dialog" aria-expanded={searchOpen} onClick={openSearch}><WorkspaceIcon name="search" /></button>
+            <WorkspaceInbox />
+            <Link href="/app/settings" prefetch={true} className={styles.iconButton} aria-label="Settings" title="Settings" aria-current={isSettings ? "location" : undefined}><WorkspaceIcon name="gear" /></Link>
+          </div>
+        </div>
       </header>
       <div ref={navigationBackdrop} className={styles.sidebarBackdrop} data-open={navigationModal} aria-hidden="true" onClick={closeNavigation} />
       <ViewTransition name={sidebarSettings ? "settings-sidebar" : "dashboard-sidebar"} default="none" enter={active === "Wrens" ? "none" : "sidebar-fade"} exit={active === "Wrens" ? "none" : "sidebar-fade"}>
-      <aside ref={sidebar} data-shortcut-navigation inert={onboarding || (mobile && !mobileOpen)} id={sidebarId} className={styles.sidebar} role={navigationModal ? "dialog" : undefined} aria-modal={navigationModal || undefined} tabIndex={-1} aria-label={sidebarSettings ? "Settings sidebar" : "Workspace sidebar"} onAuxClick={interceptTabClick} onClick={event => { interceptTabClick(event); if (!event.defaultPrevented && event.target instanceof Element && event.target.closest("a")) setMobileOpen(false); }}>
-        <Quicknav className={styles.mobileQuicknav} onNavigate={() => { closeAccount(); closeNavigation(); }} account={mobile ? accountControl : undefined} />
-        <div className={styles.workspaceHeading}>
-          <button className={`${styles.iconButton} ${styles.desktopToggle}`} title="Toggle left sidebar · A + Q" aria-label={collapsed ? "Expand sidebar" : "Minimize sidebar"} aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}><WorkspaceIcon name="panel" width="20" height="20" /></button>
-          <Link className={`wordmark ${styles.sidebarWordmark}`} href="/app" prefetch={true} aria-label="Canter home">canter</Link>
-          <div className={styles.historyControls}><button className={`${styles.iconButton} ${styles.historyBack}`} type="button" title="Back" aria-label="Go back" disabled={showTabs ? !sessionTabs?.canBack : !canGoBack} onClick={() => { if (showTabs) sessionTabs?.back(); else router.back(); }}><WorkspaceIcon name="right" width="20" height="20" /></button><button className={styles.iconButton} type="button" title="Forward" aria-label="Go forward" disabled={showTabs ? !sessionTabs?.canForward : !canGoForward} onClick={() => { if (showTabs) sessionTabs?.forward(); else router.forward(); }}><WorkspaceIcon name="right" width="20" height="20" /></button></div>
-          <button className={`${styles.iconButton} ${styles.mobileClose}`} aria-label="Close navigation" onClick={() => setMobileOpen(false)}><WorkspaceIcon name="close" /></button>
-        </div>
-        {navActive !== "Customize" && navActive !== "CI" && navActive !== "Billing" && <div className={styles.workspaceIdentity}>
-          <div className={`${styles.navigation} ${styles.newSessionSlot}`}>{renderNavLink(navigation[0])}</div>
-          <button type="button" className={`${styles.iconButton} ${styles.workspaceSearch}`} aria-label="Search organization" title="Spotlight · ⌘K" aria-haspopup="dialog" aria-expanded={searchOpen} onClick={() => setSearchOpen(true)}><WorkspaceIcon name="search" width="20" height="20" /></button>
-          <WorkspaceInbox collapsed={collapsed} onOpen={closeNavigation} navigationTrigger={navigationTrigger} />
+      <aside ref={sidebar} data-shortcut-navigation inert={onboarding || ((mobile || floating) && !drawerOpen)} id={sidebarId} className={styles.sidebar} data-composer-sessions={composerSessions || undefined} role={navigationModal ? "dialog" : undefined} aria-modal={navigationModal || undefined} tabIndex={-1} aria-label={sidebarSettings ? "Settings sidebar" : floating && !mobile ? "Sessions" : "Workspace navigation"} onAuxClick={interceptTabClick} onClick={event => { interceptTabClick(event); if (!event.defaultPrevented && event.target instanceof Element && event.target.closest("a")) setDrawerOpen(false); }}>
+        {mobile && workspaceHeading}
+        <Quicknav className={styles.mobileQuicknav} onCompose={mobile ? newConversation : undefined} onNavigate={() => { closeAccount(); closeNavigation(); }} account={mobile ? accountControl : undefined} />
+        {floating && !mobile && <div className={`${styles.navigation} ${styles.newSessionSlot}`}>
+          <Link href="/app" className={styles.navLink} title={`New session · ${shortcutLabel("n")}`} aria-label="New conversation" data-glass-host onNavigate={event => { closeNavigation(); startNewConversation(event); }}>
+            <WorkspaceGlass /><WorkspaceIcon name="plus" width="20" height="20" /><span>New session</span>
+          </Link>
         </div>}
-        {sidebarSettings ?? <>{customSidebar ?? <><MotionNav name="workspace" className={styles.navigation} label="Main navigation">
-          {navigation.slice(1).map(renderNavLink)}
-        </MotionNav>
+        {sidebarSettings ?? <>{customSidebar ?? <>
         <div className={styles.recentSection} role="region" aria-label="Conversations" tabIndex={0}>
           <div className={styles.sidebarLabel}>
-            <span>Sessions</span>
+            <button type="button" className={styles.recentHeading} onClick={openSearch} title="Search sessions" aria-label="Search sessions">
+              <WorkspaceIcon name="clock" width="16" height="16" />
+              <span>{sessionOrder === "recent" ? "Sessions" : "Oldest first"}</span>
+            </button>
             <div className={styles.conversationActions}>
-              <Link prefetch={true} href="/app" className={`${styles.iconButton} ${styles.newConversation}`} aria-label="New conversation" title="New session · A + N" onNavigate={startNewConversation}><WorkspaceIcon name="plus" width="20" height="20" /></Link>
+              {!mobile && !composerSessions && <button className={styles.iconButton} aria-label="Collapse sessions" onClick={closeNavigation}><WorkspaceIcon name="close" /></button>}
               <SidebarDropdown label="Session display options" glyph="tuning"><p className={styles.menuLabel}>Sort sessions</p><button type="button" role="menuitemradio" aria-checked={sessionOrder === "recent"} onClick={() => setSessionOrder("recent")}>Newest first{sessionOrder === "recent" ? <WorkspaceIcon name="check" width="14" height="14" /> : null}</button><button type="button" role="menuitemradio" aria-checked={sessionOrder === "oldest"} onClick={() => setSessionOrder("oldest")}>Oldest first{sessionOrder === "oldest" ? <WorkspaceIcon name="check" width="14" height="14" /> : null}</button></SidebarDropdown>
-              <SidebarDropdown label="Session actions" glyph="more"><button type="button" role="menuitem" onClick={() => setSearchOpen(true)}><WorkspaceIcon name="search" width="20" height="20" />Search sessions</button><button type="button" role="menuitem" onClick={newConversation}><WorkspaceIcon name="plus" width="20" height="20" />New session</button></SidebarDropdown>
+              <SidebarDropdown label="Session actions" glyph="more"><button type="button" role="menuitem" onClick={openSearch}><WorkspaceIcon name="search" width="20" height="20" />Search sessions</button><button type="button" role="menuitem" onClick={newConversation}><WorkspaceIcon name="plus" width="20" height="20" />New session</button></SidebarDropdown>
             </div>
           </div>
-          <button type="button" className={styles.recentHeading} onClick={() => setSearchOpen(true)} title="Search recent sessions"><WorkspaceIcon name="clock" width="20" height="20" /><span>{sessionOrder === "recent" ? "Recent" : "Oldest first"}</span></button>
-          <ConversationList compact={collapsed && !sidebarSettings} order={sessionOrder} />
+          <ConversationList compact={false} order={sessionOrder} />
         </div>
-        </>}<div className={styles.sidebarBottom}>
-          <SidebarDropdown label="Help" glyph="help" upward><Link role="menuitem" tabIndex={-1} href="/app/agents"><WorkspaceIcon name="agent" />{connected.length ? "Manage connected agents" : "Connect an agent"}</Link><button type="button" role="menuitem" onClick={() => setSearchOpen(true)}><WorkspaceIcon name="search" width="20" height="20" />Commands & shortcuts</button><Link role="menuitem" tabIndex={-1} href="/app/account"><WorkspaceIcon name="profile" />Account & support details</Link></SidebarDropdown>
-          <Link href="/app/settings" prefetch={true} className={styles.footerLink} title="Settings" aria-label="Settings"><WorkspaceIcon name="gear" width="20" height="20" /></Link>
+        </>}
+        {data && navActive === "Sandboxes" && <ProductTour key={data.workspace.id} product="Sandboxes" onOpen={closeNavigation} />}
+        <div className={styles.sidebarBottom}>
+          <SidebarDropdown label="Help" glyph="help" upward><Link role="menuitem" tabIndex={-1} href="/app/agents"><WorkspaceIcon name="agent" />{connected.length ? "Manage connected agents" : "Connect an agent"}</Link><button type="button" role="menuitem" onClick={openSearch}><WorkspaceIcon name="search" width="20" height="20" />Commands & shortcuts</button><Link role="menuitem" tabIndex={-1} href="/app/account"><WorkspaceIcon name="profile" />Account & support details</Link></SidebarDropdown>
           {!connected.length ? <ConnectAgentButton className={styles.footerConnect}><WorkspaceIcon name="agent" width="18" height="18" /></ConnectAgentButton> : null}
+          {composerSessions && <button className={`${styles.iconButton} ${styles.collapseSessions}`} aria-label="Collapse sessions" onClick={closeNavigation}><WorkspaceIcon name="close" /></button>}
         </div></>}
       </aside>
       </ViewTransition>
@@ -274,7 +344,12 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
       <main id="workspace-main" tabIndex={-1} className={styles.main} inert={navigationModal}>
         {active === "Task" ? <header className={styles.pageBar}><span>Task</span>{context && context !== "canter / default" ? <span className={styles.breadcrumb}>{context}</span> : null}</header> : null}
         {error && !unavailable ? <div className={styles.syncNotice} role="status"><span>Workspace updates are paused. Showing the last loaded data.</span><button onClick={retry}>Reconnect</button></div> : null}
-        {loading ? <WorkspaceLoading variant={active === "Home" || active === "Task" ? "conversation" : active === "System" ? "cards" : "rows"} /> : error && unavailable ? <section className={styles.loadFailure} role="alert"><WorkspaceIcon name="activity" /><h1>Couldn’t load this view</h1><p>{error}</p><button className={styles.primaryButton} onClick={retry}>Try again</button></section> : children}
+        <ComposerSessions value={composerSessions ? {
+          trigger: navigationTrigger, controls: sidebarId, expanded: drawerOpen,
+          onExpand: showSessions, onTabClick: interceptTabClick,
+        } : null}>
+          {loading ? <WorkspaceLoading variant={active === "Home" || active === "Task" ? "conversation" : active === "System" ? "cards" : "rows"} /> : error && unavailable ? <section className={styles.loadFailure} role="alert"><WorkspaceIcon name="activity" /><h1>Couldn’t load this view</h1><p>{error}</p><button className={styles.primaryButton} onClick={retry}>Try again</button></section> : navActive === "Sandboxes" ? <SandboxShell>{children}</SandboxShell> : children}
+        </ComposerSessions>
       </main>
       </ViewTransition>
       {searchOpen ? <ConversationSearch conversations={data?.conversations ?? []} commands={commands} shortcutsEnabled={shortcuts.enabled} onShortcutsChange={shortcuts.setEnabled} onClose={closeSearch} onNavigate={closeNavigation} /> : null}

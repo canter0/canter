@@ -1,33 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { takeReviewSurface, pendingRepositoryPicker } from '../src/lib/operator-surface-events.ts';
+import { turnReviews, pendingRepositoryPicker, repositoryReply } from '../src/lib/operator-surface-events.ts';
 
 const event = (sequence, data, runId = 'run') => ({ sequence, runId, kind: 'surface', data, createdAt: '2026-10-07T12:00:00Z' });
 
-test('source reading and status inspection never request foreground attention', () => {
-  const seen = new Set();
-  const events = ['repository', 'file', 'repository-changes', 'apps', 'app', 'billing', 'activity', 'agents', 'deployment', 'change', 'vps'].map((kind, index) => event(index + 1, { kind, id: 'existing', system: 'app' }));
-  assert.equal(takeReviewSurface(events, seen), null);
-  assert.equal(takeReviewSurface([event(20, { kind: 'file', id: 'commit', attention: 'review' })], seen), null);
-  assert.equal(seen.size, 0);
+test('only explicit proposals with enough identifiers become inline prompts', () => {
+  const reads = ['repository', 'file', 'repository-changes', 'apps', 'app', 'billing', 'activity', 'agents', 'deployment', 'change', 'vps'].map((kind, index) => event(index + 1, { kind, id: 'existing', system: 'app' }));
+  assert.deepEqual(turnReviews([
+    ...reads,
+    event(20, { kind: 'file', id: 'commit', attention: 'review' }),
+    event(21, { kind: 'change', id: 'missing-system', attention: 'review' }),
+    event(22, { kind: 'deployment', id: '', attention: 'review' }),
+    { ...event(23, { kind: 'vps', id: 'ignored', attention: 'review' }), kind: 'tool' },
+  ]), []);
 });
 
-test('a new approval review requests attention once even after dismissal, replay, or status reads', () => {
-  const seen = new Set();
-  const draft = event(1, { kind: 'deployment', id: 'proposal', attention: 'review' });
-  assert.equal(takeReviewSurface([draft], seen), draft.data);
-  assert.equal(takeReviewSurface([draft, event(2, { ...draft.data })], seen), null);
-  assert.equal(takeReviewSurface([event(3, { kind: 'deployment', id: 'proposal' })], seen), null);
-  const next = event(4, { kind: 'deployment', id: 'next', attention: 'review' });
-  assert.equal(takeReviewSurface([next, event(5, { kind: 'file', id: 'commit', path: 'index.html' })], seen), next.data);
-});
-
-test('historical batches are consumed without requesting attention again', () => {
-  const seen = new Set();
-  const history = [event(1, { kind: 'vps', id: 'old', attention: 'review' }), event(2, { kind: 'change', id: 'old', system: 'app', attention: 'review' })];
-  takeReviewSurface(history, seen);
-  assert.equal(takeReviewSurface(history, seen), null);
-  assert.equal(takeReviewSurface([event(3, { kind: 'change', id: 'missing-system', attention: 'review' })], seen), null);
+test('a turn retains each review once, in order, across replay and later status reads', () => {
+  const deploy = event(1, { kind: 'deployment', id: 'proposal', attention: 'review' });
+  const change = event(2, { kind: 'change', id: 'proposal', system: 'api', attention: 'review' });
+  const vps = event(3, { kind: 'vps', id: 'server', attention: 'review' });
+  const events = [deploy, change, vps, event(4, { ...deploy.data }), event(5, { kind: 'vps', id: 'server' })];
+  assert.deepEqual(turnReviews(events), [deploy.data, change.data, vps.data]);
+  assert.deepEqual(turnReviews([...events, ...events]), turnReviews(events));
 });
 
 test('only an unresolved explicit repository input request shows the picker', () => {
@@ -45,4 +39,15 @@ test('an accepted repository choice closes the picker before inspection, includi
   const queued = { ...event(2, { message: { surface: { kind: 'repository', repository: 'owner/site' } } }, 'next-run'), kind: 'queued' };
   assert.equal(pendingRepositoryPicker([request, queued]), undefined);
   assert.equal(pendingRepositoryPicker([request, { ...queued, data: { message: { content: 'How much will this cost?' } } }]), request);
+});
+
+test('only an explicit attachment answering the latest picker offers a neutral follow-up', () => {
+  const repo = { kind: 'repository', repository: 'owner/site' };
+  assert.equal(repositoryReply(repo, 'current', 'current'), 'Use this repository.');
+  assert.equal(repositoryReply(repo, 'previous', 'current'), undefined);
+  assert.equal(repositoryReply(repo, undefined, undefined), undefined);
+  assert.equal(repositoryReply(repo, undefined, 'current'), undefined);
+  assert.equal(repositoryReply(null, 'current', 'current'), undefined);
+  assert.equal(repositoryReply({ kind: 'github' }, 'current', 'current'), undefined);
+  assert.equal(repositoryReply({ kind: 'repository' }, 'current', 'current'), undefined);
 });

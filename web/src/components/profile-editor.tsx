@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { canterFetch, type Account, type AccountProfile } from "@/lib/canter-api";
 import { emptyProfile, prepareProfilePhoto } from "@/lib/account-profile";
 import { useWorkspace } from "./workspace-context";
@@ -9,10 +9,13 @@ import { PresenceSelect } from "./presence-select";
 import shared from "./settings.module.css";
 import styles from "./account-profile.module.css";
 
-export function ProfileEditor({ account, onSavingChange }: { account: Account; onSavingChange?: (saving: boolean) => void }) {
+const fields = ["nickname", "username", "bio", "status", "presence"] as const;
+
+export function ProfileEditor({ account, onSavingChange, onClose }: { account: Account; onSavingChange: (saving: boolean) => void; onClose: () => void }) {
+  const usernameHint = useId();
   const { updateProfile } = useWorkspace();
   const [draft, setDraft] = useState(() => ({ ...emptyProfile, ...account.profile }));
-  const baseline = useRef({ ...emptyProfile, ...account.profile });
+  const [baseline, setBaseline] = useState(draft);
   const [avatarData, setAvatarData] = useState<string>();
   const [busy, setBusy] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -20,6 +23,7 @@ export function ProfileEditor({ account, onSavingChange }: { account: Account; o
   const [saved, setSaved] = useState(false);
   const photo = useRef<HTMLInputElement>(null);
   const photoGeneration = useRef(0);
+  const dirty = avatarData !== undefined || fields.some(key => draft[key] !== baseline[key]);
   function edit(key: keyof AccountProfile, value: string) {
     setDraft(current => ({ ...current, [key]: value }));
     setSaved(false);
@@ -36,38 +40,57 @@ export function ProfileEditor({ account, onSavingChange }: { account: Account; o
   }
   async function save(event: FormEvent) {
     event.preventDefault();
-    if (busy || preparing) return;
-    setBusy(true); onSavingChange?.(true); setError(""); setSaved(false);
+    if (busy || preparing || !dirty) return;
+    setBusy(true); onSavingChange(true); setError(""); setSaved(false);
     try {
       const changes: Partial<AccountProfile> & { avatarData?: string } = {};
-      for (const key of ["nickname", "username", "bio", "status", "presence"] as const) {
-        if (draft[key] !== baseline.current[key]) Object.assign(changes, { [key]: draft[key] });
+      for (const key of fields) {
+        if (draft[key] !== baseline[key]) Object.assign(changes, { [key]: draft[key] });
       }
       if (avatarData !== undefined) changes.avatarData = avatarData;
       const profile = await canterFetch<AccountProfile>("/me/profile", { method: "PATCH", body: JSON.stringify(changes) });
-      updateProfile(profile); setDraft(profile); baseline.current = profile; setAvatarData(undefined); setSaved(true);
+      updateProfile(profile); setDraft(profile); setBaseline(profile); setAvatarData(undefined); setSaved(true);
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Your profile could not be saved."); }
-    finally { setBusy(false); onSavingChange?.(false); }
+    finally { setBusy(false); onSavingChange(false); }
   }
-  return <form className={styles.editor} onSubmit={save} aria-label="Edit profile">
+  return <form className={styles.editor} onSubmit={save} aria-label="Edit profile" aria-busy={busy || preparing}>
     <div className={styles.photoRow}>
-      <AccountAvatar account={{ ...account, profile: draft }} size={72} preview={avatarData === "" ? "" : avatarData ? `data:image/png;base64,${avatarData}` : undefined} />
-      <div><div className={styles.photoActions}>
-        <button type="button" className={shared.button} disabled={busy || preparing} onClick={() => photo.current?.click()}>{preparing ? "Preparing photo..." : "Change photo"}</button>
-        {avatarData || (avatarData !== "" && draft.avatarVersion) ? <button type="button" className={styles.textButton} disabled={busy || preparing} onClick={() => { photoGeneration.current++; setAvatarData(""); setSaved(false); }}>Remove</button> : null}
-      </div><p className={styles.hint}>PNG, JPEG or WebP. Cropped to a square.</p></div>
-      <input ref={photo} className={styles.fileInput} type="file" accept="image/png,image/jpeg,image/webp" aria-label="Profile photo" onChange={event => void selectPhoto(event.target.files?.[0])} />
+      <AccountAvatar account={{ ...account, profile: draft }} status size={64} preview={avatarData === "" ? "" : avatarData ? `data:image/png;base64,${avatarData}` : undefined} />
+      <div>
+        <div className={styles.photoActions}>
+          <button type="button" className={shared.button} disabled={busy || preparing} onClick={() => photo.current?.click()}>{preparing ? "Preparing…" : "Change photo"}</button>
+          {avatarData || (avatarData !== "" && draft.avatarVersion) ? <button type="button" className={styles.textButton} disabled={busy || preparing} onClick={() => { photoGeneration.current++; setAvatarData(""); setSaved(false); }}>Remove</button> : null}
+        </div>
+        <p className={styles.hint}>PNG, JPEG or WebP · Square crop</p>
+      </div>
+      <input ref={photo} hidden type="file" accept="image/png,image/jpeg,image/webp" aria-label="Profile photo" onChange={event => void selectPhoto(event.target.files?.[0])} />
     </div>
     <div className={styles.fieldGrid}>
-      <label className={styles.field}>Nickname<input autoComplete="nickname" value={draft.nickname} maxLength={64} disabled={busy} placeholder="What people call you" onChange={event => edit("nickname", event.target.value)} /><span className={styles.hint}>Your display name. It doesn&apos;t have to be unique.</span></label>
-      <label className={styles.field}>Username<span className={styles.usernameInput}><span aria-hidden="true">@</span><input autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" value={draft.username} maxLength={32} disabled={busy} placeholder="your_username" onChange={event => edit("username", event.target.value)} /></span><span className={styles.hint}>Unique. 3-32 letters, numbers or underscores.</span></label>
+      <label className={styles.field}>Nickname
+        <input autoComplete="nickname" value={draft.nickname} maxLength={64} disabled={busy} placeholder="Display name" onChange={event => edit("nickname", event.target.value)} />
+      </label>
+      <div className={styles.field}>
+        <label className={styles.field}>Username
+          <span className={styles.usernameInput}><span aria-hidden="true">@</span><input autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" value={draft.username} maxLength={32} disabled={busy} placeholder="username" aria-describedby={usernameHint} onChange={event => edit("username", event.target.value)} /></span>
+        </label>
+        <span className={styles.hint} id={usernameHint}>3–32 letters, numbers or underscores</span>
+      </div>
     </div>
-    <label className={styles.field}>Bio<textarea value={draft.bio} maxLength={280} rows={3} disabled={busy} placeholder="A little about you" onChange={event => edit("bio", event.target.value)} /><span className={styles.hint}>{Array.from(draft.bio).length}/280</span></label>
+    <label className={styles.field}>
+      <span className={styles.bioLabel}>Bio<span aria-hidden="true">{Array.from(draft.bio).length}/280</span></span>
+      <textarea value={draft.bio} maxLength={280} rows={3} disabled={busy} placeholder="A little about you" onChange={event => edit("bio", event.target.value)} />
+    </label>
     <div className={styles.fieldGrid} id="profile-status">
-      <label className={styles.field}>Status<input value={draft.status} maxLength={80} disabled={busy} placeholder="What are you up to?" onChange={event => edit("status", event.target.value)} /><span className={styles.hint}>Text and emoji are welcome.</span></label>
-      <div className={styles.field}><span>Availability</span><PresenceSelect value={draft.presence} disabled={busy} onChange={value => edit("presence", value)} /><span className={styles.hint}>A status you choose.</span></div>
+      <label className={styles.field}>Status
+        <input value={draft.status} maxLength={80} disabled={busy} placeholder="What are you up to?" onChange={event => edit("status", event.target.value)} />
+      </label>
+      <div className={styles.field}><span>Availability</span><PresenceSelect value={draft.presence} disabled={busy} onChange={value => edit("presence", value)} /></div>
     </div>
-    {error ? <p className={`${shared.notice} ${shared.error}`} role="alert">{error}</p> : null}
-    <div className={styles.saveRow}><span role="status" className={styles.hint}>{saved ? "Profile saved." : ""}</span><button className={shared.primary} disabled={busy || preparing} type="submit">{busy ? "Saving..." : "Save changes"}</button></div>
+    {error && <p className={`${shared.notice} ${shared.error}`} role="alert">{error}</p>}
+    <div className={styles.saveRow}>
+      <span role="status" className={styles.hint}>{saved ? "Profile saved." : ""}</span>
+      <button type="button" className={styles.textButton} disabled={busy} onClick={onClose}>{saved ? "Done" : "Cancel"}</button>
+      <button className={shared.primary} disabled={busy || preparing || !dirty} type="submit">{busy ? "Saving…" : "Save changes"}</button>
+    </div>
   </form>;
 }

@@ -1,4 +1,5 @@
 "use client";
+import { WorkspaceGlass } from "./workspace-glass";
 import { WrenContextDialog } from "./wren-context-dialog";
 import { appsPageHref } from "@/lib/wren-apps";
 import { WrenWorkOverview } from "./wren-work-overview";
@@ -9,7 +10,7 @@ import { completeOnboarding, openWrenOnboarding } from "@/lib/onboarding";
 import { operatorDraftKey, operatorReplyDraftKey, serializeOperatorReplyAnchor, parseOperatorReplyAnchor, isReplyTargetForAnchor } from "@/lib/operator-draft-storage";
 import {CanterSelect} from "./canter-select";
 
-import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useEffectEvent, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useMediaQuery } from "./use-media-query";
 import { playMotion } from "@/lib/motion";
 import { usePopover } from "./use-popover";
@@ -22,11 +23,13 @@ import { MorphLabel } from "./conversation-motion";
 import { MotionPresence } from "./motion-presence";
 import { WorkspaceLoading } from "./workspace-loading";
 import { operatorModelOptions, parseModelPreferences, type OperatorModelOptions } from "@/lib/operator-models";
+import { SessionDots } from "./session-dots";
 import { OperatorComposer } from "./operator-composer";
-import { githubConnectURL, type GitHubRepositoryResult } from "@/lib/github-connection";
+import { githubMention } from "@/lib/github-mention";
+import { githubConnectURL, githubSettingsHref, type GitHubRepositoryResult } from "@/lib/github-connection";
 import { ProviderIcon } from "./provider-icon";
 import { OnboardingPrism } from "./onboarding-prism";
-import { GitHubRepositories } from "./github-repositories";
+import { GitHubPickerButton, GitHubRepositories } from "./github-repositories";
 import { AppShell } from "./app-shell";
 import { WrenAvatar } from "./wren-avatar";
 import { WrenConversationIntro } from "./wren-conversation-intro";
@@ -48,7 +51,7 @@ import { conversationBase, conversationMessages, isSurface, surfaceKey, surfaceL
 import { firstRunAnswers, groupRunEvents, mergeOperatorEvents } from "@/lib/operator-events";
 import { visibleSubscription } from "@/lib/visible-subscription";
 import { mergeConversationHistory, mergeEarlierConversationPage } from "@/lib/conversation-history";
-import { pendingRepositoryPicker, takeReviewSurface } from "@/lib/operator-surface-events";
+import { isReviewSurface, pendingRepositoryPicker, repositoryReply } from "@/lib/operator-surface-events";
 import { roomAudience, roomMentions, restoredRoomRecipient } from "@/lib/room-audience";
 import { surfaceResultName } from "@/lib/surface-result-name";
 import { appendDashboardRequestText, commitDashboardRequestToDraft, composerOriginMatchesViewport, dashboardRequestMatches, readDashboardRequest, type DashboardRequestComposerOrigin, type DashboardRequestStore } from "@/lib/dashboard-requests";
@@ -82,7 +85,15 @@ const subscribeModel = (onChange: () => void) => { window.addEventListener("cant
 const TranscriptTurn = memo(OperatorTurn);
 const noRunEvents: OperatorEvent[] = [];
 const activeRun = (run?: OperatorRun | null) => !!run && ["queued", "running"].includes(run.status);
-const restoredSurfaces = (events: OperatorEvent[]) => [...new Map(events.filter(event => event.kind === "surface" && isSurface(event.data) && !["github", "compute", "storage"].includes(String(event.data.kind))).map(event => [surfaceKey(event.data as OperatorSurface), event.data as OperatorSurface])).values()];
+// Proposals belong to the reply. Only an explicit Details click adds a review tab.
+const restoredSurfaces = (events: OperatorEvent[]) => {
+  const views = new Map<string, OperatorSurface>();
+  for (const { kind, data } of events) {
+    if (kind !== "surface" || !isSurface(data) || isReviewSurface(data) || ["github", "compute", "storage"].includes(data.kind)) continue;
+    views.set(surfaceKey(data), data);
+  }
+  return [...views.values()];
+};
 
 export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, initialDetail = null, initialLoadedAt, welcome = false, wren, room, roomPeopleCount, onConversationUpdate, sidebarContent, onEditWren, inspector, inspectorOpen, onCloseInspector, prefillPrompt, draftTab }: { wren?: Wren; room?: WrenRoom; roomPeopleCount?:number; onConversationUpdate?: () => void; sidebarContent?: ReactNode; onEditWren?: () => void; inspector?: ReactNode; inspectorOpen?: boolean; onCloseInspector?: () => void; id?: string; githubResult?: string; focusComposer?: boolean; initialDetail?: ConversationDetail | null; initialLoadedAt?: number; welcome?: boolean; prefillPrompt?: string; draftTab?: string }) {
   const router = useRouter();
@@ -184,7 +195,9 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
   const [submittedSurface, setSubmittedSurface] = useState<OperatorSurface | null>(null);
   const composerArea = useRef<HTMLDivElement>(null);
   const composerOrigin = useRef<DOMRect | null>(null);
-  const [repositoryPickerOpen, setRepositoryPickerOpen] = useState(!!githubResult && !welcome);
+  const [repositoryPicker, setRepositoryPicker] = useState<{ result?: string; mentionAt?: number } | null>(() =>
+    githubResult && !welcome ? { result: githubResult, mentionAt: Number(searchParams.get("githubAt")) } : null
+  );
   const [dismissedGitHubSequence, setDismissedGitHubSequence] = useState(0);
   const [fallbackDraft, setFallbackDraft] = useState("");
   const [error, setError] = useState("");
@@ -228,8 +241,11 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     const timer = window.setTimeout(() => void introduce(), 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
   }, [welcome, onboarding, initialId, workspace, fallbackWelcome, wrensAvailable]);
-  const overlayPanel = useMediaQuery("(max-width: 1100px)");
+  const narrowPanel = useMediaQuery("(max-width: 1100px)");
+  const overlayPanel = !wrenWorkspace || narrowPanel;
   const surfacePanel = useRef<HTMLElement>(null);
+  const composer = useRef<HTMLTextAreaElement>(null);
+  const panelBackdrop = useRef<HTMLDivElement>(null);
   const panelTrigger = useRef<HTMLButtonElement>(null);
   const panelReturnFocus = useRef<HTMLElement | null>(null);
   const closePanel = useCallback(() => {
@@ -237,13 +253,12 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     requestAnimationFrame(() => {
       const target = panelReturnFocus.current;
       if (target?.isConnected && target.getClientRects().length && !target.closest('[inert], [hidden]')) target.focus({ preventScroll: true });
-      else panelTrigger.current?.focus({ preventScroll: true });
+      else (panelTrigger.current ?? composer.current)?.focus({ preventScroll: true });
     });
   }, [onCloseInspector]);
   const closeViewMenu = useCallback(() => setViewMenu(false), []);
   const [attempt, setAttempt] = useState(0);
   const [contextFallback, setContextFallback] = useState<{key:string|null;raw:string}|null>(null);
-  const composer = useRef<HTMLTextAreaElement>(null);
   const viewMenuAnchor = useRef<HTMLDivElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
   const transcriptContent = useRef<HTMLDivElement>(null);
@@ -251,6 +266,7 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
   const pending = useRef<{ id: string; requestId: string; message: string; signature: string } | null>(null);
   const sessionTabs = useSessionTabs();
   const activeTab = sessionTabs?.state?.active;
+  const activeTabLink = sessionTabs?.activeLink;
   const tabDraft = draftTab ?? (activeTab && activeTab !== "initial" ? activeTab : undefined);
   const storageKey = operatorDraftKey(data?.account.id, workspace, id ?? (tabDraft ? "new-tab:"+tabDraft : undefined));
   const contextStorageKey = storageKey ? `${storageKey}:context` : null;
@@ -272,9 +288,9 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     try { if (contextStorageKey) sessionStorage.setItem(contextStorageKey,raw); } catch { /* Retain this visit's explicit choice. */ }
     window.dispatchEvent(new Event("canter-draft"));
   }, [contextStorageKey]);
-  // Work panels are optional views in Wren chats, not implicit attachments.
-  // Keep an explicit context choice with the draft across chat navigation.
-  const messageContext = attachedContext === undefined ? (wrenWorkspace ? null : selected) : attachedContext;
+  // Inspecting an approval shouldn't attach it to the next message.
+  const implicitContext = wrenWorkspace || (selected && isReviewSurface(selected)) ? null : selected;
+  const messageContext = attachedContext === undefined ? implicitContext : attachedContext;
   const recipientStorageKey=room&&storageKey?`${storageKey}:audience`:null;
   const roomRecipientRaw=useSyncExternalStore(subscribeDraft,()=>{
     const fallback=recipientFallback?.key===recipientStorageKey?recipientFallback.value:"people";
@@ -370,7 +386,7 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     const frame = requestAnimationFrame(() => (surfacePanel.current?.querySelector<HTMLInputElement>("input[name=name]:not(:disabled)") ?? surfacePanel.current)?.focus());
     return () => cancelAnimationFrame(frame);
   }, [inspecting, wrenWorkspace]);
-  useFocusContainment(overlayPanel && showPanel, surfacePanel, closePanel, panelReturnFocus);
+  useFocusContainment(overlayPanel && showPanel, surfacePanel, closePanel, panelReturnFocus, panelBackdrop);
   usePopover(viewMenu, viewMenuAnchor, closeViewMenu);
   useEffect(() => {
     if (!wrenWorkspace || !id || searchParams.get("apps") !== "1") return;
@@ -382,9 +398,11 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
   }, [wrenWorkspace, id, searchParams, router]);
   useEffect(() => {
     if (!focusComposer || id || !workspace || !attachmentDraft.loaded) return;
-    const frame = requestAnimationFrame(() => composer.current?.focus());
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement !== activeTabLink?.current) composer.current?.focus();
+    });
     return () => cancelAnimationFrame(frame);
-  }, [focusComposer, id, workspace, attachmentDraft.loaded]);
+  }, [focusComposer, id, workspace, attachmentDraft.loaded, activeTabLink]);
 
   const draft = useSyncExternalStore(subscribeDraft, () => {
     try { return storageKey ? sessionStorage.getItem(storageKey) ?? fallbackDraft : fallbackDraft; } catch { return fallbackDraft; }
@@ -470,14 +488,11 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
   useEffect(() => {
     if (!id || !workspace) return;
     let cursor = latestEvents.current.at(-1)?.sequence ?? 0;
-    const seenReviews = new Set<string>();
-    takeReviewSurface(latestEvents.current, seenReviews);
     async function sync(signal: AbortSignal, refresh = false) {
       const value = await conversationCache.load(id!, refresh);
       if (!signal.aborted) { setDetail(current => mergeConversationHistory(current, value)); setReadSequence(cursor); setDeliveryNotice(""); setConnectionError(""); }
     }
     async function follow(signal: AbortSignal) {
-      let restoring = true;
       // Render cached history immediately, then reconcile with the server.
       // Replayed events may already be at the latest cursor even when a
       // restored route snapshot is stale, so events alone cannot repair it.
@@ -489,19 +504,13 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
         if (batch.length) {
           cursor = batch[batch.length - 1].sequence;
           setEvents(current => mergeOperatorEvents(current, batch));
-          const surfaces = batch.filter(event => event.kind === "surface" && isSurface(event.data) && !["github", "compute", "storage"].includes(String(event.data.kind)) && (!wrenWorkspace || wrenSurfacePlacement((event.data as OperatorSurface).kind) === "split"));
+          const surfaces = restoredSurfaces(batch).filter(surface => !wrenWorkspace || wrenSurfacePlacement(surface.kind) === "split");
           if (surfaces.length) {
-            setOpened(current => [...new Map([...current, ...surfaces.map(event => event.data as OperatorSurface)].map(item => [surfaceKey(item), item])).values()]);
+            setOpened(current => [...new Map([...current, ...surfaces].map(item => [surfaceKey(item), item])).values()]);
           }
           if (batch.some(event => event.kind === "finished" || event.kind === "artifact" || event.kind === "message_draft" || event.kind === "message_inbox" || event.kind === "message_receipt" || event.kind === "surface" && ["wren-artifact", "wren-messaging", "wren-projects"].includes(String(event.data.kind)))) notifyWorkUpdate(workspace!, id);
-          // Preserve the user's focus and chosen tab during background work.
-          // Replayed or dismissed reviews never reopen the panel.
-          const review = takeReviewSurface(batch, seenReviews);
-          const editing = document.activeElement?.closest('input, select, textarea, [contenteditable="true"]');
-          if (review && !restoring && !editing) { setSelected(review); setPanelOpen(true); }
           if (batch.some(event => event.kind === "queued" || event.kind === "working" || event.kind === "finished" || event.kind === "job_result" || event.kind === "artifact" || event.kind === "title")) { await sync(signal, true); if (signal.aborted) return; refreshWorkspace(); }
         }
-        if (batch.length < 300) restoring = false;
         setConnectionError("");
       }
     }
@@ -649,12 +658,23 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     setOptionsFallback({ key: optionsKey, value });
     try { sessionStorage.setItem(optionsKey, value); window.dispatchEvent(new Event("canter-model")); } catch { /* Preserve settings in memory. */ }
   }
-  async function send(event?: FormEvent, chosenRepository?: string) {
-    if(archived||personaUnavailable){event?.preventDefault();return;}
-    event?.preventDefault();
-    const message = (chosenRepository ? `Deploy https://github.com/${chosenRepository}` : ((composer.current?.value ?? draft).trim() || (attachmentDraft.items.length ? "Please review the attached files." : "")));
-    const attachments = chosenRepository ? [] : attachmentDraft.items;
-    const requestSurface: OperatorSurface | null = chosenRepository ? { kind: "repository", repository: chosenRepository } : messageContext;
+  // Only consume a typed shortcut after the user actually chooses a repo.
+  const mentionAt = repositoryPicker?.mentionAt;
+  const pendingMention = mentionAt && mentionAt > 0 && mentionAt <= draft.length ? githubMention(draft, mentionAt) : null;
+  function attachRepository(repository: string) {
+    if (pendingMention) editDraft(draft.slice(0, pendingMention.start) + draft.slice(pendingMention.end));
+    setAttachedContext({ kind: "repository", repository });
+    setRepositoryPicker(null);
+    if (overlayPanel && showPanel) closePanel();
+    // Let the dialog restore its trigger before returning to the draft.
+    requestAnimationFrame(() => requestAnimationFrame(() => composer.current?.focus()));
+  }
+
+  async function send() {
+    if (archived || personaUnavailable) return;
+    const attachments = attachmentDraft.items;
+    const message = (composer.current?.value ?? draft).trim() || githubReply || (attachments.length ? "Please review the attached files." : "");
+    const requestSurface = messageContext;
     const requestModel = managedModel ? {} : { model: selectedModel, modelOptions: selectedModelOptions };
     if (!workspace || !message || sendLock.current || (!data?.agent.available && !(peopleOnly))) return false;
     sendLock.current = true;
@@ -692,13 +712,13 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     try {
       const base = conversationBase(workspace);
       await canterFetch(id ? `${base}/${encodeURIComponent(id)}/messages` : base, { method: "POST", body: JSON.stringify(id ? { replyToMessageId:replyMessageId, postOnly: peopleOnly, recipientIds: roomRecipientIDs, requestId: request.requestId, message, attachments, surface: requestSurface, ...requestModel } : { ...request, surface: requestSurface }) });
-      if (chosenRepository) { setRepositoryPickerOpen(false); setDismissedGitHubSequence(events.at(-1)?.sequence ?? 0); }
-      if (!chosenRepository) { setReplyTo(null); editDraft(""); attachmentDraft.update([]); }
-      else if (!id) {
-        const targetDraftKey = operatorDraftKey(data?.account.id, workspace, request.id);
-        if (draft && targetDraftKey) { try { sessionStorage.setItem(targetDraftKey, draft); } catch { /* Nonessential storage. */ } }
-        if (attachmentDraft.items.length && targetDraftKey) attachmentDraft.update(attachmentDraft.items, targetDraftKey);
+      if (attachedContext?.kind === "repository") {
+        setAttachedContext(null);
+        if (githubRequest) setDismissedGitHubSequence(githubRequest.sequence);
       }
+      setReplyTo(null);
+      editDraft("");
+      attachmentDraft.update([]);
       pending.current = null;
       conversationCache.invalidate(requestConversationId);
       refreshWorkspace();
@@ -809,7 +829,7 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     if (requested.kind === "github") {
       if (viewMenu) viewMenuAnchor.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')?.focus();
       setViewMenu(false);
-      setRepositoryPickerOpen(true);
+      setRepositoryPicker({});
       return;
     }
     const surface: OperatorSurface = requested.kind === "computer" && wrenWorkspace ? {kind:"computer"} : requested;
@@ -858,11 +878,14 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
   const tabLabel = (surface: OperatorSurface) => surfaceNames[surfaceKey(surface)] ?? surfaceResultName(surface, events) ?? surface.path?.split("/").at(-1) ?? (surface.kind === "repository" ? surface.repository?.split("/").at(-1) : undefined) ?? surface.system ?? surfaceLabels[surface.kind];
   const githubRequest = pendingRepositoryPicker(events);
   const githubRun = githubRequest && githubRequest.sequence > dismissedGitHubSequence ? githubRequest.runId : undefined;
+  const latestRun = detail?.run?.id ?? detail?.messages.at(-1)?.runId;
+  const githubReply = repositoryReply(attachedContext, githubRun, latestRun);
   const welcomeText = introText || (data && !data.agent.available ? fallbackWelcome : "");
   const introPending = !welcomeText || (!!welcomeGitHub?.connection.connected && !welcomeReady);
   const hasMessages = !!detail?.messages.length;
   const showConversationWelcome = welcomeStage === "done" && !wren && !id && !hasMessages && !submittedPrompt;
-  const github = <button className={styles.pickerTrigger} aria-haspopup="dialog" onClick={() => setRepositoryPickerOpen(true)}><ProviderIcon provider="github" />Choose a repository</button>;
+  const repositorySettings = (at?: number) => githubSettingsHref(id, tabDraft, at);
+  const github = <GitHubPickerButton attached={attachedContext?.kind === "repository"} onOpen={() => setRepositoryPicker({})} />;
   function focusPanel() {
     requestAnimationFrame(() => (surfacePanel.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? surfacePanel.current)?.focus());
   }
@@ -881,11 +904,24 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     setPanelOpen(true);
     focusPanel();
   }
+  const sandboxViews = data?.products?.some(product => product.id === "sandboxes" && product.enabled)
+    ? ["sandboxes", "super-sandboxes"] as const : [];
+  const workspaceViews = wrenWorkspace
+    ? ["computer", "wren-responsibility", "wren-projects", "wren-memory", "wren-skills", "wren-extensions", "wren-members", "wren-library", ...sandboxViews] as const
+    : ["apps", "deployments", "activity", "github", ...sandboxViews, "compute", "storage"] as const;
+  const showViewPicker = !wrenWorkspace && !inspecting && !selected && !opened.length;
+
   const workspaceCommands: SpotlightCommand[] = [
-    { id: "right-panel", title: !showPanel ? "Open right sidebar" : wide || overlayPanel ? "Close right sidebar" : "Expand right sidebar fully", key: "e", icon: "panel", run: () => {
+    ...(!wrenWorkspace ? workspaceViews.filter(kind => kind !== "apps" && kind !== "activity").map(kind => ({
+      id: `view-${kind}`,
+      title: kind === "github" ? "GitHub repositories" : surfaceLabels[kind],
+      icon: kind === "github" ? "folder" as const : viewIcons[kind],
+      run: () => openSurface({ kind }),
+    })) : []),
+    { id: "right-panel", title: !showPanel ? "Open workspace views" : wide || overlayPanel ? "Close workspace view" : "Expand workspace view", key: "e", icon: "panel", run: () => {
       if (!showPanel) { setWide(false); openPanel(); }
       else if (!wide && !overlayPanel) { setWide(true); focusPanel(); }
-      else { closePanel(); setWide(false); requestAnimationFrame(() => panelTrigger.current?.focus()); }
+      else { closePanel(); setWide(false); }
     } },
     ...opened.map((surface, index) => ({ id: `tab-${surfaceKey(surface)}`, title: `Tab ${index + 1}: ${tabLabel(surface)}`, key: index < 9 ? String(index + 1) : undefined, icon: "folder" as const, run: () => selectTab(index) })),
     ...(opened.length > 1 ? ([
@@ -894,8 +930,8 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     ] satisfies SpotlightCommand[]) : []),
   ];
 
-  return <AppShell pageAction={wrenWorkspace && workspace && id ? <WrenWorkStrip membersLabel={room ? roomPeopleCount===undefined?"Members":`${roomPeopleCount??0} ${(roomPeopleCount??0)===1?"person":"people"}${room.wrens.length?` · ${room.wrens.length} ${room.wrens.length===1?"Wren":"Wrens"}`:""}` : undefined} triggerRef={panelTrigger} workOpen={workOpen} onChat={()=>setWorkOpen(false)} onBrowse={()=>{setWorkOpen(true);setWorkCollection(null);setPanelOpen(false);}} onConfigure={onEditWren} computerOpen={showPanel&&!inspecting&&selected?.kind==="computer"} workspaceId={workspace} conversationId={id} events={events} onSelect={(surface,label)=>surface.kind==="computer"?openPanel():openSurface(surface,label)}/> : null} active={wren || room ? "Wrens" : "Home"} sidebarContent={sidebarContent} pageIcon={room ? <span className={styles.roomHeaderMark}>{room.kind === "channel" ? <span aria-hidden="true">#</span> : <WorkspaceIcon name="message" width="22" height="22"/>}</span> : wren ? <WrenAvatar shape={wren.shape} palette={wren.palette} status={running ? "running" : "idle"} size={26} /> : undefined} pageTitleAction={wren || room ? onEditWren : undefined} agentView onboarding={onboarding} onboardingTransition={welcomeStage === "leaving"} pageTitle={room ? room.name.replace(/^\s*#\s*/, "") : wren?.name ?? detail?.conversation.title} workspaceCommands={workspaceCommands} onNewInstruction={() => { if (wren || room) { window.dispatchEvent(new CustomEvent("canter-create-conversation",{detail:{kind:"wren"}})); return; } if (id) router.push("/app?compose=1"); else { setRepositoryPickerOpen(false); setPanelOpen(false); requestAnimationFrame(() => composer.current?.focus()); } }}>
-    {repositoryPickerOpen && workspace ? <GitHubRepositories workspaceId={workspace} conversationId={id} result={githubResult} busy={sending || !data?.agent.available} sendError={error} onClose={() => setRepositoryPickerOpen(false)} onDeploy={async repository => { await send(undefined, repository); }} /> : null}
+  return <AppShell pageAction={wrenWorkspace && workspace && id ? <WrenWorkStrip membersLabel={room ? roomPeopleCount===undefined?"Members":`${roomPeopleCount??0} ${(roomPeopleCount??0)===1?"person":"people"}${room.wrens.length?` · ${room.wrens.length} ${room.wrens.length===1?"Wren":"Wrens"}`:""}` : undefined} triggerRef={panelTrigger} workOpen={workOpen} onChat={()=>setWorkOpen(false)} onBrowse={()=>{setWorkOpen(true);setWorkCollection(null);setPanelOpen(false);}} onConfigure={onEditWren} computerOpen={showPanel&&!inspecting&&selected?.kind==="computer"} workspaceId={workspace} conversationId={id} events={events} onSelect={(surface,label)=>surface.kind==="computer"?openPanel():openSurface(surface,label)}/> : null} active={wren || room ? "Wrens" : "Home"} sidebarContent={sidebarContent} pageIcon={room ? <span className={styles.roomHeaderMark}>{room.kind === "channel" ? <span aria-hidden="true">#</span> : <WorkspaceIcon name="message" width="22" height="22"/>}</span> : wren ? <WrenAvatar shape={wren.shape} palette={wren.palette} status={running ? "running" : "idle"} size={26} /> : undefined} pageTitleAction={wren || room ? onEditWren : undefined} agentView onboarding={onboarding} onboardingTransition={welcomeStage === "leaving"} pageTitle={room ? room.name.replace(/^\s*#\s*/, "") : wren?.name ?? detail?.conversation.title} workspaceCommands={workspaceCommands} onNewInstruction={() => { if (wren || room) { window.dispatchEvent(new CustomEvent("canter-create-conversation",{detail:{kind:"wren"}})); return; } if (id) router.push("/app?compose=1"); else { setRepositoryPicker(null); setPanelOpen(false); requestAnimationFrame(() => composer.current?.focus()); } }}>
+    {repositoryPicker && workspace ? <GitHubRepositories workspaceId={workspace} settingsHref={repositorySettings(pendingMention?.end)} initialFilter={pendingMention?.query} result={repositoryPicker.result} busy={sending} onClose={() => setRepositoryPicker(null)} onAttach={attachRepository} /> : null}
     <div className={styles.workspace} data-wren={wrenWorkspace || undefined} data-inspecting={inspecting || undefined} data-onboarding={onboarding || undefined} data-welcome-stage={onboarding && welcomeText ? "welcome" : welcomeStage} data-has-surface={showPanel} data-context-panel={showPanel && ((!wrenWorkspace && inspecting) || !!selected && ["wren-projects", "wren-messaging", "wren-memory", "wren-skills", "wren-responsibility", "wren-members", "wren-extensions"].includes(selected.kind)) || undefined} data-working={running} data-wide={wide && showPanel} data-empty={(!id || !!wren || !!room) && !hasMessages && !submittedPrompt}>
       {welcomeStage !== "done" ? <OnboardingPrism leaving={welcomeStage === "leaving"} reducedMotion={reducedMotion} /> : null}
       {onboarding ? <button type="button" className={styles.onboardingSkip} disabled={creatingFirstWren} onClick={enterWorkspace}>Skip</button> : null}
@@ -909,7 +945,7 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
           <div className={styles.conversationWelcome} data-visible={showConversationWelcome} aria-hidden={!showConversationWelcome} inert={!showConversationWelcome}>
             <div className={styles.startBrand}><span className="wordmark">canter</span></div>
           </div>
-          <div className={styles.transcript} ref={transcript} tabIndex={0} role="region" aria-label="Conversation messages" onWheel={event => { if (event.deltaY < 0) followScroll.current = false; }} onTouchMove={() => { followScroll.current = false; }} onKeyDown={event => { if (["ArrowUp", "PageUp", "Home"].includes(event.key)) followScroll.current = false; }} onScroll={() => { const element = transcript.current; if (element) { const gap = element.scrollHeight - element.scrollTop - element.clientHeight; setShowScroll(!followScroll.current && gap >= 80); setHasEarlierMessages(element.scrollTop > 1); if (gap <= 4) followScroll.current = true; } }}>
+          <div className={styles.transcript} data-session={id && !wrenWorkspace && !onboarding ? true : undefined} ref={transcript} tabIndex={0} role="region" aria-label="Conversation messages" onWheel={event => { if (event.deltaY < 0) followScroll.current = false; }} onTouchMove={() => { followScroll.current = false; }} onKeyDown={event => { if (["ArrowUp", "PageUp", "Home"].includes(event.key)) followScroll.current = false; }} onScroll={() => { const element = transcript.current; if (element) { const gap = element.scrollHeight - element.scrollTop - element.clientHeight; setShowScroll(!followScroll.current && gap >= 80); setHasEarlierMessages(element.scrollTop > 1); if (gap <= 4) followScroll.current = true; } }}>
             <div ref={transcriptContent}>
             {!welcome && id && !detail && !connectionError && !submittedPrompt ? <WorkspaceLoading variant="conversation" /> : null}
             {wren && detail && !hasMessages && !submittedPrompt && !running && !connectionError ? <WrenConversationIntro wren={wren} onEdit={onEditWren} /> : null}
@@ -940,6 +976,9 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
               message={message}
               answer={answers?.get(message.runId)}
               events={eventsByRun?.get(message.runId) ?? noRunEvents}
+              reviewWorkspace={workspace}
+              latest={message.runId === latestRun}
+              openView={showPanel && selected ? surfaceKey(selected) : undefined}
               running={running && message.runId === detail.run?.id}
               onSelect={openTranscriptSurface}
               conversations={data?.conversations ?? []}
@@ -964,31 +1003,50 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
             {replyTo?<div className={styles.replyContext} role="region" aria-label="Reply preview"><span className={styles.replyContextText}><span className={styles.replyContextSender}>{displayName(replyTo.senderName)}:</span> <span>{replyTo.excerpt.replace(/\s+/g," ")}</span></span><button type="button" aria-label="Cancel reply" onClick={()=>{setReplyTo(null);composer.current?.focus();}}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg></button></div>:null}
             {dashboardRequestError?<p className={styles.draftHint} role="status">{dashboardRequestError} <button type="button" onClick={()=>setDashboardRequestError("")}>Dismiss</button></p>:null}
             {replyChecking||replyNotice?<p className={styles.draftHint} role="status">{replyNotice||"Checking reply…"}{currentReplyState?.status==="error"?<button type="button" onClick={()=>setReplyAttempt(value=>value+1)}>Retry reply</button>:null}{replyChecking&&!replyTo?<button type="button" onClick={()=>setReplyTo(null,"Reply removed. Your draft is unchanged.")}>Remove reply</button>:null}</p>:null}
-            <OperatorComposer dictationScope={storageKey??undefined} apps={!!id} wrens={room?.wrens ?? (wren ? [wren] : [])} sharedConversation={!!room} wrenApps={wrenWorkspace} conversationId={id} replying={!!replyTo} managedModel={managedModel} recipient={room ? `${room.kind==="channel"?"#":""}${room.name}` : wren?.name} attachments={attachmentDraft.items} onAttachments={attachmentDraft.update} sending={sending} context={messageContext} onClearContext={() => setAttachedContext(null)} draft={draft} onChange={editDraft} onSend={() => void send()} onStop={() => void stop()} stopping={stopping} running={canStop} stopLabel={room ? ownRun?.status === "queued" ? "Cancel my queued request" : "Stop my request" : "Stop response"} disabled={archived || personaUnavailable || replyChecking || data?.workspace.role === "viewer" || sending || (!data?.agent.available && !(peopleOnly)) || !attachmentDraft.loaded} inputRef={composer} model={selectedModel} onModelChange={selectModel} modelOptions={modelPreferences} onModelOptionsChange={selectModelOptions} onSelect={surface => { setAttachedContext(surface); if (surface.kind === "github") openSurface(surface); }} />
+            <SessionDots />
+            <OperatorComposer repositorySettings={repositorySettings} dictationScope={storageKey??undefined} apps={!!id} wrens={room?.wrens ?? (wren ? [wren] : [])} sharedConversation={!!room} wrenApps={wrenWorkspace} conversationId={id} replying={!!replyTo} managedModel={managedModel} recipient={room ? `${room.kind==="channel"?"#":""}${room.name}` : wren?.name} attachments={attachmentDraft.items} onAttachments={attachmentDraft.update} sending={sending} context={messageContext} contextReply={githubReply} onClearContext={() => setAttachedContext(null)} draft={draft} onChange={editDraft} onSend={() => void send()} onStop={() => void stop()} stopping={stopping} running={canStop} stopLabel={room ? ownRun?.status === "queued" ? "Cancel my queued request" : "Stop my request" : "Stop response"} disabled={archived || personaUnavailable || replyChecking || data?.workspace.role === "viewer" || sending || (!data?.agent.available && !(peopleOnly)) || !attachmentDraft.loaded} inputRef={composer} model={selectedModel} onModelChange={selectModel} modelOptions={modelPreferences} onModelOptionsChange={selectModelOptions} onSelect={surface => surface.kind === "github" ? openSurface(surface) : setAttachedContext(surface)} />
             </div>
 
           </div>
         </section>
       </div>
-      <aside ref={surfacePanel} tabIndex={-1} role={overlayPanel && showPanel ? "dialog" : undefined} aria-modal={overlayPanel && showPanel || undefined} id={panelId} className={styles.surface} data-workspace-surface data-empty={!selected && !inspecting} aria-label={inspecting ? room ? "Room settings" : "Wren settings" : selected ? `${surfaceLabels[selected.kind]} view` : "Workspace view"} aria-hidden={!showPanel} inert={!showPanel} onKeyDown={event => {
+      {!wrenWorkspace && showPanel && <div ref={panelBackdrop} aria-hidden="true" className={styles.viewBackdrop} onClick={closePanel} />}
+      <aside ref={surfacePanel} tabIndex={-1} role={overlayPanel && showPanel ? "dialog" : undefined} aria-modal={overlayPanel && showPanel || undefined} id={panelId} className={styles.surface} data-workspace-surface data-picker={showViewPicker || undefined} data-empty={!selected && !inspecting} aria-label={inspecting ? room ? "Room settings" : "Wren settings" : selected ? `${surfaceLabels[selected.kind]} view` : "Workspace view"} aria-hidden={!showPanel} inert={!showPanel} onKeyDown={event => {
         if (event.key === "Escape" && !event.defaultPrevented && !overlayPanel && !(event.target instanceof Element && event.target.closest("dialog[open]"))) { event.preventDefault(); closePanel(); }
       }}>
         <div className={styles.surfaceToolbar} hidden={wrenWorkspace&&selected?.kind==="computer"} data-overlay={overlayPanel||undefined}>
           <button type="button" className={styles.panelClose} hidden={wrenWorkspace} title="Close workspace panel" aria-label="Close workspace panel" onClick={closePanel}><WorkspaceIcon name="close" width="18" height="18" /></button>
-          {!wrenWorkspace && inspecting ? <span className={styles.inspectorTitle}>{room ? "Room settings" : "Wren settings"}</span> : <div className={styles.surfaceTabs} role="tablist" aria-label="Workspace tabs">{opened.map((surface, index) => <div className={styles.surfaceTab} key={surfaceKey(surface)} data-active={!!selected && surfaceKey(selected) === surfaceKey(surface)}>
+          {showViewPicker ? <span className={styles.viewPickerTitle}>Workspace</span> : !wrenWorkspace && inspecting ? <span className={styles.inspectorTitle}>{room ? "Room settings" : "Wren settings"}</span> : <div className={styles.surfaceTabs} role="tablist" aria-label="Workspace tabs">{opened.map((surface, index) => <div className={styles.surfaceTab} key={surfaceKey(surface)} data-active={!!selected && surfaceKey(selected) === surfaceKey(surface)}>
             <button type="button" role="tab" id={`${panelId}-tab-${index}`} aria-controls={`${panelId}-view-${index}`} aria-selected={!!selected && surfaceKey(selected) === surfaceKey(surface)} tabIndex={selected && surfaceKey(selected) === surfaceKey(surface) ? 0 : -1} title={`${surface.path ?? surface.repository ?? tabLabel(surface)}${index < 9 ? ` · ${shortcutLabel(String(index + 1))}` : ""}`} onClick={() => setSelected(surface)} onKeyDown={event => { if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) { event.preventDefault(); const next = event.key === "Home" ? 0 : event.key === "End" ? opened.length - 1 : (index + (event.key === "ArrowRight" ? 1 : -1) + opened.length) % opened.length; setSelected(opened[next]); document.getElementById(`${panelId}-tab-${next}`)?.focus(); } if (event.key === "Delete") { event.preventDefault(); closeSurface(surface); } }}><WorkspaceIcon name={surface.kind === "repository-changes" ? "changes" : surface.kind === "file" ? "file" : "folder"} width="14" height="14" /><span>{tabLabel(surface)}</span></button>
             <button type="button" className={styles.closeTab} aria-label={`Close ${tabLabel(surface)} tab`} onClick={() => closeSurface(surface)}><WorkspaceIcon name="close" width="12" height="12" /></button>
           </div>)}</div>}
           <div className={styles.surfaceTools}>
             {wrenWorkspace ? <button type="button" className={`${styles.surfaceTool} ${styles.mobilePanelReturn}`} aria-label="Back to conversation" title="Back to conversation" onClick={closePanel}><WorkspaceIcon name="right" style={{transform:"rotate(180deg)"}} width="16" height="16" /><span>Chat</span></button> : null}
-            <div ref={viewMenuAnchor} className={styles.menuAnchor}><button type="button" className={styles.surfaceTool} aria-label="Open workspace view" aria-haspopup="menu" aria-expanded={viewMenu} onClick={() => setViewMenu(!viewMenu)}><WorkspaceIcon name="plus" width="17" height="17" /></button><MotionPresence open={viewMenu}><div className={styles.viewMenu} role="menu" aria-label="Workspace views" onKeyDown={moveMenuFocus}>{(wrenWorkspace ? (["computer", "wren-responsibility", "wren-projects", "wren-memory", "wren-skills", "wren-extensions", "wren-members", "wren-library", ...(data?.products?.some(product => product.id === "sandboxes" && product.enabled) ? ["sandboxes" as const, "super-sandboxes" as const] : [])] as const) : (["compute", "storage", "github", "apps", "deployments", "activity", ...(data?.products?.some(product => product.id === "sandboxes" && product.enabled) ? ["sandboxes" as const, "super-sandboxes" as const] : [])] as const)).map(kind => <button type="button" role="menuitem" tabIndex={-1} key={kind} onClick={() => { openSurface({kind}); setViewMenu(false); }}>
-              {kind === "github" ? <ProviderIcon provider="github" /> : <WorkspaceIcon name={viewIcons[kind]} width="16" height="16" />}
-              {kind === "github" ? "GitHub repositories" : surfaceLabels[kind]}
-            </button>)}{wrenWorkspace && onEditWren ? <button type="button" role="menuitem" tabIndex={-1} onClick={() => { setViewMenu(false); onEditWren(); }}><WorkspaceIcon name="settings" width="16" height="16" />{room ? "Room settings" : "Wren settings"}</button> : null}</div></MotionPresence></div>
+            {!showViewPicker && <div ref={viewMenuAnchor} className={styles.menuAnchor}>
+              <button type="button" className={styles.surfaceTool} aria-label="Open workspace view" aria-haspopup="menu" aria-expanded={viewMenu} onClick={() => setViewMenu(!viewMenu)}><WorkspaceIcon name="plus" width="17" height="17" /></button>
+              <MotionPresence open={viewMenu}>
+                <div className={styles.viewMenu} role="menu" aria-label="Workspace views" onKeyDown={moveMenuFocus}>
+                  {workspaceViews.map(kind => <button type="button" role="menuitem" tabIndex={-1} key={kind} onClick={() => { openSurface({kind}); setViewMenu(false); }}>
+                    {kind === "github" ? <ProviderIcon provider="github" /> : <WorkspaceIcon name={viewIcons[kind]} width="16" height="16" />}
+                    {kind === "github" ? "GitHub repositories" : surfaceLabels[kind]}
+                  </button>)}
+                  {wrenWorkspace && onEditWren ? <button type="button" role="menuitem" tabIndex={-1} onClick={() => { setViewMenu(false); onEditWren(); }}><WorkspaceIcon name="settings" width="16" height="16" />{room ? "Room settings" : "Wren settings"}</button> : null}
+                </div>
+              </MotionPresence>
+            </div>}
             <button type="button" className={styles.surfaceTool} hidden={overlayPanel} aria-label={wide ? "Restore split view" : "Expand workspace view"} aria-pressed={wide} onClick={() => setWide(!wide)}><WorkspaceIcon name={wide ? "collapse" : "expand"} width="17" height="17" /></button>
           </div>
         </div>
         <div className={styles.surfaceContent}>
+          {showPanel && showViewPicker && <div className={styles.viewPicker}>
+            <div data-glass-host role="group" aria-label="Workspace views">
+              <WorkspaceGlass surface="selection" />
+              {workspaceViews.map(kind => <button type="button" key={kind} onClick={() => openSurface({kind})}>
+                {kind === "github" ? <ProviderIcon provider="github" /> : <WorkspaceIcon name={viewIcons[kind]} width="22" height="22" />}
+                {surfaceLabels[kind]}
+              </button>)}
+            </div>
+          </div>}
           {!wrenWorkspace && inspector ? <div className={styles.inspectorContent} hidden={!inspecting}><WrenWorkNavigation.Provider value={openSurface}>{inspector}</WrenWorkNavigation.Provider></div> : null}
           {opened.length && workspace ? opened.map((surface, index) => <div key={surfaceKey(surface)} role="tabpanel" id={`${panelId}-view-${index}`} aria-labelledby={`${panelId}-tab-${index}`} hidden={(!wrenWorkspace && inspecting) || !selected || surfaceKey(selected) !== surfaceKey(surface)}>{wrenWorkspace && surface.kind === "wren-artifact" || (!inspecting || wrenWorkspace) && showPanel && selected && surfaceKey(selected) === surfaceKey(surface) ? <OperatorSurfaceView onOpenRun={openRunReply} computerChrome={wrenWorkspace?{close:closePanel,expand:()=>setWide(!wide),wide}:undefined} surface={surface} workspaceId={workspace} onSelect={openSurface} conversationId={id} githubResult={githubResult} onUseApp={prompt=>{editDraft(appendDashboardRequestText(draft,prompt));if(overlayPanel)closePanel();requestAnimationFrame(()=>requestAnimationFrame(()=>{composer.current?.focus();composer.current?.setSelectionRange(composer.current.value.length,composer.current.value.length);}));}} /> : null}</div>) : null}
         </div>
@@ -998,7 +1056,6 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
         <WrenWorkNavigation.Provider value={openSurface}><div hidden={!inspecting}>{inspector}</div></WrenWorkNavigation.Provider>
         {configurations.map(surface=><div className={styles.configurationBody} key={surfaceKey(surface)} hidden={inspecting || !configuration || surfaceKey(configuration)!==surfaceKey(surface)}><OperatorSurfaceView onOpenRun={openRunReply} openRequest={configuration&&surfaceKey(configuration)===surfaceKey(surface)?configurationOpenRequest:0} surface={surface} workspaceId={workspace} conversationId={id} onSelect={openSurface} githubResult={githubResult??searchParams.get("github")??undefined} onUseApp={prompt=>{if(room&&roomRecipient==="people"&&room.wrens[0])setRoomRecipient(room.wrens[0].id);editDraft(draft.trim()?`${draft}\n\n${prompt}`:prompt);closeConfiguration();setWorkOpen(false);requestAnimationFrame(()=>requestAnimationFrame(()=>{composer.current?.focus();composer.current?.setSelectionRange(composer.current.value.length,composer.current.value.length);}));}}/></div>)}
       </WrenContextDialog> : null}
-      <button ref={wrenWorkspace ? undefined : panelTrigger} type="button" className={styles.panelToggle} hidden={wrenWorkspace || onboarding || (!wrenWorkspace&&showPanel) || (overlayPanel&&showPanel)} title={wrenWorkspace?"Toggle computer · A + E":"Open workspace panel · A + E"} aria-label={wrenWorkspace?(showPanel&&selected?.kind==="computer"?"Hide computer":"Show computer"):"Show workspace panel"} aria-expanded={showPanel&&(!wrenWorkspace||selected?.kind==="computer")} aria-controls={panelId} onClick={openPanel}><WorkspaceIcon name="panel" style={{transform:"scaleX(-1)"}}/></button>
     </div>
   </AppShell>;
 }

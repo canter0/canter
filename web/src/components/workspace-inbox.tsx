@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type CSSProperties, type RefObject } from "react";
+import { useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { notificationReceiptKey, parseNotificationReceipts, securityNotifications, workspaceNotifications, type WorkspaceNotification } from "@/lib/workspace-notifications";
 import { canterFetch, CanterAPIError, relativeTime } from "@/lib/canter-api";
@@ -10,6 +10,7 @@ import { selectWorkspace, openSelectedWorkspace } from "@/lib/workspace-selectio
 import { useWorkspace } from "./workspace-context";
 import { useMediaQuery } from "./use-media-query";
 import { useFocusContainment } from "./use-focus-containment";
+import { WorkspaceGlass } from "./workspace-glass";
 import { MotionPresence } from "./motion-presence";
 import { MotionNav } from "./motion-nav";
 import { WorkspaceIcon } from "./workspace-icon";
@@ -54,7 +55,7 @@ function InviteNotification({ item, onRead, onChanged, onAccepted }: { item: Wor
   </span>;
 }
 
-export function WorkspaceInbox({ collapsed, onOpen, navigationTrigger }: { collapsed: boolean; onOpen: () => void; navigationTrigger: RefObject<HTMLButtonElement | null> }) {
+export function WorkspaceInbox() {
   const { data, resources, retry } = useWorkspace();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<"all" | "unread">("all");
@@ -103,7 +104,7 @@ export function WorkspaceInbox({ collapsed, onOpen, navigationTrigger }: { colla
   const checking = sources.some(source => !source.loaded) || scoped.loading;
   const retryAll = () => { retry(); if (securityAllowed) { setAudit(current => ({ ...current, loading: true, error: "" })); setAuditAttempt(value => value + 1); } };
   const close = useCallback(() => setOpen(false), []);
-  useFocusContainment(open && mobile, panel, close, navigationTrigger);
+  useFocusContainment(open && mobile, panel, close, trigger);
 
   useEffect(() => {
     if (!open || mobile) return;
@@ -132,8 +133,9 @@ export function WorkspaceInbox({ collapsed, onOpen, navigationTrigger }: { colla
   function dismiss() { close(); if (!mobile) trigger.current?.focus(); }
 
   return <>
-    <button ref={trigger} type="button" className={`${shell.iconButton} ${shell.workspaceInbox} ${styles.trigger}`} aria-label={`Notifications${unread.length ? `, ${unread.length} unread` : ""}`} title="Notifications" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => { if (!open) { onOpen(); if (securityAllowed) setAuditAttempt(value => value + 1); } setOpen(!open); }}><WorkspaceIcon name="inbox" />{unread.length ? <span className={styles.unreadDot} aria-hidden="true" /> : null}</button>
-    {typeof document !== "undefined" ? createPortal(<MotionPresence open={open}><aside ref={panel} tabIndex={-1} role="dialog" aria-modal={mobile || undefined} aria-label="Notifications" id={id} className={`dashboard-theme ${styles.panel}`} style={{ "--inbox-left": `${56 + (collapsed ? 64 : 300)}px` } as CSSProperties}>
+    <button ref={trigger} type="button" className={`${shell.iconButton} ${styles.trigger}`} aria-label={`Notifications${unread.length ? `, ${unread.length} unread` : ""}`} title="Notifications" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => { if (!open) { if (securityAllowed) setAuditAttempt(value => value + 1); } setOpen(!open); }}><WorkspaceIcon name="inbox" />{unread.length ? <span className={styles.unreadDot} aria-hidden="true" /> : null}</button>
+    {typeof document !== "undefined" ? createPortal(<MotionPresence open={open} anchor={trigger}><aside ref={panel} tabIndex={-1} role="dialog" aria-modal={mobile || undefined} aria-label="Notifications" id={id} className={`dashboard-theme ${styles.panel}`} data-glass-host>
+      <WorkspaceGlass surface="frost" />
       <header className={styles.header}><h2>Notifications</h2><div className={styles.headerActions}><button type="button" disabled={!unread.length} aria-label="Mark all notifications as read" title="Mark all as read" onClick={() => markRead(unread.map(item => item.id))}><WorkspaceIcon name="check" width="17" height="17" /></button><button type="button" aria-label="Close notifications" onClick={dismiss}><WorkspaceIcon name="close" width="18" height="18" /></button></div></header>
       <MotionNav name="notification-tabs" label="Notification filters" role="tablist" className={styles.tabs}><button type="button" role="tab" aria-selected={filter === "all"} aria-controls={`${id}-items`} id={`${id}-all`} onClick={() => setFilter("all")} onKeyDown={event => { if (event.key === "ArrowRight") { event.preventDefault(); setFilter("unread"); panel.current?.querySelector<HTMLButtonElement>(`#${CSS.escape(id)}-unread`)?.focus(); } }}>All</button><button type="button" role="tab" aria-selected={filter === "unread"} aria-controls={`${id}-items`} id={`${id}-unread`} onClick={() => setFilter("unread")} onKeyDown={event => { if (event.key === "ArrowLeft") { event.preventDefault(); setFilter("all"); panel.current?.querySelector<HTMLButtonElement>(`#${CSS.escape(id)}-all`)?.focus(); } }}>Unread <span>{unread.length}</span></button></MotionNav>
       <div className={styles.content} role="tabpanel" id={`${id}-items`} aria-labelledby={`${id}-${filter}`}>

@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { canterFetch } from "@/lib/canter-api";
+import { ReviewPrompt, type InlineReview } from "./review-prompt";
 import styles from "./vps-review.module.css";
 
 type VPS = {
@@ -13,6 +14,7 @@ type VPS = {
   cliAccess?: boolean; needsDevice?: boolean; deviceFingerprint?: string;
 };
 const phaseLabel: Record<string, string> = { drafted: "Ready for review", queued: "Waiting to start", creating: "Preparing your server", ready: "Ready", deleting: "Deleting server", deleted: "Deleted" };
+const validServerId = /^vps_[A-Za-z0-9_-]{16}$/;
 const duration = (seconds: number) => seconds % 3600 === 0 ? `${seconds / 3600} hour${seconds === 3600 ? "" : "s"}` : `${Math.round(seconds / 60)} minutes`;
 const cost = (cents: number) => cents < 100 ? `${Number(cents.toFixed(2))}¢` : `$${(cents / 100).toFixed(2)}`;
 
@@ -34,7 +36,7 @@ function Command({ text }: { text: string }) {
 }
 
 function Connect({ id, ready }: { id: string; ready: boolean }) {
-  if (!/^vps_[A-Za-z0-9_-]{16}$/.test(id)) return <p role="alert">Invalid server ID.</p>;
+  if (!validServerId.test(id)) return <p role="alert">Invalid server ID.</p>;
   return <>
     <h3>{ready ? "Connect to your server" : "Pair your computer"}</h3>
     <p className={styles.muted}>{ready ? "Run this on the computer you paired, using the approved network." : "Run this in your terminal. Canter opens a browser tab to confirm this computer. Your private key stays on this device."}</p>
@@ -77,15 +79,17 @@ function Pair({ vm, base, onPaired }: { vm: VPS; base: string; onPaired: (vm: VP
   </form>;
 }
 
-export function VPSReview({ id, workspaceId, pairing = false }: { id: string; workspaceId: string; pairing?: boolean }) {
+export function VPSReview({ id, workspaceId, pairing = false, inline }: { id: string; workspaceId: string; pairing?: boolean; inline?: InlineReview }) {
   const [vm, setVM] = useState<VPS | null>(null);
   const [error, setError] = useState("");
   const [actionError, setActionError] = useState("");
   const [pending, setPending] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const inChat = !!inline;
   const base = `/workspaces/${encodeURIComponent(workspaceId)}/vps/${encodeURIComponent(id)}`;
   useEffect(() => {
+    if (inline?.detailsOpen) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     async function refresh() {
@@ -93,7 +97,7 @@ export function VPSReview({ id, workspaceId, pairing = false }: { id: string; wo
         const next = await canterFetch<VPS>(base, { signal: controller.signal });
         if (controller.signal.aborted) return;
         setVM(next); setError("");
-        if (next.phase === "deleted") return;
+        if (next.phase === "deleted" || (inChat && !next.deleteRequested && ["ready", "failed"].includes(next.phase))) return;
       } catch (cause) {
         if (controller.signal.aborted) return;
         setError(cause instanceof Error ? cause.message : "Could not refresh your server.");
@@ -102,17 +106,41 @@ export function VPSReview({ id, workspaceId, pairing = false }: { id: string; wo
     }
     void refresh();
     return () => { controller.abort(); clearTimeout(timer); };
-  }, [base, attempt]);
+  }, [base, attempt, inline?.detailsOpen, inChat]);
 
   async function act(action: "approve" | "delete") {
     if (!vm || pending) return;
     setPending(true); setActionError("");
     try {
-      await canterFetch(base + "/" + action, { method: "POST", body: JSON.stringify(action === "approve" ? { digest: vm.digest } : {}) });
+      const updated = await canterFetch<VPS>(base + "/" + action, { method: "POST", body: JSON.stringify(action === "approve" ? { digest: vm.digest } : {}) });
+      if (action === "approve") setVM(updated);
       setConfirmDelete(false);
       setAttempt(value => value + 1);
     } catch (cause) { setActionError(cause instanceof Error ? cause.message : "Could not update your server."); }
     finally { setPending(false); }
+  }
+  if (inline) {
+    const target = vm?.name ?? "VPS";
+    const issue = actionError || error || vm?.failure;
+    if (!vm) return <ReviewPrompt inline={inline} icon="cloudServer" target={target} error={issue}>
+      {!issue && <p role="status">Loading server…</p>}
+    </ReviewPrompt>;
+    if (vm.needsDevice) return <ReviewPrompt inline={inline} icon="cloudServer" title="Pair your computer" target={target} error={issue}>
+      <p>Run this in your terminal to review the price and access.</p>
+      {validServerId.test(vm.id) ? <Command text={`canter vps connect ${vm.id}`} /> : <p role="alert">Invalid server ID.</p>}
+    </ReviewPrompt>;
+    const draft = vm.phase === "drafted" && !vm.deleteRequested;
+    const status = vm.deleteRequested && vm.phase !== "deleted" ? "Deletion requested" : phaseLabel[vm.phase] ?? vm.phase;
+    return <ReviewPrompt inline={inline} icon={vm.phase === "ready" ? "check" : "cloudServer"} target={target}
+      status={draft ? undefined : status} error={issue} pending={pending}
+      action={draft && vm.digest && !error ? { label: "Approve and create VPS", pendingLabel: "Creating…", run: () => act("approve") } : undefined}>
+      {draft && <>
+        <p>Create a {vm.vcpus} vCPU {vm.os} server with {vm.memoryMiB / 1024} GiB RAM and {vm.diskGiB} GiB disk.</p>
+        <small>{vm.cliAccess ? "Paired computer" : `SSH as ${vm.username}`} · {vm.sshCidr}</small>
+        <small><strong>{cost(vm.estimatedCents ?? vm.monthlyCents)} {vm.forSeconds ? `estimated for ${duration(vm.forSeconds)}` : "per 720 hours"}</strong>
+          {vm.forSeconds ? " from approval, including setup. The server and local data are permanently deleted at expiry." : ". Billing continues while stopped until deletion is verified."}</small>
+      </>}
+    </ReviewPrompt>;
   }
   return <section className={styles.card} aria-label="VPS review">
     {actionError ? <p role="alert" className={styles.error}>{actionError}</p> : null}
