@@ -6,7 +6,8 @@ import { WrenWorkOverview } from "./wren-work-overview";
 import { wrenSurfacePlacement } from "@/lib/wren-surface-placement";
 import { WrenWorkNavigation } from "./wren-work-navigation";
 
-import { completeOnboarding, openWrenOnboarding } from "@/lib/onboarding";
+import { completeOnboarding, freeSandboxDetails, freeSandboxPrompt, openWrenOnboarding, type FreeSandboxOffer } from "@/lib/onboarding";
+import { useWrenResource } from "@/lib/wren-work";
 import { operatorDraftKey, operatorReplyDraftKey, serializeOperatorReplyAnchor, parseOperatorReplyAnchor, isReplyTargetForAnchor } from "@/lib/operator-draft-storage";
 import {CanterSelect} from "./canter-select";
 
@@ -366,6 +367,8 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
   const running = activeRun(detail?.run);
   const ownRun = detail?.conversation.id === id ? detail?.ownRun : null;
   const canStop = activeRun(ownRun) && data?.workspace.role !== "viewer";
+  const hasWaitingCommand = (run: OperatorRun | null | undefined) => !!run && eventsByRun?.get(run.id)?.findLast(event => event.kind === "tool")?.data.waitingForSandbox === true;
+  const waitingForSandbox = canStop && hasWaitingCommand(ownRun);
  const lastMessageID=detail?.messages.at(-1)?.id;
  const runStatus=detail?.run?.status;
  useEffect(()=>{onConversationUpdate?.();},[onConversationUpdate,lastMessageID,runStatus]);
@@ -884,6 +887,18 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
   const introPending = !welcomeText || (!!welcomeGitHub?.connection.connected && !welcomeReady);
   const hasMessages = !!detail?.messages.length;
   const showConversationWelcome = welcomeStage === "done" && !wren && !id && !hasMessages && !submittedPrompt;
+  const starterScope = (onboarding || showConversationWelcome) && !wrenWorkspace && !id && data?.agent.available && data.workspace.role === "owner";
+  const offer = useWrenResource<FreeSandboxOffer>(starterScope && workspace ? `/workspaces/${encodeURIComponent(workspace)}/sandboxes/free-offer` : "").data;
+  const starter = offer?.available && !draft && !attachedContext && !attachmentDraft.items.length && !sending ? (
+    <button type="button" className={styles.freeStarter} onClick={() => {
+      editDraft(freeSandboxPrompt);
+      requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }));
+    }}>
+      <WorkspaceIcon name="sandboxTerminal" width="20" height="20"/>
+      <span>Start a free Linux sandbox<small>{freeSandboxDetails(offer)}</small></span>
+      <WorkspaceIcon name="right" width="15" height="15"/>
+    </button>
+  ) : null;
   const repositorySettings = (at?: number) => githubSettingsHref(id, tabDraft, at);
   const github = <GitHubPickerButton attached={attachedContext?.kind === "repository"} onOpen={() => setRepositoryPicker({})} />;
   function focusPanel() {
@@ -944,6 +959,7 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
         <section hidden={wrenWorkspace && workOpen} className={styles.conversation} aria-label={room ? `${room.name} shared conversation` : wren ? `Conversation with ${wren.name}` : "Canter conversation"} data-scrolled={hasEarlierMessages}>
           <div className={styles.conversationWelcome} data-visible={showConversationWelcome} aria-hidden={!showConversationWelcome} inert={!showConversationWelcome}>
             <div className={styles.startBrand}><span className="wordmark">canter</span></div>
+            {showConversationWelcome && starter}
           </div>
           <div className={styles.transcript} data-session={id && !wrenWorkspace && !onboarding ? true : undefined} ref={transcript} tabIndex={0} role="region" aria-label="Conversation messages" onWheel={event => { if (event.deltaY < 0) followScroll.current = false; }} onTouchMove={() => { followScroll.current = false; }} onKeyDown={event => { if (["ArrowUp", "PageUp", "Home"].includes(event.key)) followScroll.current = false; }} onScroll={() => { const element = transcript.current; if (element) { const gap = element.scrollHeight - element.scrollTop - element.clientHeight; setShowScroll(!followScroll.current && gap >= 80); setHasEarlierMessages(element.scrollTop > 1); if (gap <= 4) followScroll.current = true; } }}>
             <div ref={transcriptContent}>
@@ -955,6 +971,7 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
               <div className={styles.onboardingIdentity}><span className={`wordmark ${styles.onboardingWordmark}`}>canter</span>{introPending ? <span className={styles.onboardingThinking} role="status">Thinking</span> : null}</div>
               {welcomeText ? <div className={styles.onboardingGreeting}><ResponseText text={welcomeText} /></div> : null}
               <div className={styles.onboardingChoices}>
+                {onboarding && starter}
                 {wrensAvailable ? <>
                   <button type="button" className={`${styles.onboardingConnect} ${styles.onboardingCreate}`} disabled={creatingFirstWren||!onboarding} onClick={()=>void createFirstWren()}>{creatingFirstWren?"Opening Wrens…":"Create a Wren"}<WorkspaceIcon name="right" width="16" height="16"/></button>
                   <p>An AI teammate with its own purpose. Work together privately or bring people and Wrens into shared conversations.</p>
@@ -980,13 +997,14 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
               latest={message.runId === latestRun}
               openView={showPanel && selected ? surfaceKey(selected) : undefined}
               running={running && message.runId === detail.run?.id}
+              queuedBehindSandbox={waitingForSandbox && message.runId !== ownRun?.id && detail.activeRuns?.some(run => run.id === message.runId && run.status === "queued")}
               onSelect={openTranscriptSurface}
               conversations={data?.conversations ?? []}
               inline={githubRun === message.runId ? github : null}
             />)}
             {submittedPrompt && !hasMessages ? <section className={styles.turn}><article className={styles.message} data-role="user" data-arriving="true"><div className={styles.messageText}>{submittedPrompt}</div><OperatorMessageContext surface={submittedSurface} conversations={data?.conversations ?? []} /></article><div className={styles.activityLine} role="status"><MorphLabel text="Thinking" shimmer /></div></section> : null}
             {!room && detail?.run?.status === "failed" ? <p className={styles.error} role="alert">{detail.run.failure || "The response failed."} You can continue below.</p> : null}
-            {!room && detail?.run?.status === "cancelled" ? <p className={styles.note}>Stopped. Completed operations remain saved.</p> : null}
+            {!room && detail?.run?.status === "cancelled" ? <p role="status" className={styles.note}>{hasWaitingCommand(detail.run) ? "Queued command cancelled." : "Stopped. Completed operations remain saved."}</p> : null}
             </div>
           </div>
           <div className={styles.composerArea} ref={composerArea}>
@@ -1004,7 +1022,7 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
             {dashboardRequestError?<p className={styles.draftHint} role="status">{dashboardRequestError} <button type="button" onClick={()=>setDashboardRequestError("")}>Dismiss</button></p>:null}
             {replyChecking||replyNotice?<p className={styles.draftHint} role="status">{replyNotice||"Checking reply…"}{currentReplyState?.status==="error"?<button type="button" onClick={()=>setReplyAttempt(value=>value+1)}>Retry reply</button>:null}{replyChecking&&!replyTo?<button type="button" onClick={()=>setReplyTo(null,"Reply removed. Your draft is unchanged.")}>Remove reply</button>:null}</p>:null}
             <SessionDots />
-            <OperatorComposer repositorySettings={repositorySettings} dictationScope={storageKey??undefined} apps={!!id} wrens={room?.wrens ?? (wren ? [wren] : [])} sharedConversation={!!room} wrenApps={wrenWorkspace} conversationId={id} replying={!!replyTo} managedModel={managedModel} recipient={room ? `${room.kind==="channel"?"#":""}${room.name}` : wren?.name} attachments={attachmentDraft.items} onAttachments={attachmentDraft.update} sending={sending} context={messageContext} contextReply={githubReply} onClearContext={() => setAttachedContext(null)} draft={draft} onChange={editDraft} onSend={() => void send()} onStop={() => void stop()} stopping={stopping} running={canStop} stopLabel={room ? ownRun?.status === "queued" ? "Cancel my queued request" : "Stop my request" : "Stop response"} disabled={archived || personaUnavailable || replyChecking || data?.workspace.role === "viewer" || sending || (!data?.agent.available && !(peopleOnly)) || !attachmentDraft.loaded} inputRef={composer} model={selectedModel} onModelChange={selectModel} modelOptions={modelPreferences} onModelOptionsChange={selectModelOptions} onSelect={surface => surface.kind === "github" ? openSurface(surface) : setAttachedContext(surface)} />
+            <OperatorComposer repositorySettings={repositorySettings} dictationScope={storageKey??undefined} apps={!!id} wrens={room?.wrens ?? (wren ? [wren] : [])} sharedConversation={!!room} wrenApps={wrenWorkspace} conversationId={id} replying={!!replyTo} managedModel={managedModel} recipient={room ? `${room.kind==="channel"?"#":""}${room.name}` : wren?.name} attachments={attachmentDraft.items} onAttachments={attachmentDraft.update} sending={sending} context={messageContext} contextReply={githubReply} onClearContext={() => setAttachedContext(null)} draft={draft} onChange={editDraft} onSend={() => void send()} onStop={() => void stop()} stopping={stopping} running={canStop} stopLabel={waitingForSandbox ? "Cancel queued command" : room ? ownRun?.status === "queued" ? "Cancel my queued request" : "Stop my request" : "Stop response"} disabled={archived || personaUnavailable || replyChecking || data?.workspace.role === "viewer" || sending || (!data?.agent.available && !(peopleOnly)) || !attachmentDraft.loaded} inputRef={composer} model={selectedModel} onModelChange={selectModel} modelOptions={modelPreferences} onModelOptionsChange={selectModelOptions} onSelect={surface => surface.kind === "github" ? openSurface(surface) : setAttachedContext(surface)} />
             </div>
 
           </div>

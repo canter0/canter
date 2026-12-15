@@ -61,7 +61,7 @@ function requestItems(sandbox: Sandbox): { action: SandboxRequestAction; label: 
   if (["deleting", "deleted"].includes(sandbox.phase)) return [];
   const ready = sandbox.phase === "ready", asleep = sandbox.phase === "asleep", saveFailed = sandbox.phase === "save_failed";
   return [
-    ...(ready ? [{ action: "command" as const, label: "Ask to run a command" }] : []),
+    ...(["ready", "queued", "provisioning", "waking"].includes(sandbox.phase) ? [{ action: "command" as const, label: ready ? "Ask to run a command" : "Queue a command" }] : []),
     ...(ready || saveFailed ? [{ action: "sleep" as const, label: saveFailed ? "Request retry sleep" : "Request sleep" }] : []),
     ...(asleep || saveFailed ? [{ action: "wake" as const, label: asleep ? "Request wake" : "Request resume" }] : []),
     { action: "save", label: "Request a save" },

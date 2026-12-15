@@ -2,6 +2,7 @@ package controlplane
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -143,8 +144,8 @@ func (o *OperatorRuntime) tools() []mcpTool {
 		mcpTool{Name: "canter_prepare_vps", Description: "Open a VPS request for CLI device pairing, then price and expiry review. No VM is created until the human approves in the UI. Use forSeconds=3600 for one hour, or 0 only when no automatic expiry is wanted. Never ask for keys or upstream providers. Actual dimensions and price after pairing supersede estimates.", InputSchema: object(map[string]any{"name": str, "vcpus": map[string]any{"type": "integer", "minimum": 1, "maximum": 32}, "memoryMiB": map[string]any{"type": "integer", "minimum": 512, "maximum": 131072}, "diskGiB": map[string]any{"type": "integer", "minimum": 10, "maximum": 2048}, "forSeconds": map[string]any{"type": "integer", "minimum": 0, "maximum": 604800}}, "name", "vcpus", "memoryMiB", "diskGiB", "forSeconds")},
 		mcpTool{Name: "canter_list_vps", Description: "List this workspace's Canter VPS proposals and servers, including current phase and expiry.", InputSchema: object(map[string]any{})},
 		mcpTool{Name: "canter_inspect_vps", Description: "Read and open a Canter VPS review/access view. Ready means boot and SSH configuration were verified; deletion is complete only in deleted phase. A human can approve or delete from this view.", InputSchema: object(map[string]any{"id": str}, "id")},
-		mcpTool{Name: "canter_list_products", Description: "List this organization's product catalog: which products are enabled and which can be turned on.", InputSchema: object(map[string]any{})},
-		mcpTool{Name: "canter_enable_product", Description: "Enable an organization product only when the user asks for that capability. After enabling, tell the user it now appears in the sidebar.", InputSchema: object(map[string]any{"product": str}, "product")},
+		mcpTool{Name: "canter_list_products", Description: "Read workspace identity, personal scope and enabled products. In the owner's private personal chat, accountId identifies the person and workspaceId identifies their workspace. Never substitute one ID for the other.", InputSchema: object(map[string]any{})},
+		mcpTool{Name: "canter_enable_product", Description: "Enable a product the user asked to use. Continue the requested work after enabling it. Do not stop at sidebar instructions.", InputSchema: object(map[string]any{"product": str}, "product")},
 	)
 	computeMachine := object(map[string]any{"name": str, "vcpus": map[string]any{"type": "integer", "minimum": 1, "maximum": 256}, "memoryMiB": map[string]any{"type": "integer", "minimum": 1, "maximum": 1048576}}, "name", "vcpus", "memoryMiB")
 	out = append(out, mcpTool{
@@ -170,7 +171,25 @@ func (o *OperatorRuntime) localTool(ctx context.Context, r OperatorRun, c Conver
 	if _, ok := sandboxToolByName(name); ok {
 		role, roleErr := workspaceRole(ctx, s.pool, c.WorkspaceID, c.AccountID, false)
 		write := roleErr == nil && (role == "owner" || role == "operator")
-		value, err := o.Server.callSandboxTool(ctx, c.WorkspaceID, c.AccountID, p.Actor, write, name, raw)
+		if name == "canter_sandbox_create" {
+			var input SandboxCreateInput
+			if err := json.Unmarshal(raw, &input); err != nil {
+				return nil, true, err
+			}
+			input.EnableIfNeeded = false
+			if input.Size == "free-1x1" && role == "owner" {
+				private, err := s.privateOperatorRequest(ctx, r, c)
+				if err != nil {
+					return nil, true, err
+				}
+				input.EnableIfNeeded = private
+			}
+			if input.EnableIfNeeded && input.IdempotencyKey == "" && r.ID != "" {
+				input.IdempotencyKey = fmt.Sprintf("chat-%x", sha256.Sum256([]byte(r.ID+"\x00"+input.Name)))
+			}
+			raw, _ = json.Marshal(input)
+		}
+		value, err := o.Server.callSandboxToolAs(ctx, c.WorkspaceID, c.AccountID, p, write, name, raw, &r.wait)
 		if err == nil {
 			if surface, ok := sandboxResultSurface(name, value, c.WorkspaceID); ok {
 				_ = o.surface(ctx, r, surface)
@@ -181,7 +200,24 @@ func (o *OperatorRuntime) localTool(ctx context.Context, r OperatorRun, c Conver
 	switch name {
 	case "canter_list_products":
 		products, err := s.WorkspaceProducts(ctx, c.WorkspaceID)
-		return map[string]any{"products": products}, true, err
+		if err != nil {
+			return nil, true, err
+		}
+		personal, err := ownsPersonalWorkspace(ctx, s.pool, c.WorkspaceID, c.AccountID)
+		if err != nil {
+			return nil, true, err
+		}
+		view := map[string]any{"products": products, "personal": personal, "workspaceId": c.WorkspaceID}
+		if personal {
+			private, err := s.privateOperatorRequest(ctx, r, c)
+			if err != nil {
+				return nil, true, err
+			}
+			if private {
+				view["accountId"] = c.AccountID
+			}
+		}
+		return view, true, nil
 	case "canter_enable_product":
 		var input struct {
 			Product string `json:"product"`

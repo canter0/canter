@@ -164,7 +164,7 @@ export function followJob(baseURL: string, jobId: string, onUpdate: FollowUpdate
                 else if (line.startsWith("data: ")) data += line.slice(6);
               }
               if (!data) continue;
-              let payload: { dataBase64?: string; nextOffset?: number; logTruncated?: boolean; status?: string; exitCode?: number };
+              let payload: { dataBase64?: string; nextOffset?: number; logTruncated?: boolean; status?: string; exitCode?: number; error?: string };
               try { payload = JSON.parse(data); } catch { throw new SandboxProtocolError("Invalid log stream data."); }
               if (event === "output" && typeof payload.dataBase64 === "string") {
                 const bytes = sandboxLogBytes(payload.dataBase64);
@@ -183,9 +183,9 @@ export function followJob(baseURL: string, jobId: string, onUpdate: FollowUpdate
                 keepalive = true;
                 lastStatus = payload.status;
                 truncated ||= Boolean(payload.logTruncated);
-                if (payload.status !== "starting" && payload.status !== "running") {
+                if (payload.status !== "queued" && payload.status !== "starting" && payload.status !== "running") {
                   append(inner.decode());
-                  emit({ status: payload.status, exitCode: payload.exitCode });
+                  emit({ status: payload.status, exitCode: payload.exitCode, error: payload.error });
                   stop();
                   return;
                 }

@@ -276,7 +276,7 @@ func (h *HTTPServer) callMCPTool(r *http.Request, p Principal, name string, raw 
 		if p.Account != nil {
 			account = p.Account.ID
 		}
-		return h.callSandboxTool(r.Context(), workspace, account, p.Actor, write, name, raw)
+		return h.callSandboxToolAs(r.Context(), workspace, account, p, write, name, raw, nil)
 	}
 	switch name {
 	case "canter_inspect_task":

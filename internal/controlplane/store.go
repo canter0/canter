@@ -196,6 +196,7 @@ var migrationPlan = [...]schemaMigration{
 	{"105_account_profiles", "apply 105_account_profiles", claimFirst},
 	{"106_sandbox_boot_retry", "apply 106_sandbox_boot_retry", claimFirst},
 	{"107_sandbox_unlimited_hours", "apply 107_sandbox_unlimited_hours", claimFirst},
+	{"108_sandbox_command_queue", "apply 108_sandbox_command_queue", claimFirst},
 }
 
 func (s *Store) Migrate(ctx context.Context) error {

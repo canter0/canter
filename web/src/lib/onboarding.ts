@@ -10,3 +10,17 @@ export async function openWrenOnboarding(request: OnboardingWrite, navigate: (de
   await completeOnboarding(request);
   navigate("/app/wrens/new");
 }
+
+export type FreeSandboxOffer = {
+  available: boolean;
+  freeUsage: { limitSeconds: number; usedSeconds: number; unlimited?: boolean };
+  idleSeconds: number;
+};
+
+export const freeSandboxPrompt = "Start a free Linux sandbox in my personal workspace.";
+
+export function freeSandboxDetails({ freeUsage, idleSeconds }: FreeSandboxOffer) {
+  const allowance = freeUsage.unlimited ? "Unlimited hours" : `${freeUsage.limitSeconds / 3600} hours/month`;
+  const idle = idleSeconds % 60 === 0 ? `${idleSeconds / 60} min` : `${idleSeconds}s`;
+  return `1 vCPU · 1 GiB RAM · ${allowance} · Sleeps after ${idle} idle`;
+}

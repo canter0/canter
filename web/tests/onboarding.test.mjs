@@ -32,3 +32,11 @@ test('failed welcome completion retains onboarding instead of pretending the cho
   await assert.rejects(openWrenOnboarding(async()=>{throw new Error('service unavailable');},destination=>destinations.push(destination)),/service unavailable/);
   assert.deepEqual(destinations,[]);
 });
+
+test('free sandbox draft uses the actual allowance including unlimited workspaces', async () => {
+  const {freeSandboxPrompt, freeSandboxDetails} = await import('../src/lib/onboarding.ts');
+  assert.equal(freeSandboxPrompt, 'Start a free Linux sandbox in my personal workspace.');
+  const offer = {available: true, freeUsage: {usedSeconds: 0, limitSeconds: 36 * 3600}, idleSeconds: 900};
+  assert.match(freeSandboxDetails(offer), /36 hours\/month · Sleeps after 15 min idle/);
+  assert.match(freeSandboxDetails({...offer, freeUsage: {unlimited: true, limitSeconds: 0, usedSeconds: 45}}), /Unlimited hours/);
+});

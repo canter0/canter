@@ -88,6 +88,7 @@ function SandboxWorkbenchInner({ accountId, role, workspaceName, workspaceId, id
   const [dialog, setDialog] = useState<{ source: DashboardRequestSource; prompt: string } | null>(null);
 
   const ready = sandbox?.phase === "ready";
+  const starting = !!sandbox && (["queued", "provisioning", "waking"].includes(sandbox.phase) || (ready && ["pending", "running"].includes(sandbox.setup?.status ?? "")));
   const saveFailed = sandbox?.phase === "save_failed";
   const readable = ready || saveFailed;
   const asleep = sandbox?.phase === "asleep";
@@ -215,7 +216,7 @@ function SandboxWorkbenchInner({ accountId, role, workspaceName, workspaceId, id
     if (ready || saveFailed) menuItems.push({ action: "sleep", label: saveFailed ? "Request retry sleep" : "Request sleep" });
     if (asleep || saveFailed) menuItems.push({ action: "wake", label: asleep ? "Request wake" : "Request resume" });
     if (!["deleting", "deleted"].includes(sandbox.phase)) {
-      menuItems.push({ action: "command", label: "Ask to run a command" });
+      menuItems.push({ action: "command", label: starting ? "Queue a command" : "Ask to run a command" });
       menuItems.push({ action: "settings", label: "Request settings change" });
       menuItems.push({ action: "save", label: "Request a save" });
       if (ready) menuItems.push({ action: "preview", label: "Request a preview" });
@@ -325,7 +326,7 @@ function SandboxWorkbenchInner({ accountId, role, workspaceName, workspaceId, id
           <span className={styles.status} data-phase={job.status === "completed" ? "succeeded" : job.status}>{job.status}{job.exitCode != null ? ` · exit ${job.exitCode}` : ""}</span>
           {job.error ? <span role="alert" className={styles.error}>{job.error}</span> : null}
           {job.truncated ? <span className={styles.status}> log truncated</span> : null}
-          <pre className={consoleStyles.pre} style={{ marginTop: 6 }}>{job.text || (["starting", "running"].includes(job.status) ? "(waiting for output…)" : "(no output)")}</pre>
+          <pre className={consoleStyles.pre} style={{ marginTop: 6 }}>{job.text || (["queued", "starting", "running"].includes(job.status) ? "(waiting for output…)" : "(no output)")}</pre>
         </div> : null}
       </section></details> : null}</TabsPanel> : null}
 
@@ -337,6 +338,7 @@ function SandboxWorkbenchInner({ accountId, role, workspaceName, workspaceId, id
       {desktop ? <TabsPanel value="desktop"><SandboxDesktop key={`${sandbox.id}:${sandbox.generation}`} base={base} sandbox={sandbox} accountId={accountId} writer={false} /></TabsPanel> : null}
       </Tabs> : null}
 
+      {starting && writable ? <p role="status" className={styles.loading}>You can send commands in chat now. They’ll run when this sandbox is ready.</p> : null}
       {sandbox.notice ? <p role="status" className={styles.loading}>{sandbox.notice}</p> : null}
     </>}
     {dialog && !onRequest ? <DashboardRequestDialog source={dialog.source} prompt={dialog.prompt} surface={sandbox ? { kind: "sandbox", id: sandbox.id } : undefined} onClose={() => setDialog(null)} /> : null}

@@ -24,9 +24,9 @@ export function OperatorMessageContext({ surface, conversations }: { surface?: O
   const content = <><WorkspaceIcon name={surface.kind === "conversation" ? "message" : surface.kind === "repository" || surface.kind === "github" ? "folder" : surface.kind === "apps" || surface.kind === "app" ? "apps" : "file"} width="13" height="13" /><span>Context</span><strong title={title}>{title}</strong></>;
   return surface.kind === "conversation" && surface.id ? <Link className={styles.messageContext} href={`/app/conversations/${encodeURIComponent(surface.id)}`} aria-label={`Open referenced conversation: ${title}`}>{content}</Link> : <span className={styles.messageContext} aria-label={`Context: ${title}`}>{content}</span>;
 }
-export function OperatorTurn({ message, answer, events, running, onSelect, conversations, inline, hidePrompt, userOnly, speaker, resultEvents, reviewWorkspace, latest, openView }: {
+export function OperatorTurn({ message, answer, events, running, queuedBehindSandbox, onSelect, conversations, inline, hidePrompt, userOnly, speaker, resultEvents, reviewWorkspace, latest, openView }: {
   resultEvents?: OperatorEvent[]; hidePrompt?: boolean; userOnly?: boolean; speaker?: ReactNode;
-  message: OperatorMessage; answer?: OperatorMessage; events: OperatorEvent[]; running: boolean;
+  message: OperatorMessage; answer?: OperatorMessage; events: OperatorEvent[]; running: boolean; queuedBehindSandbox?: boolean;
   onSelect: (surface: OperatorSurface) => void; conversations: Conversation[]; inline?: ReactNode;
   reviewWorkspace?: string; latest?: boolean; openView?: string;
 }) {
@@ -37,7 +37,7 @@ export function OperatorTurn({ message, answer, events, running, onSelect, conve
   const webSources = useMemo(() => operatorWebSources(events), [events]);
   const hasAnswer = !!answer?.content;
   const activity = useMemo(() => operatorActivity(events, running, hasAnswer), [events, running, hasAnswer]);
-  const label = useActivityLabel(activity.label, running);
+  const label = useActivityLabel(queuedBehindSandbox ? "Queued after the current command" : activity.label, running);
   const reviews = reviewWorkspace ? turnReviews(events) : [];
   const results = new Map<string, OperatorSurface>();
   for (const { kind, data } of events) {
@@ -49,7 +49,7 @@ export function OperatorTurn({ message, answer, events, running, onSelect, conve
     {!hidePrompt ? <article className={styles.message} data-role="user">{message.senderName ? <span className={styles.messageSender}>{message.senderName}</span> : null}<div className={styles.messageText}>{message.content}</div><OperatorMessageContext surface={message.surface} conversations={conversations} />{message.attachments?.length ? <OperatorAttachments items={message.attachments} /> : null}</article> : null}
     {!userOnly ? <div className={styles.agentTurn}>
       {speaker}
-      <div className={styles.operations} data-visible={running || activity.count > 0} aria-hidden={!running && !activity.count}>
+      <div className={styles.operations} data-visible={running || !!queuedBehindSandbox || activity.count > 0} aria-hidden={!running && !queuedBehindSandbox && !activity.count}>
         <div className={styles.activityLine} role="status" aria-live="polite">
           <button type="button" className={styles.workToggle} disabled={!activity.count} aria-expanded={activity.count ? expanded : undefined} aria-label={activity.count ? `${label}. ${expanded ? "Hide" : "Show"} action details` : undefined} onClick={() => setLog(value => value === "open" ? "closed" : "open")}>
             <MorphLabel text={label} shimmer={running} />
@@ -59,7 +59,7 @@ export function OperatorTurn({ message, answer, events, running, onSelect, conve
         <div className={styles.workLogReveal} data-open={expanded} aria-hidden={!expanded} inert={!expanded}><div className={styles.workLogClip}><div className={styles.workLog}>
           {log !== "unopened" && timeline.work.map(event => event.kind === "text" ? <ResponseText key={event.sequence} text={event.data.content} /> : <div key={String(event.data.callId)} className={styles.toolRow}>
             <span className={styles.toolIcon}>{event.data.status === "completed" ? <WorkspaceIcon name="check" width="12" height="12" /> : event.data.status === "failed" ? "!" : event.data.status === "running" && running ? <WorkspaceIcon name="activity" width="12" height="12" /> : "–"}</span>
-            <span title={typeof event.data.name === "string" ? event.data.name : undefined}>{event.data.status === "handed_over" ? "Control handed over" : operatorToolLabel(event.data.name)}{event.data.status === "failed" ? <small> · Failed</small> : null}</span>
+            <span title={typeof event.data.name === "string" ? event.data.name : undefined}>{event.data.waitingForSandbox === true ? "Command queued during startup" : event.data.status === "handed_over" ? "Control handed over" : operatorToolLabel(event.data.name)}{event.data.status === "failed" ? <small> · Failed</small> : null}</span>
           </div>)}
         </div></div></div>
       </div>
