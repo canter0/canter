@@ -81,6 +81,8 @@ func (c SandboxConfig) idleSleep() time.Duration {
 }
 
 type SandboxCreateInput struct {
+	// Opt in only on an explicit first use of a free personal sandbox.
+	EnableIfNeeded     bool                `json:"enableIfNeeded,omitempty"`
 	Name               string              `json:"name"`
 	Size               string              `json:"size"`
 	Labels             map[string]string   `json:"labels,omitempty"`
@@ -464,7 +466,19 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 		return Sandbox{}, err
 	}
 	if !enabled {
-		return Sandbox{}, fmt.Errorf("%w: Enable Sandboxes first", ErrConflict)
+		if !input.EnableIfNeeded || !size.Free || account == "" {
+			return Sandbox{}, fmt.Errorf("%w: Enable Sandboxes first", ErrConflict)
+		}
+		personal, e := ownsPersonalWorkspace(ctx, tx, workspace, account)
+		if e != nil {
+			return Sandbox{}, e
+		}
+		if !personal {
+			return Sandbox{}, fmt.Errorf("%w: Enable Sandboxes in this organization first", ErrConflict)
+		}
+		if e = h.service.Store.requireWorkspaceProductForUseTx(ctx, tx, workspace, "sandboxes", account, actor); e != nil {
+			return Sandbox{}, e
+		}
 	}
 	environment, err := normalizeSandboxEnvironment(input.Environment, input.SnapshotID != "" || input.TemplateID != "")
 	if err != nil {
@@ -958,6 +972,7 @@ func (d *SandboxDispatcher) Run(ctx context.Context) error {
 		return fmt.Errorf("sandbox dispatcher has no server")
 	}
 	go d.runSandboxHistory(ctx)
+	go d.runQueuedSandboxCommands(ctx)
 	// Snapshot GC loop — bounded runs, no overlap, stops with Run.
 	go func() {
 		gc := time.NewTicker(time.Minute)

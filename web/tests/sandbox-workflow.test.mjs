@@ -421,3 +421,24 @@ test("oversized partial and single-read log frames fail before accepting output"
     assert.equal(value.offset, 0);
   }
 });
+
+test("followJob keeps a queued job open through launch and reports queue failures", async () => {
+  const original = globalThis.fetch;
+  try {
+    const statuses = [];
+    globalThis.fetch = async () => sse(
+      frame("status", JSON.stringify({status: "queued"})) +
+      frame("status", JSON.stringify({status: "starting"})) +
+      frame("status", JSON.stringify({status: "running"})) +
+      frame("status", JSON.stringify({status: "completed", exitCode: 0}))
+    );
+    await new Promise(resolve => client.followJob("/w/s", "job_queued", state => {
+      statuses.push(state.status);
+      if (state.status === "completed" || state.error) resolve();
+    }));
+    assert.deepEqual(statuses, ["queued", "starting", "running", "completed"]);
+    globalThis.fetch = async () => sse(frame("status", JSON.stringify({status: "failed", error: "Startup timed out."})));
+    const failed = await new Promise(resolve => client.followJob("/w/s", "job_failed", resolve));
+    assert.equal(failed.error, "Startup timed out.");
+  } finally { globalThis.fetch = original; }
+});

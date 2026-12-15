@@ -629,3 +629,44 @@
   .repositoryBean button { min-height: 36px; }
   .repositoryBean button:last-child { width: 36px; }
 }
+
+/* The starter drafts an ordinary message in the existing composer. */
+.freeStarter {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  max-width: 100%;
+  min-height: 48px;
+  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
+  border-radius: 14px;
+  background: color-mix(in srgb, currentColor 4%, transparent);
+  color: inherit;
+  text-align: left;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.freeStarter > svg { flex: none; }
+.freeStarter > span { min-width: 0; }
+.freeStarter small { display: block; margin-top: 3px; font-size: 12px; line-height: 1.45; font-weight: 400; color: rgb(var(--ui-text-secondary)); text-wrap: balance; }
+.freeStarter:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+.freeStarter:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+.conversationWelcome .freeStarter { position: relative; margin-top: 22px; }
+@media (max-width: 480px) {
+  .freeStarter { gap: 9px; padding: 11px 12px; }
+  .conversationWelcome:has(.freeStarter) { padding-block-end: 32px; }
+}
+@media (max-height: 440px) {
+  .conversationWelcome:has(.freeStarter) { padding-block-end: 0; inset-block-start: 0; }
+  .conversationWelcome:has(.freeStarter) .startBrand { display: none; }
+  .conversationWelcome .freeStarter { margin-top: 0; }
+}
+
+@media (pointer: coarse) {
+  /* Expand the hit area without squeezing the message field on narrow screens. */
+  .stopCircle { position: relative; }
+  .primaryAction::before, .stopCircle::before { content: ""; position: absolute; inset: -5px; }
+}

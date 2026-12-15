@@ -48,6 +48,7 @@ type OperatorEvent struct {
 	CreatedAt time.Time       `json:"createdAt"`
 }
 type OperatorRun struct {
+	wait               sandboxWait
 	Speaker            *Wren                `json:"speaker,omitempty"`
 	SenderName         string               `json:"senderName,omitempty"`
 	RequesterAccountID string               `json:"-"`
@@ -590,8 +591,9 @@ func (s *Store) claimOperator(ctx context.Context) (OperatorRun, bool, error) {
 	// Different room Wrens can make progress together. Same-Wren assignments,
 	// ordered team contributions, and ordinary conversations retain their inbox
 	// order. Earlier queued rows block later claims even across dispatchers.
-	err = tx.QueryRow(ctx, `SELECT r.id,r.conversation_id,r.status,r.model,r.failure,r.checkpoint,r.steps,r.model_options,r.speaker,r.sender_name,COALESCE(r.requester_account_id,''),r.turn_id
-        FROM operator_runs r WHERE r.executor_kind='operator' AND (
+	err = tx.QueryRow(ctx, `SELECT r.id,r.conversation_id,r.status,r.model,r.failure,r.checkpoint,r.steps,r.model_options,r.speaker,r.sender_name,COALESCE(r.requester_account_id,''),r.turn_id,
+            COALESCE(r.sandbox_wait_id,''),COALESCE(r.sandbox_wait_generation,0),COALESCE(r.sandbox_wait_call,''),COALESCE(r.sandbox_wait_until,now())
+        FROM operator_runs r WHERE r.executor_kind='operator' AND `+sandboxTurnClaimable+` AND (
           (r.status='running' AND r.lease_expires_at<now()) OR
           (r.status='queued' AND NOT EXISTS(
             SELECT 1 FROM operator_runs earlier
@@ -602,7 +604,7 @@ func (s *Store) claimOperator(ctx context.Context) (OperatorRun, bool, error) {
               OR (r.turn_id<>'' AND earlier.turn_id=r.turn_id)
               OR NOT EXISTS(SELECT 1 FROM wren_rooms room WHERE room.conversation_id=r.conversation_id))
           ))
-        ) ORDER BY r.created_at,r.id FOR UPDATE OF r SKIP LOCKED LIMIT 1`).Scan(&r.ID, &r.ConversationID, &r.Status, &r.Model, &r.Failure, &raw, &r.Steps, &r.ModelOptions, &r.Speaker, &r.SenderName, &r.RequesterAccountID, &r.TurnID)
+        ) ORDER BY r.created_at,r.id FOR UPDATE OF r SKIP LOCKED LIMIT 1`).Scan(&r.ID, &r.ConversationID, &r.Status, &r.Model, &r.Failure, &raw, &r.Steps, &r.ModelOptions, &r.Speaker, &r.SenderName, &r.RequesterAccountID, &r.TurnID, &r.wait.ID, &r.wait.Generation, &r.wait.Call, &r.wait.Until)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, false, nil
 	}

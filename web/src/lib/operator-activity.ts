@@ -1,6 +1,9 @@
 import type { OperatorEvent } from "./operator-api";
 
 export const toolLabels: Record<string, string> = {
+  canter_sandbox_create: "Starting sandbox", canter_sandbox_list: "Checking sandboxes",
+  canter_sandbox_run: "Running command", canter_sandbox_start: "Starting command",
+  canter_sandbox_job: "Checking command", canter_sandbox_stop: "Stopping command",
   canter_manage_customizations:"Configuring customizations",canter_search_skills:"Searching skills.sh",canter_inspect_skill:"Inspecting skill files",canter_install_skill:"Installing skill",canter_read_skill_file:"Reading skill instructions",
   canter_list_memory: "Reading saved memory", canter_save_memory: "Saving memory", canter_ask_room_wren: "Asking a teammate",
   canter_finish_report: "Reporting the result", canter_finish_blocked: "Reporting a blocker", canter_finish_quiet: "Recording an unchanged check",
@@ -45,7 +48,8 @@ export function operatorActivity(events: OperatorEvent[], running: boolean, hasA
   const active = actions.findLast(event => event.data.status === "running");
   const lastAction = actions.at(-1);
   const lastText = events.findLast(event => event.kind === "text");
-  const label = active ? operatorToolLabel(active.data.name)
+  const label = active?.data.waitingForSandbox === true ? "Command queued · Waiting for sandbox"
+    : active ? operatorToolLabel(active.data.name)
     : hasAnswer || (lastText && (!lastAction || lastText.sequence > lastAction.sequence)) ? "Writing response"
     : "Thinking";
   return { count, failed, label };

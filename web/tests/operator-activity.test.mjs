@@ -43,3 +43,13 @@ test('writing begins after the tool and commentary is not counted as an action',
   assert.equal(operatorActivity(events, true).count, 1);
   assert.equal(operatorActivity([event(1, 'text', { content: 'Hello' })], false).count, 0);
 });
+
+test('a queued sandbox command becomes one running action after the machine starts', () => {
+  const tool = { callId: 'startup', status: 'running', name: 'canter_sandbox_run' };
+  const events = [event(1, 'tool', { ...tool, waitingForSandbox: true })];
+  assert.equal(operatorActivity(events, true).label, 'Command queued · Waiting for sandbox');
+  events.push(event(2, 'tool', tool));
+  assert.equal(operatorActivity(events, true).label, 'Running command');
+  events.push(event(3, 'tool', { ...tool, status: 'completed' }));
+  assert.deepEqual(operatorActivity(events, false), {count: 1, failed: 0, label: '1 action'});
+});

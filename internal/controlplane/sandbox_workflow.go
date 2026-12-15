@@ -125,23 +125,35 @@ func (h *HTTPServer) sandboxJobStart(ctx context.Context, v Sandbox, input Sandb
 }
 
 func (h *HTTPServer) startSandboxJob(ctx context.Context, v Sandbox, input SandboxExecInput, actor sdk.ActorRef, defaultTimeout int, requireWorkflow bool) (wrencomputer.Job, error) {
-	if err := sandboxMutationAllowed(v); err != nil {
-		return wrencomputer.Job{}, err
-	}
+	return h.launchSandboxJob(ctx, v, input, actor, defaultTimeout, requireWorkflow, "")
+}
+
+func validateSandboxCommand(input SandboxExecInput, defaultTimeout int) (int, string, error) {
 	if strings.TrimSpace(input.Command) == "" || len(input.Command) > 64000 {
-		return wrencomputer.Job{}, fmt.Errorf("%w: command is required", ErrConflict)
+		return 0, "", fmt.Errorf("%w: command is required", ErrConflict)
 	}
 	timeout := input.TimeoutSeconds
 	if timeout == 0 {
 		timeout = defaultTimeout
 	}
 	if timeout < 0 || timeout > 86400 {
-		return wrencomputer.Job{}, fmt.Errorf("%w: timeoutSeconds must be 1-86400", ErrConflict)
+		return 0, "", fmt.Errorf("%w: timeoutSeconds must be 1-86400", ErrConflict)
 	}
 	if err := validateSandboxEnv(input.Env); err != nil {
-		return wrencomputer.Job{}, err
+		return 0, "", err
 	}
 	directory, err := sandboxFilePath(input.Directory)
+	if err != nil {
+		return 0, "", err
+	}
+	return timeout, directory, nil
+}
+
+func (h *HTTPServer) launchSandboxJob(ctx context.Context, v Sandbox, input SandboxExecInput, actor sdk.ActorRef, defaultTimeout int, requireWorkflow bool, jobID string) (wrencomputer.Job, error) {
+	if err := sandboxMutationAllowed(v); err != nil {
+		return wrencomputer.Job{}, err
+	}
+	timeout, directory, err := validateSandboxCommand(input, defaultTimeout)
 	if err != nil {
 		return wrencomputer.Job{}, err
 	}
@@ -167,9 +179,11 @@ func (h *HTTPServer) startSandboxJob(ctx context.Context, v Sandbox, input Sandb
 	if !workflow && (requireWorkflow || len(env) > 0 || strings.TrimSpace(input.Directory) != "" || timeout > 600) {
 		return wrencomputer.Job{}, errSandboxWorkflowUpgrade
 	}
-	jobID, err := newID("job_")
-	if err != nil {
-		return wrencomputer.Job{}, err
+	if jobID == "" {
+		jobID, err = newID("job_")
+		if err != nil {
+			return wrencomputer.Job{}, err
+		}
 	}
 	if err := h.service.Store.recordSandboxCommand(ctx, v.ID, jobID, v.Generation, actor, workflow && h.sandboxHistoryEnabled(v.WorkspaceID)); err != nil {
 		return wrencomputer.Job{}, err
@@ -244,12 +258,12 @@ func (h *HTTPServer) sandboxWorkflows(w http.ResponseWriter, r *http.Request, v 
 		if !decodeLimit(w, r, &input, 96<<10) {
 			return
 		}
-		job, err := h.sandboxJobStart(r.Context(), v, input, p.Actor)
+		job, err := h.submitSandboxCommand(r.Context(), v, input, p, true)
 		if err != nil {
 			writeStoreError(w, err)
 			return
 		}
-		writeJSON(w, http.StatusAccepted, workflowJobView(job))
+		writeJSON(w, http.StatusAccepted, job)
 
 	// GET /sandboxes/{id}/jobs/{job} — current status view.
 	case len(parts) == 3 && parts[1] == "jobs" && r.Method == http.MethodGet:
@@ -309,10 +323,6 @@ func (h *HTTPServer) sandboxWorkflows(w http.ResponseWriter, r *http.Request, v 
 }
 
 func (h *HTTPServer) sandboxJobLogs(w http.ResponseWriter, r *http.Request, v Sandbox, jobID string) {
-	if !h.service.Store.sandboxJobKnown(r.Context(), v.ID, jobID) {
-		writeStoreError(w, ErrNotFound)
-		return
-	}
 	stream := r.URL.Query().Get("stream")
 	if stream == "" {
 		stream = "combined"
@@ -337,6 +347,18 @@ func (h *HTTPServer) sandboxJobLogs(w http.ResponseWriter, r *http.Request, v Sa
 		} else {
 			limit = n
 		}
+	}
+	if job, found, err := h.service.Store.queuedSandboxJob(r.Context(), v, jobID); err != nil || found {
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, wrencomputer.JobLogChunk{JobID: jobID, Stream: stream, Offset: offset, NextOffset: offset, Status: job.Status, EOF: true})
+		return
+	}
+	if !h.service.Store.sandboxJobKnown(r.Context(), v.ID, jobID) {
+		writeStoreError(w, ErrNotFound)
+		return
 	}
 	client, err := h.sandboxClient(r.Context(), v)
 	if err != nil {
@@ -374,10 +396,13 @@ func validateSandboxLogChunk(chunk wrencomputer.JobLogChunk, jobID, stream strin
 }
 
 func sandboxJobDone(status string) bool {
-	return status != "starting" && status != "running"
+	return status != "queued" && status != "starting" && status != "running"
 }
 
 func (h *HTTPServer) stopSandboxJob(ctx context.Context, v Sandbox, jobID string, actor sdk.ActorRef) (wrencomputer.Job, error) {
+	if job, found, err := h.service.Store.stopQueuedSandboxJob(ctx, v, jobID, actor); found || err != nil {
+		return job, err
+	}
 	// The currently-active setup job uses the narrow trusted exception; it
 	// may not be recorded in sandbox_jobs yet.
 	if sandboxSetupPending(v.Setup) && v.Setup.JobID == jobID {
@@ -471,10 +496,6 @@ func sandboxStreamWrite(w http.ResponseWriter, data []byte, flush bool) error {
 
 // sandboxJobEvents is a bounded, resumable SSE feed over recorded log bytes.
 func (h *HTTPServer) sandboxJobEvents(w http.ResponseWriter, r *http.Request, v Sandbox, _ Principal, jobID string) {
-	if !h.service.Store.sandboxJobKnown(r.Context(), v.ID, jobID) {
-		writeStoreError(w, ErrNotFound)
-		return
-	}
 	stream := r.URL.Query().Get("stream")
 	if stream == "" {
 		stream = "combined"
@@ -499,6 +520,30 @@ func (h *HTTPServer) sandboxJobEvents(w http.ResponseWriter, r *http.Request, v 
 			return
 		}
 		offset = n
+	}
+	// Before a guest exists, report only queue state. The next bounded
+	// connection reauthorizes the request and follows the same job ID.
+	if job, found, err := h.service.Store.queuedSandboxJob(r.Context(), v, jobID); err != nil || found {
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Accel-Buffering", "no")
+		defer http.NewResponseController(w).SetWriteDeadline(time.Time{})
+		data, _ := json.Marshal(workflowJobView(job))
+		if sandboxStreamWrite(w, fmt.Appendf(nil, "event: status\ndata: %s\n\n", data), true) == nil && !sandboxJobDone(job.Status) {
+			select {
+			case <-r.Context().Done():
+			case <-time.After(1500 * time.Millisecond):
+			}
+		}
+		return
+	}
+	if !h.service.Store.sandboxJobKnown(r.Context(), v.ID, jobID) {
+		writeStoreError(w, ErrNotFound)
+		return
 	}
 	authCtx, stopAuth, err := h.sandboxReadStreamContext(r, v)
 	if err != nil {
@@ -875,6 +920,14 @@ func validateSandboxFileChunk(chunk wrencomputer.FileChunk, offset, size int64, 
 
 // sandboxJobStatus reports a tracked job's current receipt.
 func (h *HTTPServer) sandboxJobStatus(w http.ResponseWriter, r *http.Request, v Sandbox, jobID string) {
+	if job, found, err := h.service.Store.queuedSandboxJob(r.Context(), v, jobID); err != nil || found {
+		if err != nil {
+			writeStoreError(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, sandboxJobView(job))
+		return
+	}
 	if !h.service.Store.sandboxJobKnown(r.Context(), v.ID, jobID) {
 		writeStoreError(w, ErrNotFound)
 		return
