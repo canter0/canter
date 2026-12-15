@@ -38,18 +38,11 @@
 .chatCard { margin:16px 0;max-width:510px;border:1px solid var(--rule);border-radius:12px;font:13px/1.5 var(--font-interface);background:rgb(var(--ui-bg-elevated));color:rgb(var(--ui-text-primary)); }
 .chatCard header { display:flex;align-items:center;gap:9px;padding:12px 16px;border-bottom:1px solid var(--rule); }
 .chatCard strong { font-weight:500; }
-.chatCard header button { margin-left:auto;color:rgb(var(--ui-text-secondary)); }
 .chatCard button,.chatCard a { display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:6px 9px;border:0;border-radius:6px;background:transparent;color:inherit;font:12px var(--font-interface);text-decoration:none;cursor:pointer; }
 .chatCard button:hover,.chatCard a:hover { background:rgb(var(--ui-tint-secondary)); }
-.chatApp { display:flex;align-items:center;gap:12px;padding:16px; }
-.chatApp>span:nth-child(2) { flex:1;min-width:0; }
-.chatApp strong,.chatApp small { display:block; }
-.chatApp small { color:rgb(var(--ui-text-secondary));font-size:12px;margin-top:3px; }
-.chatApp>a,.chatApp>button { border:1px solid var(--rule);padding-inline:12px; }
-.chatCard footer { padding:0 16px 14px;color:rgb(var(--ui-text-secondary));font-size:11px; }
 .chatCard>p { padding:0 16px; }
 .chatCard :is(button,a):focus-visible { outline:2px solid var(--focus);outline-offset:3px; }
-@media(max-width:600px) { .chatCard button,.chatCard a { min-height:40px; }.chatCard header { padding:8px 12px; }.chatApp { padding:12px; } }
+@media(max-width:600px) { .chatCard button,.chatCard a { min-height:40px; }.chatCard header { padding:8px 12px; } }
 .savedAccount { margin-block: 18px; padding-block: 14px; border-top: 1px solid var(--rule); }
 .savedAccount > strong,.savedAccount > small { display: block; }
 .savedAccount > small { margin-top: 4px; color: var(--text-secondary); }
@@ -70,7 +63,6 @@
 
 .accountsList { display:grid;gap:16px;margin-block:20px; }
 .accountsList[hidden] { display:none; }
-.sourceHeading { color:rgb(var(--ui-text-secondary));font-size:12px;margin-top:18px; }
 
 .appsPage { --wren-panel-inset:0px;max-width:760px;margin:0 auto;padding:30px 24px 48px; }
 .pageBack { display:inline-flex;align-items:center;gap:6px;margin-bottom:16px;color:var(--text-secondary);font-size:12px;text-decoration:none; }

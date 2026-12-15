@@ -12,8 +12,6 @@ import { OperatorSources } from "./operator-sources";
 import { turnTimeline } from "@/lib/operator-timeline";
 import { turnReviews } from "@/lib/operator-surface-events";
 import { isSurface, surfaceKey, surfaceLabels, type Conversation, type OperatorEvent, type OperatorMessage, type OperatorSurface } from "@/lib/operator-api";
-import { WrenAppsCard } from "./wren-apps-card";
-import { appDiscoverySnapshot } from "@/lib/wren-app-status";
 import { OperatorAttachments } from "./operator-attachments";
 import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./operator-workspace.module.css";
@@ -43,7 +41,7 @@ export function OperatorTurn({ message, answer, events, running, onSelect, conve
   const reviews = reviewWorkspace ? turnReviews(events) : [];
   const results = new Map<string, OperatorSurface>();
   for (const { kind, data } of events) {
-    if (kind === "surface" && isSurface(data) && !["github", "compute", "storage"].includes(data.kind)) results.set(surfaceKey(data), data);
+    if (kind === "surface" && isSurface(data) && !["github", "compute", "storage", "wren-extensions"].includes(data.kind)) results.set(surfaceKey(data), data);
   }
   for (const review of reviews) results.delete(surfaceKey(review));
   const surfaces = [...results.values()];
@@ -78,8 +76,7 @@ export function OperatorTurn({ message, answer, events, running, onSelect, conve
         onDetails={() => onSelect(review)}
       />)}
       {[...new Set(events.filter(event=>event.kind==="extension_review"&&typeof event.data.reviewId==="string").map(event=>String(event.data.reviewId)))].map(id=><WrenActionReview key={id} id={id}/>)}
-      {surfaces.some(surface=>surface.kind==="wren-extensions")?<WrenAppsCard discovery={appDiscoverySnapshot(events)} onOpen={(id,catalogSlug)=>onSelect({kind:"wren-extensions",id,catalogSlug})}/>:null}
-      {surfaces.some(surface=>surface.kind!=="wren-extensions") ? <div className={styles.surfaces} aria-label="Results">{surfaces.filter(surface=>surface.kind!=="wren-extensions").map(surface => <button key={surfaceKey(surface)} onClick={() => onSelect(surface)}><WorkspaceIcon name={surface.kind === "file" || surface.kind === "repository-changes" ? "file" : "panel"} width="15" height="15" />{surfaceResultName(surface, resultEvents ?? events) ?? surface.path ?? surface.system ?? surfaceLabels[surface.kind]}</button>)}</div> : null}
+      {surfaces.length ? <div className={styles.surfaces} aria-label="Results">{surfaces.map(surface => <button key={surfaceKey(surface)} onClick={() => onSelect(surface)}><WorkspaceIcon name={surface.kind === "file" || surface.kind === "repository-changes" ? "file" : "panel"} width="15" height="15" />{surfaceResultName(surface, resultEvents ?? events) ?? surface.path ?? surface.system ?? surfaceLabels[surface.kind]}</button>)}</div> : null}
     </div> : null}
   </section>;
 }
