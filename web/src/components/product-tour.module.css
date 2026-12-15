@@ -1,0 +1,184 @@
+.replay {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 10px;
+  margin: auto 4px 0;
+  padding: 10px;
+  border-radius: 10px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.replay + div { margin-top: 0; }
+.replay:hover { color: white; background: #ffffff0d; }
+@media(min-width: 1024px) {
+  [data-collapsed=true] .replay { margin-inline: auto; }
+  [data-collapsed=true] .replay span { display: none; }
+}
+
+.tour {
+  position: fixed;
+  inset: 0;
+  padding: 0;
+  margin: auto;
+  border: 0;
+  border-radius: 34px;
+  width: min(432px, calc(100vw - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 28px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  color: white;
+  background: #101010;
+  font: 14px/1.5 var(--font-interface);
+  box-shadow: 0 32px 120px #000c, 0 3px 18px #0006;
+}
+.tour::backdrop { background: rgb(0 0 0 / .62); backdrop-filter: blur(10px); }
+.sheet {
+  outline: none;
+  position: relative;
+  overflow: hidden;
+  border-radius: inherit;
+  background: radial-gradient(ellipse 75% 46% at 50% 4%, #333, transparent), linear-gradient(145deg,#191919,#101010 58%);
+}
+.sheet::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  box-shadow: inset 0 1px 1px #ffffff40, inset 0 0 0 1px #ffffff18;
+}
+.sheet button { display: inline-flex; justify-content: center; align-items: center; gap: 8px; height: 40px; color: #aaa; background: none; border: none; font: inherit; }
+.sheet button:hover { color: white; }
+.sheet button:focus-visible { outline: 2px solid white; outline-offset: 3px; }
+.sheet .close, .sheet .play { position: absolute; width: 32px; height: 32px; top: 16px; right: 16px; border-radius: 9px; color: #bbb; }
+.sheet .play { left: 16px; }
+.sheet :is(.close,.play):hover { background: #fff1; }
+.copy { min-height: 144px; padding: 14px 32px 8px; text-wrap: pretty; }
+.copy h1 { margin: 0; font-weight: 510; font-size: clamp(22px, 6vw, 27px); line-height: 1.16; letter-spacing: -.044em; }
+.copy p { margin: 12px 0 0; font-size: 15px; line-height: 1.5; color: #b5b5b5; letter-spacing: -.01em; }
+.actions { display: flex; align-items: center; justify-content: space-between; padding: 18px 30px 29px; }
+.actions button[data-advance] { padding: 0 16px; border-radius: 12px; color: #0a0a0a; background: linear-gradient(white,#e2e2e2); font-weight: 520; box-shadow: 0 2px 6px #0004; }
+.actions button[data-advance]:hover { background: white; }
+.actions button[data-advance]:active { transform: scale(.98); }
+
+.scene {
+  display: grid;
+  position: relative;
+  place-items: center;
+  isolation: isolate;
+  height: clamp(200px, 42dvh, 310px);
+  padding-top: 20px;
+  animation: appear .42s cubic-bezier(.22,1,.36,1) both;
+}
+.scene::before, .scene::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: radial-gradient(circle, #ffffff45 .65px, transparent 1px) center / 14px 14px;
+  mask-image: radial-gradient(ellipse at center, black 10%, transparent 76%);
+}
+.scene::after {
+  background: radial-gradient(ellipse, #ffffff2b, transparent 66%);
+  animation: halo 5.4s ease-in-out infinite;
+}
+.machine { position: absolute; top: 9%; width: 100%; height: 91%; overflow: visible; filter: drop-shadow(0 18px 18px #0009); }
+.middle { animation: lift 5.4s cubic-bezier(.55,0,.25,1) infinite; --distance: 30px; }
+.top { animation: lift 5.4s cubic-bezier(.55,0,.25,1) infinite; --distance: 60px; }
+.light { filter: blur(4px); animation: illuminate 5.4s ease-in-out infinite; opacity: .36; }
+.caret { animation: blink 1.4s steps(2,end) infinite; }
+.orbit { animation: orbit 8s linear infinite; }
+.pipeline { width: 100%; max-width: min(94%, 53dvh); aspect-ratio: 400/260; position: relative; }
+.pipeline > svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.signal { stroke-width: 2; stroke-linecap: round; stroke-dasharray: 12 104; filter: drop-shadow(0 0 4px white); animation: transmit 4.2s ease-in-out infinite; }
+.pipeline svg g:last-child .signal { animation-delay: .35s; }
+.node {
+  display: grid;
+  place-items: center;
+  position: absolute;
+  top: 50%;
+  left: 14%;
+  translate: -50% -50%;
+  width: 15%;
+  aspect-ratio: 1;
+  border-radius: 29%;
+  background: linear-gradient(150deg,#414141,#151515);
+  box-shadow: var(--glass-edge), 0 8px 18px #0008;
+  animation: activate 4.2s ease-in-out infinite;
+}
+.node svg { width: 46%; height: 46%; }
+.node:nth-of-type(2) { top: 23.08%; left: 50%; animation-delay: 1.45s; }
+.node:nth-of-type(3) { top: 76.92%; left: 50%; animation-delay: 1.8s; }
+.node:last-child { left: 86%; animation-delay: 2.85s; }
+.terminal { position: relative; width: 82%; border-radius: 18px; background: #151515; box-shadow: var(--glass-depth), var(--glass-edge); overflow: hidden; }
+.terminal > div { display: flex; align-items: center; gap: 5px; padding: 16px 18px; }
+.terminal span { width: 7px; height: 7px; border-radius: 50%; background: #ffffff51; }
+.terminal small { position: absolute; left: 50%; transform: translateX(-50%); color: #aaa; font-size: 12px; }
+.terminal pre { margin: 0; min-height: 132px; padding: 8px 16px 21px; font-size: min(12px, 3vw); line-height: 1.78; }
+.terminal code { display: block; font-family: ui-monospace, SFMono-Regular, monospace; animation: write 6s ease-in-out infinite both; }
+.terminal code:nth-child(2n) { color: #aaa; }
+
+.jobs { display: grid; width: 72%; gap: 31px; font-variant-numeric: tabular-nums; }
+.job > div:first-child { display: grid; grid-template-columns: 1fr auto auto; align-items: baseline; gap: 18px; }
+.job strong { font-size: 16px; font-weight: 520; letter-spacing: -.025em; }
+.job span { color: #c2c2c2; font-size: 13px; }
+.meter { margin-top: 10px; height: 7px; border-radius: 4px; background: #ffffff20; box-shadow: inset 0 1px 4px #0005; }
+.meter i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #aaa, white);
+  box-shadow: 0 0 12px #fff4;
+  transform-origin: left;
+  animation: build 5.4s ease-in-out infinite;
+}
+.job + .job i { animation-name: testJob; }
+.dial {
+  position: relative;
+  width: min(56%, 28dvh);
+  min-width: 150px;
+  aspect-ratio: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+.dial svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.elapsed {
+  transform-origin: center;
+  mask-image: conic-gradient(transparent 10%, #000 95%, transparent 96%);
+  animation: sweep 6s linear infinite;
+}
+.dial strong { font-size: clamp(32px, 5.8dvh, 48px); line-height: 1; font-weight: 480; letter-spacing: -.06em; }
+.dial small { color: #ccc; font-size: 13px; }
+@keyframes sweep { to { transform: rotate(360deg); } }
+@keyframes build { 0%, 6%, 100% { transform: scaleX(0); } 35%, 91% { transform: scaleX(1); } }
+@keyframes testJob { 0%, 36%, 100% { transform: scaleX(0); } 65%, 91% { transform: scaleX(1); } }
+@keyframes appear { from { opacity: 0; transform: translateY(12px) scale(.93); } }
+@keyframes lift { 0%, 58%, 100% { transform: translateY(0); } 74%, 82% { transform: translateY(var(--distance)); } 25% { transform: translateY(-6px); } }
+@keyframes halo { 0%, 56%, 100% { opacity: .75; transform: scale(1); } 25% { opacity: 1; transform: scale(1.18); } 80% { opacity: .2; transform: scale(.7); } }
+@keyframes illuminate { 0%, 100% { opacity: .25; } 32% { opacity: .65; } 70%, 80% { opacity: .04; } }
+@keyframes orbit { to { stroke-dashoffset: -80; } }
+@keyframes blink { 50% { opacity: .25; } }
+@keyframes transmit { 0% { stroke-dashoffset: 12; } 84%, 100% { stroke-dashoffset: -104; } }
+@keyframes activate {
+  0%, 28%, 100% { transform: scale(1); color: #ddd; }
+  12% { transform: scale(1.12); color: white; box-shadow: inset 0 0 0 1px #ffffffb0, 0 0 30px #ffffff40; }
+}
+@keyframes write { 0%, 100% { opacity: 0; clip-path: inset(0 100% 0 0); } 10%, 82% { opacity: 1; clip-path: inset(0); } 92% { opacity: 0; clip-path: inset(0); } }
+.scene[data-paused], .scene[data-paused] *, .scene[data-paused]::after { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .scene, .scene *, .scene::after { animation: none; }
+}
+@media (max-width: 430px), (max-height: 590px) {
+  .copy { padding-inline: 22px; min-height: 0; }
+  .copy p { font-size: 14px; }
+  .actions { padding: 20px 22px 23px; }
+  .actions button[data-advance] { padding-inline: 12px; }
+  .terminal { width: 90%; }
+  .terminal pre { min-height: 108px; font-size: min(11px,3.1vw); }
+}

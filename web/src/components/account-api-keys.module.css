@@ -1,8 +1,8 @@
 .overviewRow:hover { background: rgb(var(--ui-tint-secondary)); }
 .overviewValue { display: inline-flex; flex: none; align-items: center; gap: 8px; color: rgb(var(--ui-text-secondary)); font-variant-numeric: tabular-nums; }
 
-.management { display: grid; gap: 18px; min-width: 0; }
-.toolbar { --key-control-height: 32px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+.management { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
+.toolbar { --key-control-height: 36px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
 .filters { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-width: 0; }
 .toolbar .search,
 .toolbar .filters > span > button[aria-haspopup="menu"],
@@ -13,7 +13,7 @@
   padding: 0 9px;
   font-size: 12px;
   line-height: 18px;
-  border-radius: 6px;
+  border-radius: 10px;
 }
 .toolbar .filters > span > button[aria-haspopup="menu"] > svg { width: 14px; height: 14px; }
 .search { display: flex; align-items: center; gap: 7px; width: 248px; max-width: 100%; border: 1px solid rgb(var(--ui-border-primary)); background: rgb(var(--ui-tint-tertiary)); color: rgb(var(--ui-text-secondary)); }
@@ -22,7 +22,7 @@
 .search input::placeholder { color: rgb(var(--ui-text-tertiary)); }
 .search input::-webkit-search-cancel-button { display: none; }
 .search:focus-within { border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
-.tableViewport { min-width: 0; width: 100%; overflow-x: auto; border-radius: 4px; }
+.tableViewport { min-width: 0; width: 100%; overflow-x: auto; border-radius: 18px; padding: 16px 18px; background: var(--settings-surface); }
 .tableViewport:focus-visible { outline: none; box-shadow: 0 0 0 1px var(--focus); }
 .table { width: 100%; min-width: 640px; table-layout: fixed; border-collapse: collapse; text-align: left; }
 .dateCol { width: 100px; }
@@ -45,7 +45,7 @@
 .status[data-status="revoked"] .statusDot { background: rgb(var(--ui-text-tertiary)); }
 .revoke { padding: 0; border: 0; background: none; color: rgb(var(--ui-text-secondary)); font: inherit; font-size: 12px; cursor: pointer; }
 .revoke:hover { color: rgb(var(--ui-text-primary)); text-decoration: underline; text-underline-offset: 3px; }
-.emptyRow { padding: 56px 20px !important; text-align: center; font-size: 12px; color: rgb(var(--ui-text-secondary)); }
+.emptyRow { padding: 44px 20px; text-align: center; font-size: 14px; color: rgb(var(--ui-text-secondary)); }
 .emptyHint { display: block; margin-top: 6px; font-size: 12px; color: rgb(var(--ui-text-tertiary)); }
 .clearFilters { padding: 0; border: 0; background: none; color: rgb(var(--ui-text-primary)); font: inherit; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 
@@ -67,6 +67,10 @@
 .secretValue { display: block; padding: 8px 10px; border: 1px solid rgb(var(--ui-border-primary)); border-radius: 6px; background: rgb(var(--ui-tint-tertiary)); font-family: ui-monospace, monospace; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; user-select: all; }
 .copyStatus { margin: 0; min-height: 16px; font-size: 11px; line-height: 16px; color: rgb(var(--ui-text-secondary)); }
 
+@media (max-width: 600px) {
+  .filters { width: 100%; }
+  .filters .search { flex: 1; min-width: 140px; }
+}
 @media (pointer: coarse) {
   .toolbar { --key-control-height: 44px; }
   .revoke { min-height: 44px; min-width: 44px; }

@@ -1,6 +1,7 @@
 "use client";
 
 import { WorkspaceIcon } from "./workspace-icon";
+import { ReviewPrompt, type InlineReview } from "./review-prompt";
 import Link from "next/link";
 import { useEffect, useRef } from "react";
 import type { InitialDeploymentDetail, InitialDeploymentExecution } from "@/lib/canter-api";
@@ -8,6 +9,7 @@ import { deploymentSource } from "@/lib/deployment-approval";
 import styles from "./deployment-panel.module.css";
 
 type Props = {
+  inline?: InlineReview;
   deployment: InitialDeploymentDetail | null;
   execution: InitialDeploymentExecution | null;
   error: string;
@@ -21,7 +23,7 @@ type Props = {
   onApply: () => void;
 };
 
-export function DeploymentPanel({ deployment, execution, error, pending, canRetry, explanation, stale, staleAuthorized, comparisonHref, onApprove, onApply }: Props) {
+export function DeploymentPanel({ deployment, execution, error, pending, canRetry, explanation, stale, staleAuthorized, comparisonHref, onApprove, onApply, inline }: Props) {
   const details = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
     const disclosure = details.current;
@@ -37,6 +39,10 @@ export function DeploymentPanel({ deployment, execution, error, pending, canRetr
       {deployment?.replacementDeploymentId && comparisonHref ? <a href={comparisonHref} target="_blank" rel="noopener noreferrer">View source diff<WorkspaceIcon name="external" width="14" height="14" /></a> : null}
     </div>
   </div> : null;
+  if (inline && !deployment) return <ReviewPrompt inline={inline} target="Deployment" icon="apps"
+    error={stale ? "This proposal is out of date. Open Details for the current version." : error}>
+    {!error && !stale && <p role="status">Loading deployment…</p>}
+  </ReviewPrompt>;
   if (!deployment) return <div className={styles.panel}>{staleNotice ?? <p className={styles.description} role={error ? "alert" : "status"}>{error || "Loading deployment…"}</p>}</div>;
   const plan = deployment.plan;
   const host = plan.system.spec.constraints?.host;
@@ -54,6 +60,18 @@ export function DeploymentPanel({ deployment, execution, error, pending, canRetr
   const memory = host?.memoryMiB ? host.memoryMiB >= 1024 ? `${host.memoryMiB / 1024} GB memory` : `${host.memoryMiB} MB memory` : "";
   const action = stale ? undefined : phase === "drafted" ? onApprove : phase === "authorized" || canRetry ? onApply : undefined;
   const actionLabel = phase === "drafted" ? "Approve and deploy" : canRetry ? "Retry deployment" : "Start deployment";
+
+  if (inline) {
+    const count = host?.count ?? 1;
+    return <ReviewPrompt inline={inline} target={deployment.system} icon="apps"
+      title={stale ? status : phase === "failed" ? "Deployment failed" : "What will happen"}
+      status={!action ? status : undefined} pending={pending}
+      action={action && deployment.digest ? { label: actionLabel, pendingLabel: "Starting…", run: action } : undefined}
+      error={stale ? "This version changed. Review the latest proposal in Details." : error || deployment.failure}>
+      <p>{source ? <>Deploy <strong>{source.repository}</strong> at <code>{source.commit.slice(0, 7)}</code>.</> : deployment.summary}</p>
+      <small>{count} {count === 1 ? "host" : "hosts"}{memory && ` · ${memory}`} · Public port {plan.release.publicPort}</small>
+    </ReviewPrompt>;
+  }
 
   return <div className={styles.panel}>
     <div className={styles.identity}>

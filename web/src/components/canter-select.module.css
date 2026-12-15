@@ -1,12 +1,13 @@
 .root { display:inline-flex;position:relative;min-width:0;max-width:100%;vertical-align:middle; }
-.root button.trigger { display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-width:0;min-height:32px;padding:7px 9px;border:1px solid rgb(var(--ui-border-primary));border-radius:var(--radius-control,6px);background:transparent;color:var(--ink);font:inherit;font-size:12px;text-align:start;cursor:pointer; }
+.root button.trigger { position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-width:0;min-height:32px;padding:7px 9px;border:1px solid rgb(var(--ui-border-primary));border-radius:var(--radius-control,6px);background:#151515;box-shadow:var(--glass-edge);color:var(--ink);font:inherit;font-size:12px;text-align:start;cursor:pointer; }
 .trigger>span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .trigger>svg { flex-shrink:0;color:var(--text-secondary); }
 .root button.trigger:hover:not(:disabled) { background:rgb(var(--ui-tint-secondary)); }
 .root button.trigger:disabled { opacity:.5;cursor:default; }
-.menu { position:absolute;z-index:100;top:calc(100% + 5px);left:0;display:block;min-width:100%;width:max-content;max-width:min(360px,calc(100vw - 40px));padding:var(--menu-inset,5px);overflow-y:auto;border:1px solid rgb(var(--ui-border-primary));border-radius:var(--radius-menu,10px);background:var(--surface-raised);box-shadow:none; }
+.menu { position:absolute;z-index:100;top:calc(100% + 5px);left:0;display:block;min-width:100%;width:max-content;max-width:min(360px,calc(100vw - 40px));padding:var(--menu-inset,5px);overflow-y:auto;border:1px solid rgb(var(--ui-border-primary));border-radius:var(--radius-menu,10px);background:var(--glass-popover,var(--surface-raised));backdrop-filter:blur(24px);box-shadow:var(--glass-depth); }
 .menu[data-above=true] { top:auto;bottom:calc(100% + 5px); }
 .root .menu>button { display:flex;align-items:center;justify-content:space-between;gap:14px;width:100%;min-height:32px;padding:7px 9px;border:0;border-radius:var(--radius-menu-item,5px);background:transparent;color:var(--ink);font:inherit;font-size:12px;line-height:1.5;text-align:start;cursor:pointer; }
+.root .menu>button[aria-checked=true] { background:var(--glass-fill); }
 .menu>button>span { min-width:0;white-space:normal; }
 .menu>button>svg { flex-shrink:0;color:var(--text-secondary); }
 .root .menu>button:hover:not(:disabled),.root .menu>button:focus-visible { background:rgb(var(--ui-tint-secondary));outline:none; }
@@ -17,3 +18,56 @@
 
 .menu[data-align-right=true] { left:auto;right:0; }
 .root:global(.canter-select-compact) { max-width:140px; }
+
+/* Descriptive choices use a steady dark surface, even inside another glass panel. */
+.root[data-detailed] { width: 100%; }
+.root[data-detailed] .trigger {
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 11px;
+  background: linear-gradient(135deg, #292929, #202020);
+  box-shadow: inset 0 1px #ffffff13, inset 0 0 0 1px #ffffff0a;
+  color: #fafafa;
+  font-size: 13px;
+  font-weight: 480;
+}
+.root[data-detailed] .trigger:is(:hover, [aria-expanded=true]):enabled { background: #303030; }
+.root[data-detailed] .trigger > span, .root[data-detailed] .menu button > span { flex: 1; min-width: 0; }
+.root[data-detailed] .trigger > svg:last-child { transition: transform var(--motion-enter) var(--ease-out); }
+.root[data-detailed] .trigger[aria-expanded=true] > svg:last-child { transform: rotate(180deg); }
+.root[data-detailed] .menu {
+  width: max(100%, 296px);
+  padding: 5px;
+  border: 0;
+  border-radius: 16px;
+  color: #fafafa;
+  background: linear-gradient(150deg, #252525fa, #181818f7);
+  box-shadow: inset 0 0 0 1px #ffffff12, var(--glass-depth);
+  overscroll-behavior: contain;
+}
+.root[data-detailed] .menu > button {
+  min-height: 56px;
+  gap: 12px;
+  border-radius: 11px;
+  padding: 9px 12px;
+  font-size: 13px;
+  font-weight: 480;
+  line-height: 18px;
+}
+.root[data-detailed] .menu > button[aria-checked=true] { background: #ffffff0b; }
+.root[data-detailed] .menu > button:is(:hover,:focus-visible):enabled { background: #ffffff15; }
+.root[data-detailed] .menu > button > svg { color: #d5d5d5; }
+.root[data-detailed] .menu > button > svg:last-child { color: white; }
+.root[data-detailed] .menu small {
+  display: block;
+  margin-top: 2px;
+  color: #b7b7b7;
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 400;
+}
+@media (pointer: coarse) {
+  .root[data-detailed] .trigger { min-height: 44px; }
+}
+@media (max-width: 600px) { .root[data-detailed] .menu { width: 100%; } }

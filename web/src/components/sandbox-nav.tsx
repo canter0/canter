@@ -2,54 +2,38 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Toolbar, ToolbarLink } from "@ui-sdk/react/toolbar";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
-import { WorkspaceIcon, type WorkspaceIconName } from "./workspace-icon";
+import { Bookmark, Boxes, CodeXml, KeyRound, Monitor, GitBranch, LockKeyhole } from "lucide-react";
+import { MotionNav } from "./motion-nav";
+import { SandboxOrganization } from "./sandbox-shell";
+import shared from "./workspace.module.css";
 import styles from "./sandbox-shell.module.css";
 
-// Section navigation for the Sandboxes product: a vertical icon rail beside the
-// global quicknav, like the side panels every other product surface has. UI SDK
-// toolbar gives it one tab stop and arrow-key navigation between sections.
-const sections: { href: string; label: string; icon: WorkspaceIconName }[] = [
-  { href: "/app/sandboxes", label: "Computers", icon: "desktop" },
-  { href: "/app/sandboxes/super", label: "Super Sandboxes", icon: "stack" },
-  { href: "/app/sandboxes/library", label: "Saved environments", icon: "bookmark" },
+const sections = [
+  { href: "/app/sandboxes", label: "Computers", Icon: Monitor },
+  { href: "/app/sandboxes/super", label: "Super Sandboxes", Icon: Boxes },
+  { href: "/app/sandboxes/library", label: "Saved environments", Icon: Bookmark },
+  { href: "/app/sandboxes/developers", label: "CLI and SDK", Icon: CodeXml },
 ];
 
-function isRoute(pathname: string, href: string) {
-  return pathname === href || pathname.startsWith(`${href}/`);
-}
+const access = [
+  { href: "/app/account/connections#repositories", label: "GitHub access", Icon: GitBranch },
+  { href: "/app/settings/secrets", label: "Secrets", Icon: LockKeyhole },
+  { href: "/app/account/api-keys", label: "API keys", Icon: KeyRound },
+];
 
-function isCurrent(pathname: string, href: string) {
-  if (href === "/app/sandboxes") {
-    return isRoute(pathname, href) && !isRoute(pathname, "/app/sandboxes/super") && !isRoute(pathname, "/app/sandboxes/library");
-  }
-  return isRoute(pathname, href);
-}
-
-export function SandboxNav() {
+export function SandboxNav({ onNavigate }: { onNavigate: () => void }) {
   const pathname = usePathname();
-  return (
-    <Toolbar orientation="vertical" aria-label="Sandboxes sections" className={styles.subnav}>
-      {sections.map(section => (
-        <Tooltip key={section.href}>
-          <TooltipTrigger
-            render={
-              <ToolbarLink
-                render={<Link href={section.href} prefetch={true} />}
-                aria-label={section.label}
-                aria-current={isCurrent(pathname, section.href) ? "page" : undefined}
-                className={styles.subnavItem}
-              />
-            }
-          >
-            <WorkspaceIcon name={section.icon} width="19" height="19" />
-          </TooltipTrigger>
-          <TooltipContent side="right" sideOffset={10} className={`dashboard-theme ${styles.tip}`}>
-            {section.label}
-          </TooltipContent>
-        </Tooltip>
-      ))}
-    </Toolbar>
-  );
+  const current = sections.slice(1).find(({ href }) => pathname === href || pathname.startsWith(`${href}/`)) ?? sections[0];
+  return <MotionNav name="sandboxes" label="Sandboxes" className={`${shared.navigation} ${styles.navigation}`}>
+    <h2>Sandboxes</h2>
+    {sections.map(({ href, label, Icon }) => <Link key={href} href={href} className={shared.navLink}
+      onNavigate={onNavigate} aria-label={label} title={label} aria-current={current.href === href ? "page" : undefined}>
+      <Icon aria-hidden="true" /><span>{label}</span>
+    </Link>)}
+    <h2>Access</h2>
+    {access.map(({ href, label, Icon }) => <Link key={href} href={href} onNavigate={onNavigate} className={shared.navLink} aria-label={label} title={label}>
+      <Icon aria-hidden="true" /><span>{label}</span>
+    </Link>)}
+    <SandboxOrganization />
+  </MotionNav>;
 }

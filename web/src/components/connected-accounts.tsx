@@ -5,8 +5,11 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useWorkspace } from "./workspace-context";
 import { canterFetch } from "@/lib/canter-api";
-import { githubConnectURL, type GitHubConnection } from "@/lib/github-connection";
+import { githubChatReturn, githubConnectURL, type GitHubConnection } from "@/lib/github-connection";
 import { authError, type AuthProviders } from "@/lib/auth";
+import { ProviderIcon } from "./provider-icon";
+import { WorkspaceIcon } from "./workspace-icon";
+import styles from "./settings.module.css";
 import { WrenAppAccounts } from "./wren-app-accounts";
 import {useWrenResource,workBase} from "@/lib/wren-work";
 
@@ -39,16 +42,62 @@ export function SignInAccounts() {
   const { data, error, retry } = useAuthProviders();
   return <div>
     {!data && !error ? <p role="status" className="py-4 text-sm text-[var(--muted)]">Loading sign-in connections…</p> : null}
-    {data?.providers.map(provider => <div key={provider.id} className="flex h-14 items-center justify-between border-b border-[var(--rule)]"><span>{provider.id === "google" ? "Google" : "GitHub"}</span>{provider.connected ? <span className="text-[var(--muted)]">Connected</span> : provider.enabled ? <a href={`/api/canter/auth/oauth/${provider.id}?mode=link&next=%2Fapp%2Faccount%2Fconnections`} className="rule-link">Connect ↗</a> : <span className="text-[var(--muted)]">Unavailable</span>}</div>)}
+    {data?.providers.map(provider => <div key={provider.id} className="flex h-14 items-center justify-between"><span>{provider.id === "google" ? "Google" : "GitHub"}</span>{provider.connected ? <span className="text-[var(--muted)]">Connected</span> : provider.enabled ? <a href={`/api/canter/auth/oauth/${provider.id}?mode=link&next=%2Fapp%2Faccount%2Fconnections`} className="rule-link">Connect ↗</a> : <span className="text-[var(--muted)]">Unavailable</span>}</div>)}
     <ConnectionError error={error} onRetry={retry} />
   </div>;
 }
 
 export function RepositoryAccess() {
   const { workspace, connection, error, retry } = useRepositoryConnection();
-  return <div>
-    <div className="flex min-h-16 items-center justify-between gap-4 border-b border-[var(--rule)] py-3"><div>{connection?.provider === "github-app" ? "GitHub App" : "GitHub repositories"}<p className="text-xs text-[var(--muted)]">{connection?.reconnect ? "Reconnect required" : connection?.connected ? `Connected as ${connection.login}` : "Read repositories using your GitHub account."}</p>{connection?.connected && !connection.reconnect ? <p className="text-xs text-[var(--muted)]">Read-only in Canter · {connection.provider === "github-app" ? "Repositories selected in GitHub" : "Repositories available to your GitHub account"}</p> : null}</div><div className="flex flex-wrap gap-3">{connection?.connected && !connection.reconnect && (connection.provider !== "github-app" || connection.installUrl) ? <a className="rule-link" href={connection.provider === "github-app" ? connection.installUrl : "https://github.com/settings/applications"} target="_blank" rel="noopener noreferrer">Manage access in GitHub ↗</a> : null}{connection?.enabled && workspace ? <a className="rule-link" href={githubConnectURL(connection, workspace.workspace.id, "/app/account/connections")}>{connection.connected || connection.reconnect ? "Reconnect ↗" : "Connect ↗"}</a> : <span className="text-xs text-[var(--muted)]">{connection ? "Unavailable" : "Loading…"}</span>}</div></div>
-    {connection?.installUrl && !connection.connected && !connection.reconnect ? <div className="py-3 text-sm"><a className="rule-link" href={connection.installUrl} target="_blank" rel="noopener noreferrer">Select repositories for Canter ↗</a><p className="mt-2 text-xs text-[var(--muted)]">Grant read-only access to selected private repositories. Public repositories are also available.</p></div> : null}
+  const chat = githubChatReturn(useSearchParams());
+  const [confirm, setConfirm] = useState(false);
+  const [disconnecting, setDisconnecting] = useState(false);
+  const [disconnectError, setDisconnectError] = useState("");
+  const connected = connection?.connected && !connection.reconnect;
+  const useApp = connected && connection.appEnabled && connection.provider === "github";
+  const connectLabel = useApp ? "Switch to GitHub App" : connected || connection?.reconnect ? "Reconnect" : "Connect GitHub";
+  const manage = connection?.provider === "github-app" ? connection.installUrl : "https://github.com/settings/applications";
+
+  async function disconnect() {
+    if (!workspace || disconnecting) return;
+    setDisconnecting(true);
+    setDisconnectError("");
+    try {
+      await canterFetch(`${workBase(workspace.workspace.id)}/github`, { method: "DELETE" });
+      retry();
+      setConfirm(false);
+    } catch {
+      setDisconnectError("Couldn’t disconnect GitHub. Please try again.");
+    } finally {
+      setDisconnecting(false);
+    }
+  }
+
+  return <div className={styles.githubAccess}>
+    <div className={styles.githubRow}>
+      <ProviderIcon provider="github" />
+      <div className={styles.rowLabel}>
+        <h3>{connection?.provider === "github-app" ? "GitHub App" : "GitHub repositories"}</h3>
+        <p>{connection?.reconnect ? "Reconnect to see your repositories." : connected ? `Connected as ${connection.login}` : "Access private repositories in chat."}</p>
+        {connected && <p>Read-only in Canter · {connection.provider === "github-app" ? "Repositories selected in GitHub" : "Repositories available to your GitHub account"}</p>}
+      </div>
+      {connection?.enabled && workspace ? <a className={connected ? styles.button : styles.primary} href={githubConnectURL(connection, workspace.workspace.id, chat ?? "/app/account/connections")}>
+        {connectLabel}<WorkspaceIcon name="external" width="14" height="14" />
+      </a> : <span className={styles.muted}>{connection ? "Unavailable" : "Loading…"}</span>}
+    </div>
+    {connection?.enabled && !connected && <p className={styles.muted}>{connection.appEnabled ? "Choose which repositories Canter can read on GitHub." : "GitHub requests write permission. Canter uses this connection to read source files."}</p>}
+    {(chat || connected || connection?.installUrl) && <div className={styles.githubLinks}>
+      {chat && <Link href={`${chat}${chat.includes("?") ? "&" : "?"}github=picker`}><WorkspaceIcon className={styles.backIcon} name="right" width="15" height="15" />Back to chat</Link>}
+      {connected && manage && <a href={manage} target="_blank" rel="noopener noreferrer">Manage access in GitHub ↗</a>}
+      {!connected && !connection?.reconnect && connection?.installUrl && <a href={connection.installUrl} target="_blank" rel="noopener noreferrer">Select repositories in GitHub ↗</a>}
+      {connected && !confirm && <button type="button" onClick={() => setConfirm(true)}>Disconnect</button>}
+    </div>}
+    {connected && confirm && <div className={styles.githubLinks}>
+      <span>Remove your GitHub access from this workspace?</span>
+      <button type="button" disabled={disconnecting} onClick={() => { setConfirm(false); setDisconnectError(""); }}>Cancel</button>
+      <button className={styles.button} type="button" disabled={disconnecting} onClick={disconnect}>{disconnecting ? "Disconnecting…" : "Disconnect GitHub"}</button>
+    </div>}
+    {disconnectError && <p role="alert">{disconnectError}</p>}
     <ConnectionError error={error} onRetry={retry} />
   </div>;
 }

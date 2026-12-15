@@ -4,6 +4,7 @@ import {getSelectedWorkspace} from "@/lib/workspace-selection";
 import { useEffect, useState } from "react";
 import { useSurfaceWorkspace } from "./embedded-app-surface";
 import { DeploymentPanel } from "./deployment-panel";
+import type { InlineReview } from "./review-prompt";
 import { AppShell } from "@/components/app-shell";
 import styles from "./detail-page.module.css";
 import { canterFetch, CanterAPIError, type InitialDeploymentDetail, type InitialDeploymentExecution } from "@/lib/canter-api";
@@ -11,12 +12,12 @@ import { deploymentCompareHref, deploymentSource, isStaleDeploymentFailure } fro
 
 const terminalPhases = new Set(["succeeded", "failed"]);
 
-export function InitialDeploymentReview({ id }: { id: string }) {
+export function InitialDeploymentReview({ id, inline }: { id: string; inline?: InlineReview }) {
   const scopedWorkspace = useSurfaceWorkspace();
-  return <InitialDeploymentReviewContent key={`${scopedWorkspace ?? ""}:${id}`} id={id} scopedWorkspace={scopedWorkspace} />;
+  return <InitialDeploymentReviewContent key={`${scopedWorkspace ?? ""}:${id}`} id={id} scopedWorkspace={scopedWorkspace} inline={inline} />;
 }
 
-function InitialDeploymentReviewContent({ id, scopedWorkspace }: { id: string; scopedWorkspace: string | undefined }) {
+function InitialDeploymentReviewContent({ id, scopedWorkspace, inline }: { id: string; scopedWorkspace?: string; inline?: InlineReview }) {
   const [workspaceId, setWorkspaceId] = useState("");
   const [deployment, setDeployment] = useState<InitialDeploymentDetail | null>(null);
   const [execution, setExecution] = useState<InitialDeploymentExecution | null>(null);
@@ -26,6 +27,7 @@ function InitialDeploymentReviewContent({ id, scopedWorkspace }: { id: string; s
   const [comparison, setComparison] = useState<{ id: string; intent: string; href: string } | null>(null);
 
   useEffect(() => {
+    if (inline?.detailsOpen) return;
     let cancelled = false;
     void (async () => {
       try {
@@ -44,10 +46,10 @@ function InitialDeploymentReviewContent({ id, scopedWorkspace }: { id: string; s
       }
     })();
     return () => { cancelled = true; };
-  }, [id, scopedWorkspace]);
+  }, [id, scopedWorkspace, inline?.detailsOpen]);
 
   useEffect(() => {
-    if (!workspaceId || !deployment || stale || terminalPhases.has(deployment.phase) || !["queued", "running"].includes(deployment.phase)) return;
+    if (inline?.detailsOpen || !workspaceId || !deployment || stale || terminalPhases.has(deployment.phase) || !["queued", "running"].includes(deployment.phase)) return;
     const timer = window.setInterval(() => {
       void (async () => {
         try {
@@ -65,7 +67,7 @@ function InitialDeploymentReviewContent({ id, scopedWorkspace }: { id: string; s
       })();
     }, 2_000);
     return () => window.clearInterval(timer);
-  }, [deployment, execution, id, workspaceId, stale]);
+  }, [deployment, execution, id, workspaceId, stale, inline?.detailsOpen]);
 
   async function handleActionError(cause: unknown, authorized: boolean, fallback: string) {
     if (cause instanceof CanterAPIError && cause.code === "deployment_approval_stale") {
@@ -145,7 +147,7 @@ function InitialDeploymentReviewContent({ id, scopedWorkspace }: { id: string; s
       : canRetry
         ? "Retries the same approved digest; it does not broaden the proposal."
         : "";
-  const panel = <DeploymentPanel deployment={deployment} execution={execution} error={error} pending={pending} canRetry={!!canRetry} explanation={actionExplanation} stale={isStale} staleAuthorized={!!stale?.authorized || !!authorization} comparisonHref={comparison && comparison.id === replacementId && comparison.intent === sourceIntent ? comparison.href : undefined} onApprove={() => void authorizeAndApply()} onApply={() => void apply()} />;
+  const panel = <DeploymentPanel inline={inline} deployment={deployment} execution={execution} error={error} pending={pending} canRetry={!!canRetry} explanation={actionExplanation} stale={isStale} staleAuthorized={!!stale?.authorized || !!authorization} comparisonHref={comparison && comparison.id === replacementId && comparison.intent === sourceIntent ? comparison.href : undefined} onApprove={() => void authorizeAndApply()} onApply={() => void apply()} />;
   if (scopedWorkspace) return panel;
 
   return (

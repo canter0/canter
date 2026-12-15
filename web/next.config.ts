@@ -45,6 +45,7 @@ const nextConfig: NextConfig = {
   },
   async rewrites() {
     return [
+      { source: "/favicon.ico", destination: "/icon.svg" },
       {
         source: "/api/canter/mcp",
         destination: `${canterAPIOrigin}/mcp`,

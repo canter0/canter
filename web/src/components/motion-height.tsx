@@ -11,12 +11,15 @@ export function MotionHeight({ children, className }: { children: ReactNode; cla
     const element = outer.current;
     const content = inner.current;
     if (!element || !content) return;
-    let height = content.getBoundingClientRect().height;
+    // A closed native dialog has no layout yet. Start at its first real size
+    // and measure before transforms so the panel entrance doesn't clip it.
+    let height = content.getClientRects().length ? content.offsetHeight : null;
     let animation: Animation | null = null;
     const measure = () => {
-      const next = content.getBoundingClientRect().height;
+      const next = content.offsetHeight;
+      if (height === null) { height = next; return; }
       if (Math.abs(next - height) < 1) return;
-      const previous = animation ? element.getBoundingClientRect().height : height;
+      const previous = animation ? element.offsetHeight : height;
       height = next;
       animation?.cancel();
       element.style.overflow = "clip";

@@ -1,0 +1,239 @@
+dialog.dialog {
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  width: min(436px, calc(100vw - 28px));
+  max-width: none;
+  max-height: calc(100dvh - 28px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border: none;
+  padding: 0;
+  border-radius: 32px;
+  background: radial-gradient(ellipse 90% 220px at 50% 0%, #2c2c2c, transparent),
+              linear-gradient(140deg, #171717, #101010 74%);
+  color: var(--ink);
+  font: 14px/1.45 var(--font-interface);
+  letter-spacing: -.015em;
+  box-shadow: inset 0 1px 1px #ffffff38, inset 0 0 0 1px #ffffff14, 0 28px 110px #000c;
+}
+.dialog::backdrop { background: #0009; backdrop-filter: blur(10px); }
+.dialog button {
+  cursor: pointer;
+  transition: color 160ms, background-color 160ms, opacity 160ms, transform 160ms var(--ease-out);
+}
+.dialog button:disabled { cursor: default; opacity: .55; }
+.dialog :is(button, textarea, a, input):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.body { text-align: center; padding: 46px 28px 28px; }
+.close {
+  position: absolute;
+  z-index: 1;
+  top: 12px;
+  right: 12px;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  color: var(--text-secondary);
+}
+.close:hover { color: white; background: var(--surface-hover); }
+
+/* A single strand lights up while the invitation changes hands. */
+.graphic {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin-bottom: 27px;
+}
+.tile {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 60px;
+  height: 60px;
+  border-radius: 19px;
+  background: linear-gradient(146deg, #414141, #1c1c1c 75%);
+  box-shadow: inset 0 1px 1px #ffffff50, inset 0 0 0 1px #ffffff14, 0 7px 18px #0007;
+}
+.path {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 22px;
+  margin-inline: 9px;
+}
+.path::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 3px;
+  background: radial-gradient(circle, #ffffff45 1.3px, transparent 1.7px) left center / 8px 3px repeat-x;
+}
+.path span {
+  width: 100%;
+  height: 3px;
+  background: radial-gradient(circle, white 1.3px, transparent 1.7px) left center / 8px 3px repeat-x;
+  mask-image: linear-gradient(90deg, transparent, black, transparent);
+  mask-repeat: no-repeat;
+  mask-size: 40px 100%;
+  mask-position: 50% center;
+  filter: drop-shadow(0 0 4px #ffffffbd);
+  animation: signal 2.8s ease-in-out infinite;
+}
+@keyframes signal {
+  from { mask-position: -40px center; }
+  80%, to { mask-position: 96px center; }
+}
+.graphic:is([data-stage="waiting"], [data-stage="approved"]) .path span { animation-duration: 1.65s; }
+.graphic[data-stage="waiting"] .path span { animation-direction: alternate; }
+.graphic:is([data-stage="ready"], [data-stage="connected"]) .path::before {
+  height: 1px;
+  background: linear-gradient(90deg, #ffffff30, #ffffff88, #ffffff30);
+}
+.graphic[data-stage="ready"] .path span {
+  width: 6px;
+  height: 6px;
+  z-index: 1;
+  border-radius: 50%;
+  background: white;
+  mask: none;
+  animation: none;
+}
+.path svg {
+  z-index: 1;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  padding: 6px;
+  background: white;
+  color: black;
+  animation: appear var(--motion-enter) var(--ease-out) both;
+}
+.graphic:is([data-stage="confirm"],[data-stage="expired"],[data-stage="cancelled"],[data-stage="disconnected"]) .path span { display: none; }
+
+.intro, .choices, .remember { animation: appear var(--motion-enter) var(--ease-out) both; }
+@keyframes appear { from { opacity: 0; transform: translateY(4px); } }
+.intro h2 {
+  margin: 0;
+  font-size: 25px;
+  letter-spacing: -.045em;
+  font-weight: 530;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+  outline: none;
+}
+.intro p {
+  margin: 9px auto 0;
+  max-width: 325px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.controls {
+  margin: 24px 0 0;
+  background: #ffffff0a;
+  border-radius: 16px;
+  box-shadow: inset 0 1px #ffffff0b;
+  text-align: left;
+}
+.permissions, .remember { display: flex; align-items: center; width: 100%; min-height: 52px; gap: 9px; padding: 14px; font-size: 13px; }
+.permissions { border-radius: inherit; }
+.permissions:enabled:hover { background: #ffffff08; }
+.permissions svg { flex: none; color: var(--text-secondary); }
+.value { margin-left: auto; text-align: right; color: #bbb; }
+.permissions svg:last-child { transition: transform 200ms var(--ease-out); }
+.permissions[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
+.choices { padding: 0 7px 9px; }
+.choices fieldset { margin: 0; font-family: inherit; }
+.choices p, .reset { display: block; margin: 0 auto; padding: 9px 6px 4px; color: var(--text-secondary); font-size: 12px; text-align: center; }
+.reset { text-decoration: underline; text-underline-offset: 3px; }
+.reset:hover { color: white; }
+.scope { margin: -7px 14px 5px; color: var(--text-secondary); font-size: 12px; }
+.remember { justify-content: space-between; cursor: pointer; padding-top: 9px; }
+.remember small { display: block; margin-top: 3px; color: var(--text-secondary); font-size: 12px; }
+.remember input {
+  appearance: none;
+  flex: none;
+  width: 36px;
+  height: 22px;
+  padding: 3px;
+  border: none;
+  border-radius: 12px;
+  background: #454545;
+  cursor: pointer;
+  transition: background-color 160ms;
+}
+.remember input::before {
+  content: "";
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: white;
+  transition: transform 190ms var(--ease-out);
+}
+.remember input:checked { background: #e6e6e6; }
+.remember input:checked::before { transform: translateX(14px); background: #171717; }
+.primary, .secondary, .cancel {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  width: 100%;
+  min-height: 45px;
+  margin-top: 22px;
+  border-radius: 14px;
+  gap: 8px;
+  font-weight: 530;
+}
+.primary { background: linear-gradient(white,#e5e5e5); color: #111; box-shadow: 0 2px 6px #0004; }
+.primary:enabled:hover { background: white; }
+.secondary { background: var(--surface-hover); box-shadow: var(--glass-edge); }
+.secondary:enabled:hover { background: var(--glass-fill); }
+.cancel { color: #ffb6b6; margin-top: 6px; }
+.cancel:enabled:hover { background: #ff979710; }
+.dialog :is(.primary,.secondary,.cancel):enabled:active { transform: scale(.982); }
+.dialog textarea {
+  width: 100%;
+  display: block;
+  padding: 13px;
+  margin-top: 18px;
+  min-height: 110px;
+  border-radius: 14px;
+  background: #0006;
+  resize: vertical;
+  font: 12px/1.6 "Canter Mono", monospace;
+  color: #ddd;
+}
+.error, .notice, .reauth { color: #ccc; margin: 18px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.reauth a { color: white; text-decoration: underline; text-underline-offset: 3px; }
+.reauth svg { display: inline; vertical-align: -2px; }
+.error { color: #ffb8b8; }
+@media (max-width: 460px) {
+  .body { padding: 46px 18px 20px; }
+  .intro p { padding-inline: 4px; }
+  .permissions { gap: 7px; padding-inline: 12px; }
+  .close { width: 40px; height: 40px; top: 7px; right: 7px; }
+}
+@media (max-width: 370px) {
+  .permissions svg:first-child { display: none; }
+}
+@media (max-height: 540px) {
+  .body { padding-block: 18px; }
+  .path { width: 72px; }
+  .graphic { margin-bottom: 16px; }
+  .tile { width: 48px; height: 48px; border-radius: 15px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dialog *, .dialog button, .path span, .path svg, .permissions svg:last-child, .remember input, .remember input::before { animation: none; transition: none; }
+  .dialog :is(.primary,.secondary,.cancel):enabled:active { transform: none; }
+}
+@media (forced-colors: active) {
+  .remember input { appearance: auto; }
+  .remember input::before { display: none; }
+  .dialog, .dialog button { outline: 1px solid ButtonText; }
+}

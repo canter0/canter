@@ -9,6 +9,7 @@ import Link from "next/link";
 import { WrenResponsibilityPanel } from "./wren-responsibility-panel";
 import { WrenJobView, WrenComputerView, WrenArtifactView } from "./wren-surfaces";
 import { VPSReview } from "./vps-review";
+import { GitHubPickerButton } from "./github-repositories";
 import { RepositoryOverview } from "./repository-overview";
 import { RepositoryCode } from "./repository-code";
 import { useEffect, useState } from "react";
@@ -54,7 +55,7 @@ export function OperatorSurfaceView({ surface, workspaceId, onSelect, conversati
   }, [surface.kind, workspaceId, retry]);
   return <EmbeddedAppSurface workspaceId={workspaceId}><div className={styles.embedded} key={surfaceKey(surface)}>
     {surface.kind === "file" || surface.kind === "repository-changes" ? <RepositoryCode surface={surface} workspaceId={workspaceId} onSelect={onSelect} /> : null}
-    {surface.kind === "github" ? <button className={styles.pickerTrigger} aria-haspopup="dialog" onClick={() => onSelect({kind:"github"})}>Choose a repository</button> : null}
+    {surface.kind === "github" ? <GitHubPickerButton onOpen={() => onSelect({kind:"github"})} /> : null}
     {surface.kind==="wren-messaging" ? <WrenMessagingPanel workspaceId={workspaceId} conversationId={conversationId}/>:null}
     {surface.kind==="wren-projects" ? <WrenProjectsPanel workspaceId={workspaceId} conversationId={conversationId}/>:null}
     {surface.kind==="wren-extensions" ? <WrenExtensionsPanel workspaceId={workspaceId} conversationId={conversationId} installationId={surface.id} catalogSlug={surface.catalogSlug} openRequest={openRequest} onUse={onUseApp} githubResult={githubResult}/>:null}

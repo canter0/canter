@@ -54,17 +54,17 @@
 .dashboard-theme {
   --font-interface: "Canter Interface", Inter, var(--font-app);
   /* Visual roles are independent of Canter's preserved motion vocabulary. */
-  --ui-layout-ground: 15 15 15;
-  --ui-bg-page: 20 20 20;
-  --ui-bg-wash: 25 25 25;
-  --ui-bg-elevated: 37 37 37;
-  --ui-text-primary: 255 255 255 / .9;
-  --ui-text-secondary: 255 255 255 / .52;
-  --ui-text-tertiary: 255 255 255 / .4;
-  --ui-border-primary: 255 255 255 / .08;
-  --ui-border-secondary: 255 255 255 / .04;
-  --ui-tint-primary: 255 255 255 / .08;
-  --ui-tint-secondary: 255 255 255 / .05;
+  --ui-layout-ground: 0 0 0;
+  --ui-bg-page: 0 0 0;
+  --ui-bg-wash: 10 10 10;
+  --ui-bg-elevated: 24 24 24;
+  --ui-text-primary: 255 255 255;
+  --ui-text-secondary: 255 255 255 / .67;
+  --ui-text-tertiary: 255 255 255 / .53;
+  --ui-border-primary: 255 255 255 / .14;
+  --ui-border-secondary: 255 255 255 / .085;
+  --ui-tint-primary: 255 255 255 / .12;
+  --ui-tint-secondary: 255 255 255 / .07;
   --ui-tint-tertiary: 255 255 255 / .03;
   --paper: rgb(var(--ui-bg-page));
   --ink: rgb(var(--ui-text-primary));
@@ -77,12 +77,16 @@
   --text-secondary: rgb(var(--ui-text-secondary));
   --text-subtle: rgb(var(--ui-text-tertiary));
   --focus: #bcbcbc;
-  --radius-control: 6px;
+  --glass-fill: #ffffff18;
+  --glass-edge: inset 0 1px 0 #ffffff24, inset 0 0 0 1px #ffffff12, inset 0 -1px 2px #ffffff08, 0 3px 12px #0004;
+  --glass-popover: linear-gradient(135deg, #ffffff09, transparent 55%), rgb(19 19 19 / .88);
+  --glass-depth: inset 0 1px 0 #ffffff0d, 0 14px 48px #0009, 0 3px 10px #0005;
+  --radius-control: 9px;
   --radius-panel: 12px;
   --workspace-header-height: 40px;
   --frame-gutter: 6px;
   --frame-radius: 12px;
-  --radius-menu: 12px;
+  --radius-menu: 15px;
   --menu-inset: 5px;
   --radius-menu-item: calc(var(--radius-menu) - var(--menu-inset) - 1px);
   color-scheme: dark;
@@ -91,12 +95,20 @@
   color: var(--ink);
 }
 
+.dashboard-theme [data-glass-host] { isolation: isolate; }
+@media (prefers-reduced-transparency: reduce) {
+  .dashboard-theme { --glass-popover: #171717; --glass-fill: #202020; }
+}
+@media (forced-colors: active) {
+  .dashboard-theme [data-glass-host] { outline: 1px solid ButtonText; }
+}
+
 .dashboard-theme ::selection { background: #ffffff2b; color: inherit; }
 
 /* Keep the dashboard canvas dark and prevent browser rubber-banding. */
 html:has(.dashboard-theme),
 body:has(.dashboard-theme) {
-  background: #141414;
+  background: #000;
   color-scheme: dark;
   overscroll-behavior: none;
 }
@@ -176,7 +188,7 @@ button:disabled { cursor: default; }
 .motion-presence > * { animation: none !important; }
 [data-motion-nav] { position: relative; isolation: isolate; }
 [data-motion-nav] a, [data-motion-nav] button, [data-motion-nav] h2 { position: relative; z-index: 1; }
-.motion-nav-indicator { position: absolute; pointer-events: none; border-radius: 7px; background: var(--motion-nav-surface, #303030); box-shadow: inset 0 0 0 1px #ffffff06; }
+.motion-nav-indicator { position: absolute; pointer-events: none; border-radius: 10px; background: var(--motion-nav-surface, #222); box-shadow: var(--glass-edge, inset 0 0 0 1px #ffffff06); }
 .motion-nav-indicator[hidden] { display: none; }
 [data-motion-nav-ready] [aria-current="page"]:not([data-motion-nav-skip]),
 [data-motion-nav-ready] [aria-pressed="true"],

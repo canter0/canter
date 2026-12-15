@@ -1,8 +1,8 @@
 .page, .navigation {
-  --pass: #5cc694;
+  --pass: #e5e5e5;
   --fail: #f17d78;
-  --live: #78abf8;
-  --pending: #ddb475;
+  --live: #fff;
+  --pending: #aaa;
   --quiet: #949494;
   --secondary: #a6a6a6;
   color: var(--ink);
@@ -55,9 +55,10 @@
   height: 33px;
   padding: 0 10px;
   color: var(--text-secondary);
-  background: transparent;
+  background: #090909;
+  box-shadow: inset 0 1px #ffffff0b;
   border: 1px solid var(--rule);
-  border-radius: 7px;
+  border-radius: 10px;
   font-size: 12px;
 }
 .search { width: clamp(160px, 19cqi, 224px); }

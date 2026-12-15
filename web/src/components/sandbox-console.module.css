@@ -65,3 +65,10 @@
 .historyRow:focus-visible { outline: 2px solid #d5d5d5; }
 .historyDetail { margin-top: 14px; }
 .historyActions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+.sections { background: #111; border: none; border-radius: 13px; }
+.sections [role=tab][aria-selected=true] { background: var(--glass-fill); box-shadow: var(--glass-edge); }
+.moreMenu { border: none; background: var(--glass-popover); backdrop-filter: blur(24px); box-shadow: var(--glass-edge), var(--glass-depth); border-radius: 17px; }
+.jobInput, .pre { background: #101010; border: none; border-radius: 12px; }
+.list, .row { border: none; }
+.row { border-radius: 12px; }

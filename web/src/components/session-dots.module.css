@@ -1,0 +1,111 @@
+/* A shallow back layer. Its sloped shoulder meets the top edge of the input. */
+.layer {
+  --dot-width: 27px;
+  --track: #121212;
+  --rim: #2b2b2b;
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: calc(100% - 72px);
+  margin: 0 12px 0 auto;
+  padding-right: 4px;
+  height: 34px;
+  color: var(--text-secondary);
+  isolation: isolate;
+}
+.layer::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0 0 -16px;
+  border: solid var(--rim);
+  border-width: 1px 1px 0 0;
+  border-radius: 0 18px 0 0;
+  background: var(--track);
+}
+.shoulder {
+  position: absolute;
+  right: 100%;
+  top: 0;
+  fill: var(--track);
+  stroke: var(--rim);
+  pointer-events: none;
+}
+.strip {
+  position: relative;
+  display: flex;
+  max-width: calc(6 * var(--dot-width));
+  min-width: 0;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right, transparent, black var(--start, 0px), black calc(100% - var(--end, 0px)), transparent);
+}
+.strip[data-before] { --start: var(--dot-width); }
+.strip[data-after] { --end: var(--dot-width); }
+.strip:is(:focus-within, :hover) { mask-image: none; }
+.strip::-webkit-scrollbar { display: none; }
+.dot, .expand {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--dot-width);
+  height: 30px;
+  border-radius: 50%;
+}
+.layer :is(.dot, .expand):focus-visible { outline-offset: -3px; }
+.dot span {
+  width: 6px;
+  height: 6px;
+  background: #888;
+  border-radius: 50%;
+  transition: transform 180ms var(--ease-out), background 180ms, box-shadow 180ms;
+}
+.dot:is([data-status=running], [data-status=queued]) span { background: #ccc; box-shadow: 0 0 6px #fffa; }
+.dot[data-status=failed] span { background: #db9d98; }
+.dot[aria-current] span { background: white; box-shadow: 0 0 0 4px #ffffff16; }
+.dot:is(:hover, :focus-visible) span { background: white; transform: scale(1.45); box-shadow: 0 0 9px #fffa; }
+.expand {
+  width: 30px;
+  margin-left: 4px;
+  color: inherit;
+  background: transparent;
+  border: none;
+}
+.expand:is(:hover, :focus-visible, [aria-expanded=true]) { background: var(--glass-fill); color: white; }
+.preview {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  translate: -50% 0;
+  z-index: 1;
+  pointer-events: none;
+  display: grid;
+  gap: 2px;
+  width: max-content;
+  max-width: 260px;
+  padding: 9px 13px;
+  border-radius: 14px;
+  box-shadow: var(--glass-depth), var(--glass-edge);
+  background: var(--glass-popover);
+  backdrop-filter: blur(24px);
+  color: var(--ink);
+  font-size: 13px;
+  transition: left 150ms var(--ease-out);
+}
+.preview strong { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.preview span { font-size: 11px; color: var(--text-secondary); }
+@media (prefers-reduced-motion: no-preference) {
+  .preview { animation: previewIn 150ms var(--ease-out) both; }
+  @keyframes previewIn { from { opacity: 0; transform: translateY(4px); } }
+}
+@media (pointer: coarse) {
+  .layer { --dot-width: 40px; height: 44px; }
+  .shoulder { height: 44px; width: 62px; }
+  .dot, .expand { height: 40px; }
+  .expand { width: 40px; }
+}
+@media (forced-colors: active) {
+  .dot span { background: LinkText; }
+  .dot[aria-current] { outline: 1px solid Highlight; outline-offset: -4px; }
+}

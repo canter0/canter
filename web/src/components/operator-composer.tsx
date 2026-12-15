@@ -18,6 +18,7 @@ import { WrenMentionPicker } from "./wren-mention-picker";
 import { wrenMention, type WrenMentionChoice } from "@/lib/wren-mentions";
 import type { Wren } from "@/lib/wrens";
 import { WorkspaceIcon } from "./workspace-icon";
+import { WorkspaceGlass } from "./workspace-glass";
 import { ProviderIcon } from "./provider-icon";
 import { MotionPresence } from "./motion-presence";
 import { WrenAppsMenu } from "./wren-apps-menu";
@@ -34,8 +35,8 @@ const subscribeHint = (onChange: () => void) => {
   return () => { window.removeEventListener("storage", onChange); window.removeEventListener("canter-composer-hint", onChange); };
 };
 
-type Props = { wrens?: Wren[]; sharedConversation?: boolean; wrenApps?: boolean; apps?: boolean; conversationId?: string; managedModel?: boolean; replying?: boolean; recipient?: string; draft: string; onChange: (text: string) => void; onSend: () => void; onStop: () => void; running: boolean; stopLabel?: string; stopping?: boolean; disabled: boolean; sending: boolean; inputRef: RefObject<HTMLTextAreaElement | null>; model?: string; onModelChange: (model: string) => void; modelOptions: Record<string, OperatorModelOptions>; onModelOptionsChange: (model: string, options: OperatorModelOptions) => void; onSelect: (surface: OperatorSurface) => void; attachments: OperatorAttachment[]; onAttachments: (items: OperatorAttachment[]) => void; onClearContext: () => void; context: OperatorSurface | null };
-export function OperatorComposer({ wrens = [], sharedConversation = false, wrenApps = false, apps = false, conversationId, draft, onChange, onSend, onStop, running, stopLabel = "Stop response", stopping, disabled, sending, inputRef, model, onModelChange, modelOptions, onModelOptionsChange, onSelect, attachments, onAttachments, context, onClearContext, recipient, replying = false, managedModel = false, placeholder, dictationScope }: Props & {placeholder?:string;dictationScope?:string}) {
+type Props = { wrens?: Wren[]; sharedConversation?: boolean; wrenApps?: boolean; apps?: boolean; conversationId?: string; managedModel?: boolean; replying?: boolean; recipient?: string; draft: string; onChange: (text: string) => void; onSend: () => void; onStop: () => void; running: boolean; stopLabel?: string; stopping?: boolean; disabled: boolean; sending: boolean; inputRef: RefObject<HTMLTextAreaElement | null>; model?: string; onModelChange: (model: string) => void; modelOptions: Record<string, OperatorModelOptions>; onModelOptionsChange: (model: string, options: OperatorModelOptions) => void; onSelect: (surface: OperatorSurface) => void; attachments: OperatorAttachment[]; onAttachments: (items: OperatorAttachment[]) => void; onClearContext: () => void; context: OperatorSurface | null; contextReply?: string; repositorySettings?: (mentionAt: number) => string };
+export function OperatorComposer({ wrens = [], sharedConversation = false, wrenApps = false, apps = false, conversationId, draft, onChange, onSend, onStop, running, stopLabel = "Stop response", stopping, disabled, sending, inputRef, model, onModelChange, modelOptions, onModelOptionsChange, onSelect, attachments, onAttachments, context, contextReply, repositorySettings, onClearContext, recipient, replying = false, managedModel = false, placeholder, dictationScope }: Props & {placeholder?:string;dictationScope?:string}) {
   const [menu, setMenu] = useState<"context" | "model" | "apps" | null>(null);
   const { data } = useWorkspace();
   const ready = useSyncExternalStore(subscribeReady, clientReady, serverReady);
@@ -55,6 +56,12 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
   const wrenPicker = wrenApps && !!mention && (mention.category !== "github" && (mention.category !== "conversations" || sharedConversation));
   const contextCategories = wrenApps ? sharedConversation ? ["github"] as const : ["github", "conversations"] as const : ["github", "apps", "deployments", "billing", "conversations"] as const;
   function insertContext(kind: "github" | "apps" | "deployments" | "billing" | "conversations") {
+    if (kind === "github" && repositorySettings) {
+      setMenu(null);
+      addButton.current?.focus();
+      onSelect({ kind: "github" });
+      return;
+    }
     const input = inputRef.current;
     const start = input?.selectionStart ?? draft.length;
     const end = input?.selectionEnd ?? start;
@@ -68,7 +75,9 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
   function pickMention(choice: { token: string; surface: OperatorSurface }) {
     if (!mention) return;
     const isCategory = ["github", "apps", "deployments"].includes(choice.surface.kind);
-    const token = `@${choice.token} `;
+    // The repository bean already represents the selection. A second text
+    // token would still point at the old repo after a switch or removal.
+    const token = choice.surface.kind === "repository" && repositorySettings ? "" : `@${choice.token} `;
     onChange(draft.slice(0, mention.start) + token + draft.slice(mention.end));
     if (!isCategory) onSelect(choice.surface);
     const next = mention.start + token.length;
@@ -164,7 +173,7 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
       }
     } finally { readLock.current = false; setReading(false); }
   }
-  const canSend = ready && !disabled && !reading && !dictation.busy && (!!draft.trim() || attachments.length > 0);
+  const canSend = ready && !disabled && !reading && !dictation.busy && (!!draft.trim() || attachments.length > 0 || !!contextReply);
   const secretWarning = hasLikelyPromptSecret(draft);
   const sendNormally = () => { if (canSend && !sending && !secretWarning) onSend(); };
   const showStop = running && !canSend;
@@ -173,18 +182,35 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
   const attachedBytes = attachmentBytes(attachments);
   const attachmentFull = attachments.length >= attachmentLimits.count || attachedBytes >= attachmentLimits.totalMB * 1048576;
   return <div className={styles.promptCard} data-operator-composer data-dragging={dragging} data-sending={sending} data-running={running} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = sending || attachmentFull ? "none" : "copy"; setDragging(!sending); } }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }} onDrop={event => { setDragging(false); const files = transferredFiles(event.dataTransfer); if (files.length) { event.preventDefault(); void attach(files); } }}>
-    {mention && wrenPicker ? <WrenMentionPicker wrens={wrens} shared={sharedConversation} query={mention.query} blockedConversation={sharedConversation && mention.category === "conversations"} inputRef={inputRef} onPick={pickWrenMention} onClose={() => setMentionDismissed(true)}/> : mention ? <GitHubMentionPicker workspaceId={data?.workspace.id} query={mention.query} category={mention.category} systems={(data?.systems ?? []).map(item => item.contract.metadata.name)} deployments={data?.initialDeployments ?? []} conversations={sharedConversation ? [] : data?.conversations ?? []} inputRef={inputRef} onPick={pickMention} onClose={() => setMentionDismissed(true)} /> : null}
-    <form className={styles.promptForm} data-has-apps={appsEnabled||undefined} aria-busy={sending || reading || dictation.busy} onSubmit={event => { event.preventDefault(); sendNormally(); }}>
+    {mention && wrenPicker ? <WrenMentionPicker wrens={wrens} shared={sharedConversation} query={mention.query} blockedConversation={sharedConversation && mention.category === "conversations"} inputRef={inputRef} onPick={pickWrenMention} onClose={() => setMentionDismissed(true)}/> : mention ? <GitHubMentionPicker settingsHref={repositorySettings?.(mention.end)} workspaceId={data?.workspace.id} query={mention.query} category={mention.category} systems={(data?.systems ?? []).map(item => item.contract.metadata.name)} deployments={data?.initialDeployments ?? []} conversations={sharedConversation ? [] : data?.conversations ?? []} inputRef={inputRef} onPick={pickMention} onClose={() => setMentionDismissed(true)} /> : null}
+    <form className={styles.promptForm} data-glass-host data-has-apps={appsEnabled||undefined} aria-busy={sending || reading || dictation.busy} onSubmit={event => { event.preventDefault(); sendNormally(); }}>
+      <WorkspaceGlass surface="frost" />
       <div className={styles.composerInput}>
       {attachments.length ? <OperatorAttachments items={attachments} disabled={sending || reading} onRemove={id => onAttachments(attachments.filter(item => item.id !== id))} /> : null}
       {reading ? <p className={styles.attachmentStatus} role="status">Preparing attachments…</p> : null}
-      <textarea ref={inputRef} aria-label={recipient ? `Message ${recipient}` : "Message Canter"} aria-controls={mention ? "context-mention-picker" : undefined} aria-haspopup="dialog" placeholder={placeholder??(replying ? "Reply to message…" : recipient ? `Message ${recipient}…` : "Ask Canter anything…")} aria-describedby={[showHint && hintId, secretWarning && warningId].filter(Boolean).join(" ") || undefined} rows={1} value={draft} readOnly={sending} maxLength={20000} onChange={event => { onChange(event.target.value); setCaret(event.target.selectionStart); setMentionDismissed(false); }} onSelect={event => setCaret(event.currentTarget.selectionStart)} onPaste={event => { const files = transferredFiles(event.clipboardData); if (files.length) { event.preventDefault(); void attach(files); } }} onKeyDown={event => { if (event.defaultPrevented) return; if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!event.repeat) sendNormally(); } }} />
-      {context ? <button className={styles.contextPill} type="button" aria-label="Remove context" title="Remove context" onClick={onClearContext}><WorkspaceIcon name={context.kind === "conversation" ? "message" : "file"} width="13" height="13" />{context.kind === "conversation" ? data?.conversations.find(item => item.id === context.id)?.title ?? "Conversation" : context.path?.split("/").at(-1) ?? context.repository ?? context.system ?? surfaceLabels[context.kind]}<WorkspaceIcon name="close" width="12" height="12" /></button> : null}
+      <textarea ref={inputRef} aria-label={recipient ? `Message ${recipient}` : "Message Canter"} aria-controls={mention ? "context-mention-picker" : undefined} aria-haspopup="dialog" placeholder={contextReply ?? placeholder ?? (replying ? "Reply to message…" : recipient ? `Message ${recipient}…` : "Ask Canter anything…")} aria-describedby={[showHint && hintId, secretWarning && warningId].filter(Boolean).join(" ") || undefined} rows={1} value={draft} readOnly={sending} maxLength={20000} onChange={event => { onChange(event.target.value); setCaret(event.target.selectionStart); setMentionDismissed(false); }} onSelect={event => setCaret(event.currentTarget.selectionStart)} onPaste={event => { const files = transferredFiles(event.clipboardData); if (files.length) { event.preventDefault(); void attach(files); } }} onKeyDown={event => { if (event.defaultPrevented) return; if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!event.repeat) sendNormally(); } }} />
+      {context?.kind === "repository" && context.repository && repositorySettings ? (
+        <div className={styles.repositoryBean} data-glass-host>
+          <WorkspaceGlass surface="selection" />
+          <button type="button" disabled={sending} aria-label={`Change repository ${context.repository}`} title={context.repository} aria-haspopup="dialog" onClick={() => onSelect({ kind: "github" })}>
+            <ProviderIcon provider="github" /><span>{context.repository}</span><WorkspaceIcon name="down" width="13" height="13" />
+          </button>
+          <button type="button" disabled={sending} aria-label={`Remove repository ${context.repository}`} title="Remove repository" onClick={onClearContext}>
+            <WorkspaceIcon name="close" width="13" height="13" />
+          </button>
+        </div>
+      ) : context ? <button className={styles.contextPill} data-glass-host type="button" aria-label={context.kind === "repository" && context.repository ? `Remove repository ${context.repository}` : "Remove context"} title="Remove context" onClick={onClearContext}>
+        <WorkspaceGlass surface="selection" />
+        {context.kind === "repository" ? <ProviderIcon provider="github" /> : <WorkspaceIcon name={context.kind === "conversation" ? "message" : "file"} width="13" height="13" />}
+        {context.kind === "conversation" ? data?.conversations.find(item => item.id === context.id)?.title ?? "Conversation" : context.path?.split("/").at(-1) ?? context.repository ?? context.system ?? surfaceLabels[context.kind]}
+        <WorkspaceIcon name="close" width="12" height="12" />
+      </button> : null}
       {secretWarning ? <p id={warningId} className={styles.attachmentStatus} role="status">This message may contain a secret. Remove it before sending, or choose Send anyway. <button type="button" className={styles.secretOverride} disabled={!canSend || sending} onClick={() => { if (canSend && !sending) onSend(); }}>Send anyway</button></p> : null}
       </div>
       <div className={styles.promptToolbar}><div className={styles.promptControls}>
         <div ref={contextMenu} className={styles.composerAddAnchor}><button ref={addButton} type="button" className={`${shared.iconButton} ${styles.composerAdd}`} aria-label="Attach files or add context" title="Attach files or add context" aria-haspopup="menu" aria-expanded={menu === "context"} disabled={sending} onClick={() => setMenu(menu === "context" ? null : "context")}><WorkspaceIcon name="plus" /></button>
-          <MotionPresence open={menu === "context"}><div className={`${shared.contextMenu} ${styles.composerMenu} ${styles.contextPicker}`} role="menu" aria-label="Attach files or add context" onKeyDown={event => { event.currentTarget.dataset.keyboard = ""; moveMenuFocus(event); }} onPointerMove={focusMenuItemUnderPointer}>
+          <MotionPresence open={menu === "context"} anchor={addButton}><div data-glass-host className={`${shared.contextMenu} ${styles.composerMenu} ${styles.contextPicker}`} role="menu" aria-label="Attach files or add context" onKeyDown={event => { event.currentTarget.dataset.keyboard = ""; moveMenuFocus(event); }} onPointerMove={focusMenuItemUnderPointer}>
+            <WorkspaceGlass surface="frost" />
             <button type="button" role="menuitem" tabIndex={-1} className={styles.uploadItem} aria-describedby={uploadHintId} onClick={() => { setMenu(null); fileInput.current?.click(); requestAnimationFrame(() => addButton.current?.focus()); }}>
               <WorkspaceIcon name="attachment" />
               <span>Upload images or files
@@ -206,7 +232,8 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
       </div><div className={styles.promptControls}>
         <WrenDictationControl dictation={dictation}/>
         {running && canSend ? <button type="button" className={styles.stopCircle} aria-label={stopping ? "Requesting stop" : stopLabel} title={`${stopLabel} · Completed operations remain saved`} disabled={!ready || stopping} onClick={onStop}><span /></button> : null}
-        <button type={showStop ? "button" : "submit"} className={styles.primaryAction} data-stop={showStop} aria-label={showStop ? stopping ? "Requesting stop" : stopLabel : sending ? "Sending message" : "Send message"} title={showStop ? `${stopLabel} · Completed operations remain saved` : "Send message · Enter"} disabled={showStop ? !ready || stopping : !canSend || sending || secretWarning} onClick={showStop ? onStop : undefined}>
+        <button type={showStop ? "button" : "submit"} className={styles.primaryAction} data-glass-host data-stop={showStop} aria-label={showStop ? stopping ? "Requesting stop" : stopLabel : sending ? "Sending message" : "Send message"} title={showStop ? `${stopLabel} · Completed operations remain saved` : "Send message · Enter"} disabled={showStop ? !ready || stopping : !canSend || sending || secretWarning} onClick={showStop ? onStop : undefined}>
+          <WorkspaceGlass />
           <span className={styles.actionGlyph} data-visible={!showStop}><WorkspaceIcon name="arrow" width="18" height="18" /></span>
           <span className={styles.actionGlyph} data-visible={showStop}><span className={styles.stopSquare} /></span>
         </button></div></div>
@@ -215,7 +242,14 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
     </form>
     <div className={styles.composerMeta} data-managed-model={managedModel || undefined}>
       {!managedModel ? <OperatorModelPicker model={model} onChange={onModelChange} options={modelOptions} onOptionsChange={onModelOptionsChange} open={menu === "model"} onOpenChange={changeModelMenu} disabled={sending} /> : null}
-      <div className={styles.composerHintReveal} data-visible={showHint} aria-hidden={!showHint}><div><p id={hintId} className={styles.composerHint} role="status">{statusHint || <><span>Enter to send · Shift + Enter for a new line</span><span>{wrenApps ? "@ to mention a Wren or source" : "@ to add context"}</span></>}</p></div></div>
+      <div className={styles.composerHintReveal} data-visible={showHint} aria-hidden={!showHint}><div>
+        <p id={hintId} className={styles.composerHint} role="status">{statusHint || <>
+          <span className="sr-only">Enter to send · Shift + Enter for a new line</span>
+          <span aria-hidden="true">↵ Send</span>
+          <span aria-hidden="true">⇧ ↵ New line</span>
+          <span>{wrenApps ? "@ Mention a Wren or source" : "@ Context"}</span>
+        </>}</p>
+      </div></div>
     </div>
       <WrenDictationStatus dictation={dictation}/>
       {attachmentErrors.length ? (

@@ -4,6 +4,7 @@ import { useRef } from "react";
 import { useShortcut, useShortcutHint } from "@ui-sdk/react/shortcuts";
 import { Input, InputClear, InputGroup } from "@ui-sdk/react/input";
 import { Select, SelectContent, SelectEmpty, SelectInput, SelectItem, SelectItemIndicator, SelectItemText, SelectList, SelectTrigger, SelectValue } from "@ui-sdk/react/select";
+import { WorkspaceGlass } from "./workspace-glass";
 import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./sandbox-controls.module.css";
 
@@ -26,7 +27,8 @@ export function SandboxSelect({ label, value, onChange, options, disabled, searc
   options: { value: string; label: string }[]; disabled?: boolean; searchLabel?: string; className?: string;
 }) {
   return <Select value={value} onValueChange={next => { if (next !== null) onChange(next); }} items={options} disabled={disabled}>
-    <SelectTrigger aria-label={label} className={`${styles.select} ${className}`}>
+    <SelectTrigger data-glass-host aria-label={label} className={`${styles.select} ${className}`}>
+      <WorkspaceGlass surface="selection" />
       <SelectValue placeholder="Choose…" /><WorkspaceIcon name="down" width="14" height="14" />
     </SelectTrigger>
     <SelectContent className={`dashboard-theme ${styles.popup}`} align="end" sideOffset={6} alignItemWithTrigger={false}>

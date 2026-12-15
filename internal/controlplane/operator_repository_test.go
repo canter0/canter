@@ -5,8 +5,27 @@ import (
 	"bytes"
 	"compress/gzip"
 	"io"
+	"strings"
 	"testing"
 )
+
+func TestOperatorRepositoryChoiceKeepsOriginalQuestion(t *testing.T) {
+	const question = "Does this project have a Dockerfile?"
+	repo := &OperatorSurface{Kind: "repository", Repository: "owner/site"}
+	history := []OperatorMessage{
+		{Role: "user", RunID: "ask", Content: question},
+		{Role: "assistant", RunID: "ask", Content: "Which repository should I check?"},
+		{Role: "user", RunID: "choice", Content: "Use this repository.", Surface: repo},
+	}
+	messages := operatorRecentContext(history, OperatorRun{ID: "choice"})
+	if len(messages) != 3 || messages[0].Content != question {
+		t.Fatalf("missing original request: %+v", messages)
+	}
+	choice := messages[2].Content
+	if !strings.Contains(choice, repo.Repository) || strings.Contains(strings.ToLower(choice), "deploy") {
+		t.Fatalf("expected repository context only, got %q", choice)
+	}
+}
 
 func TestOperatorRepositoryNamesCannotChooseAnArbitraryHost(t *testing.T) {
 	for _, value := range []string{"@repo", "https://github.com.evil.test/o/r", "https://secret@github.com/o/r", "https://github.com/o/r?token=secret", "o/../r", "http://127.0.0.1/a", "o/r/extra"} {

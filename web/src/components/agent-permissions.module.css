@@ -1,14 +1,51 @@
-.fieldset { min-width: 0; border: 0; padding: 0; margin: 20px 0; }
-.fieldset legend { margin-bottom: 10px; font-size: 12px; color: #c4c4c4; }
-.choices { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.choices label { display: flex; align-items: flex-start; gap: 9px; padding: 12px; border: 1px solid #393939; border-radius: 9px; cursor: pointer; }
-.choices label[data-selected="true"] { background: #30302e; border-color: #8c8c82; }
-.choices input { margin-top: 3px; accent-color: #d7d7c9; }
-.choices strong { display: block; font-size: 13px; font-weight: 500; }
-.choices small { display: block; color: #999; font-size: 11px; line-height: 1.5; margin-top: 4px; }
-.fieldset > p { font-size: 12px; color: #999; line-height: 1.6; margin: 10px 0 0; }
-.fieldset:disabled { opacity: .5; }
-.customize { margin-top: 12px; font-size: 12px; color: #aaa; }
-.customize summary { cursor: pointer; }
-.customize label { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
-.customize select { min-width: 0; padding: 7px; border: 1px solid #444; border-radius: 6px; background: #242424; color: #ddd; font: inherit; }
+.fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: #f6f6f6;
+  font-family: var(--font-app);
+  text-align: left;
+}
+.choice {
+  display: grid;
+  grid-template-columns: 21px 1fr 18px;
+  align-items: center;
+  gap: 14px;
+  position: relative;
+  min-height: 62px;
+  padding: 11px 15px;
+  border-radius: 13px;
+  cursor: pointer;
+  transition: color 150ms, background-color 150ms, box-shadow 180ms;
+}
+.choice + .choice { margin-top: 2px; }
+.choice input { position: absolute; left: 15px; width: 20px; height: 20px; margin: 0; opacity: 0; }
+.choice > svg { color: #aaa; justify-self: center; }
+.choice strong, .choice small { display: block; }
+.choice strong { font-size: 14px; font-weight: 490; line-height: 20px; letter-spacing: -.018em; }
+.choice small { color: #aaa; margin-top: 2px; font-size: 13px; line-height: 18px; font-weight: 400; }
+@media (hover: hover) {
+  .fieldset:enabled .choice:not([data-selected]):hover { background: #ffffff09; }
+}
+.choice[data-selected] {
+  background: linear-gradient(105deg, #ffffff08, transparent), #ffffff10;
+  box-shadow: inset 0 1px #ffffff16, inset 0 0 0 1px #ffffff07, 0 4px 12px #0002;
+}
+.choice[data-selected] > svg { color: white; }
+.choice[data-selected] small { color: #c0c0c0; }
+.check { animation: checkIn 190ms var(--ease-out, ease-out) both; }
+@keyframes checkIn { from { opacity: 0; transform: scale(.6); } }
+.choice:has(:focus-visible) { outline: 2px solid var(--focus, #ccc); outline-offset: -2px; }
+.fieldset:disabled .choice { cursor: default; }
+.fieldset:disabled .choice:not([data-selected]) { opacity: .65; }
+:global(dialog) .fieldset { margin: 16px 0 20px; }
+:global(dialog) .choice { gap: 10px; padding: 9px 10px; min-height: 54px; }
+:global(dialog) .choice strong { font-size: 13px; line-height: 18px; }
+:global(dialog) .choice small { font-size: 12px; line-height: 16px; }
+@media (max-width: 600px) {
+  .choice { gap: 10px; padding: 12px; }
+  .choice small { font-size: 12px; line-height: 17px; }
+}
+@media (prefers-reduced-motion: reduce) { .check { animation: none; } .choice { transition: none; } }
+@media (forced-colors: active) { .choice[data-selected] { outline: 1px solid Highlight; } }

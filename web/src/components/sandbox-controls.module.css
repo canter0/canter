@@ -24,3 +24,8 @@
   .search button { width: 36px; height: 36px; }
 }
 .kbd { flex: none; min-width: 20px; padding: 1px 6px; border: 1px solid rgb(var(--ui-border-secondary)); border-radius: 5px; color: rgb(var(--ui-text-tertiary)); font: 11px/1.5 var(--font-mono), monospace; text-align: center; }
+
+.search, .select { border: none; border-radius: 11px; background: #151515; }
+.select { position: relative; box-shadow: var(--glass-edge); }
+.popup { background: var(--glass-popover); box-shadow: var(--glass-depth), var(--glass-edge); border: none; border-radius: 16px; backdrop-filter: blur(25px); }
+.option { border-radius: 9px; }

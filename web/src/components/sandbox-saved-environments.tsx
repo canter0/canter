@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import { SandboxStart } from "./sandbox-start";
+import library from "./sandbox-shell.module.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useDialog } from "@/components/use-dialog";
 import { useRequestScope } from "@/components/use-request-scope";
@@ -251,20 +253,23 @@ export function SandboxSavedEnvironments({ workspaceId, writer, sandbox, onResto
 		});
 	}, [base, mutate, requestSignal]);
 
-	return <section style={{ marginTop: 28 }}>
-		<div className={styles.pageHeading} style={{ marginBottom: 16 }}>
-			<div><h2>Saved environments</h2>
-				<p>A free sandbox’s current save is included. Extra kept saves and templates require billing and use storage pricing. Shared saves are stored once.</p></div>
-			<div className={styles.pageActions}>
-				<button className={styles.secondaryButton} onClick={() => void load("refresh")} disabled={!loaded || reading || busy !== ""}>Refresh</button>
-			</div>
+	const empty = !sandbox && loaded && !error && (!enabled || (!templates.length && !snapshots.length));
+	return <section className={library.library} style={sandbox ? { marginTop: 28 } : undefined}>
+		<div className={styles.pageHeading}>
+			{sandbox ? <h2>Saved environments</h2> : <h1>Saved environments</h1>}
+			<button className={styles.secondaryButton} onClick={() => void load("refresh")} disabled={!loaded || reading || busy !== ""}>{reading ? "Refreshing…" : "Refresh"}</button>
 		</div>
-		<p className={styles.status}>Saves keep files and supported package setup — not running processes or browser logins.{!historyEnabled && loaded ? <> Extra saves and templates need <Link href="/app/billing">billing</Link>.</> : null}</p>
+		{empty && <SandboxStart kind="save" available={enabled} />}
+		{loaded && enabled && <details className={library.disclosure}>
+			<summary>What gets saved and billed?</summary>
+			<p>Saves include files and supported package setup. Running processes and browser sessions end when the computer sleeps.</p>
+			<p>Free sandboxes include their current save. Extra saves and templates require <Link href="/app/billing">billing</Link> and incur storage charges. Shared saves count once.</p>
+		</details>}
 		{notice ? <p role="status" className={styles.loading}>{notice}</p> : null}
 		{error ? <div role="alert" className={styles.error}>{error} <button onClick={() => void load("refresh")} disabled={reading || busy !== ""}>Try again</button></div> : null}
 		{!loaded && !error ? <p role="status" className={styles.loading}>Loading saved environments…</p> : null}
-		{loaded && !enabled ? <p className={styles.status}>Enable Sandboxes in <Link href="/app/products">Products</Link> to manage saved environments.</p> : null}
-		{loaded && enabled ? <>
+		{sandbox && loaded && !enabled ? <p className={styles.status}>Enable Sandboxes in <Link href="/app/products">Products</Link> to manage saved environments.</p> : null}
+		{loaded && enabled && !empty ? <>
 			<h3>Saves</h3>
 			{snapshots.length === 0 ? <p className={styles.status}>Sleep a sandbox to save its environment.</p> : <div className={styles.cardGrid}>{snapshots.map(snapshot => <div key={snapshot.id} className={styles.resourceCard} data-motion-card>
 				<div className={styles.resourceCardHeader}><div><WorkspaceIcon name="folder" /><h2>{snapshotLabel(snapshot)}</h2></div>

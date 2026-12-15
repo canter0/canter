@@ -1,18 +1,26 @@
 import type { OperatorEvent, OperatorSurface } from "./operator-api";
 
-// Reading a view never requests attention. Only newly prepared proposals do.
-export function takeReviewSurface(events: OperatorEvent[], seen: Set<string>): OperatorSurface | null {
-  let review: OperatorSurface | null = null;
+export type ReviewSurface = OperatorSurface & { id: string; attention: "review" } & (
+  | { kind: "deployment" | "vps" }
+  | { kind: "change"; system: string }
+);
+
+export function isReviewSurface(data: Record<string, unknown>): data is ReviewSurface {
+  if (data.attention !== "review" || typeof data.id !== "string" || !data.id) return false;
+  return data.kind === "deployment" || data.kind === "vps" ||
+    (data.kind === "change" && typeof data.system === "string" && !!data.system);
+}
+
+// Derive prompts from the turn itself. Reading status later in the same turn
+// must neither erase a proposal nor add a second approval control.
+export function turnReviews(events: OperatorEvent[]): ReviewSurface[] {
+  const reviews = new Map<string, ReviewSurface>();
   for (const event of events) {
     const data = event.data;
-    if (event.kind !== "surface" || data.attention !== "review" || !["deployment", "change", "vps"].includes(String(data.kind)) || typeof data.id !== "string" || !data.id) continue;
-    if (data.kind === "change" && (typeof data.system !== "string" || !data.system)) continue;
-    const key = `${data.kind}:${data.system ?? ""}:${data.id}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    review = data as OperatorSurface;
+    if (event.kind !== "surface" || !isReviewSurface(data)) continue;
+    reviews.set(`${data.kind}:${data.system ?? ""}:${data.id}`, data);
   }
-  return review;
+  return [...reviews.values()];
 }
 
 export function pendingRepositoryPicker(events: OperatorEvent[]): OperatorEvent | undefined {
@@ -28,4 +36,11 @@ export function pendingRepositoryPicker(events: OperatorEvent[]): OperatorEvent 
     return !!message?.surface?.repository && ["repository", "file", "repository-changes"].includes(message.surface.kind);
   });
   return resolved ? undefined : request;
+}
+
+// A reply to a direct question can be sent with just the attachment. Picking a
+// repo elsewhere (including on an older turn) still needs the user's own text.
+export function repositoryReply(attachment: OperatorSurface | null | undefined, pickerRun: string | undefined, latestRun: string | undefined) {
+  if (!pickerRun || pickerRun !== latestRun || attachment?.kind !== "repository" || !attachment.repository) return;
+  return "Use this repository.";
 }

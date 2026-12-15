@@ -9,6 +9,17 @@ const productNav: Record<string, { href: string; icon: WorkspaceIconName }> = {
   ci: { href: "/app/ci", icon: "changes" },
 };
 
+// The tab may be opened in the background before the destination shell mounts.
+export function productTitle(path: string) {
+  if (path === "/app/ci") return "CI";
+  if (path === "/app/sandboxes") return "Sandboxes";
+  if (path === "/app/sandboxes/developers") return "CLI and SDK";
+  if (path === "/app/sandboxes/library") return "Saved environments";
+  if (path === "/app/sandboxes/super") return "Super Sandboxes";
+  if (path.startsWith("/app/sandboxes/super/")) return "Super Sandbox";
+  if (path.startsWith("/app/sandboxes/")) return "Sandbox";
+}
+
 // Quicknav shows Home, then one item per enabled product in catalog order,
 // then Products. Wrens uses the wren mark instead of a workspace icon.
 export function quicknavItems(products: Product[] | undefined): QuicknavItem[] {
@@ -18,11 +29,17 @@ export function quicknavItems(products: Product[] | undefined): QuicknavItem[] {
     if (!product.enabled || !nav) continue;
     items.push({ href: nav.href, label: product.name, description: product.description, preview: "product", ...(product.id === "wrens" ? { wren: true } : { icon: nav.icon }) });
   }
-  items.push({ href: "/app/products", label: "Products", icon: "apps" });
+  items.push({ href: "/app/products", label: "Products", icon: "stack" });
   return items;
 }
 
+export const quicknavWorkspaceItems: QuicknavItem[] = [
+  { href: "/app/system", label: "Apps", icon: "apps" },
+  { href: "/app/changes", label: "Activity", icon: "activity" },
+  { href: "/app/agents", label: "Agents", icon: "agent" },
+  { href: "/app/billing", label: "Usage", icon: "usage" },
+];
+
 export const quicknavFooterItems: QuicknavItem[] = [
-  { href: "/app/settings", label: "Settings", icon: "settings" },
   { href: "/app/customize", label: "Customize", icon: "customize" },
 ];

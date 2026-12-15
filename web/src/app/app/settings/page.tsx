@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useState, type FormEvent } from "react";
 import { SettingsShell, SettingRow } from "@/components/settings-shell";
+import { WorkspaceIcon } from "@/components/workspace-icon";
 import { CopyValue } from "@/components/copy-value";
 import { useWorkspace } from "@/components/workspace-context";
 import { canterFetch, type Workspace } from "@/lib/canter-api";
@@ -32,17 +33,24 @@ function OrganizationName({ workspace, onRenamed }: { workspace: Workspace; onRe
 
 export default function GeneralSettingsPage() {
   const { data, error, retry } = useWorkspace();
-  return <SettingsShell active="General" title="General" description="Your organization, shared resources, and access.">
+  return <SettingsShell active="General" title="General">
     {error ? <p className={styles.notice} role="alert">{String(error)}</p> : null}
     <section className={styles.section}><h2>Organization</h2><div className={styles.card}>
-      <SettingRow title="Organization name" description="The organization you’re working in">{data ? <OrganizationName workspace={data.workspace} onRenamed={retry} /> : "Loading…"}</SettingRow>
-      <SettingRow title="Your role" description="Your access to this organization">{data?.workspace.role ?? "—"}</SettingRow>
-      <SettingRow title="Organization ID" description="Use this to connect an agent"><CopyValue value={data?.workspace.id} label="Organization ID" /></SettingRow>
+      <SettingRow title="Name">{data ? <OrganizationName workspace={data.workspace} onRenamed={retry} /> : "Loading…"}</SettingRow>
+      <SettingRow title="Your role">{data?.workspace.role ?? "—"}</SettingRow>
+      <SettingRow title="Organization ID"><CopyValue value={data?.workspace.id} label="Organization ID" /></SettingRow>
     </div></section>
     <section className={styles.section}><h2>Resources & access</h2><div className={styles.card}>
-      <SettingRow title="Shared secrets" description="Keep integration credentials in one place."><Link className={styles.button} href="/app/settings/secrets">Manage secrets</Link></SettingRow>
-      <SettingRow title="People" description="Invite people and manage their roles."><Link className={styles.button} href="/app/settings/people">Manage people</Link></SettingRow>
-      <SettingRow title="Agent access" description="Manage each agent’s permissions and revoke access."><Link className={styles.button} href="/app/settings/agent">Manage agents</Link></SettingRow>
+      {([
+        ["secrets", "lock", "Shared secrets"],
+        ["people", "profile", "People"],
+        ["agent", "agent", "Agent access"],
+      ] as const).map(([path, icon, label]) =>
+        <Link key={path} href={`/app/settings/${path}`} className={styles.shortcut}>
+          <WorkspaceIcon name={icon} width="18" height="18" />{label}
+          <WorkspaceIcon name="chevron" width="16" height="16" />
+        </Link>
+      )}
     </div></section>
   </SettingsShell>;
 }

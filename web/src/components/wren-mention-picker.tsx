@@ -1,4 +1,5 @@
 "use client";
+import { WorkspaceGlass } from "./workspace-glass";
 import { useEffect, useRef, type RefObject } from "react";
 import type { Wren } from "@/lib/wrens";
 import { wrenMentionChoices, type WrenMentionChoice } from "@/lib/wren-mentions";
@@ -28,14 +29,15 @@ export function WrenMentionPicker({ wrens, shared, query, blockedConversation, i
     input?.addEventListener("keydown", keyboard); document.addEventListener("pointerdown", outside);
     return () => { input?.removeEventListener("keydown", keyboard); document.removeEventListener("pointerdown", outside); };
   }, [inputRef, onClose]);
-  return <div ref={panel} id="context-mention-picker" className={styles.panel} role="dialog" aria-label="Mention a Wren or source" onKeyDown={event => {
+  return <div data-glass-host ref={panel} id="context-mention-picker" className={styles.panel} role="dialog" aria-label="Mention a Wren or source" onKeyDown={event => {
     if (event.key === "Escape") { event.preventDefault(); onClose(); inputRef.current?.focus(); }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
       const items = Array.from(panel.current?.querySelectorAll<HTMLButtonElement>("button[data-pick]") ?? []);
       if (items.length) items[(items.indexOf(document.activeElement as HTMLButtonElement) + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
     }
-  }}><div className={styles.results}>
+  }}>
+    <WorkspaceGlass surface="frost" /><div className={styles.results}>
     {choices.map(choice => <button data-pick type="button" key={choice.wren?.id ?? choice.kind} onClick={() => onPick(choice)}>
       {choice.wren ? <WrenAvatar shape={choice.wren.shape} palette={choice.wren.palette} size={22}/> : <WorkspaceIcon name={choice.kind === "apps" ? "apps" : choice.kind === "github" ? "folder" : "message"}/>}
       <span>{choice.label}</span><small>{choice.detail}</small>

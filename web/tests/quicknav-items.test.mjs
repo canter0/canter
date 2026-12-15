@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {quicknavItems, quicknavFooterItems} from '../src/lib/quicknav-items.ts';
+import {productTitle, quicknavItems, quicknavFooterItems, quicknavWorkspaceItems} from '../src/lib/quicknav-items.ts';
 
 const catalog = [
   {id:'wrens',name:'Wrens',description:'',enabled:true,alwaysOn:true},
@@ -28,6 +28,18 @@ test('quicknav previews recent conversations on home and describes products', ()
   assert.equal(items[1].description, 'Persistent agents.');
   assert.equal(items[2].preview, undefined);
 });
-test('quicknav footer pins account, settings, and customize in order', () => {
-  assert.deepEqual(quicknavFooterItems.map(item => item.href), ['/app/settings','/app/customize']);
+test('workspace destinations remain reachable without the sidebar and Settings only appears in the header', () => {
+  assert.deepEqual(quicknavWorkspaceItems.map(item => item.href), ['/app/system','/app/changes','/app/agents','/app/billing']);
+  assert.deepEqual(quicknavFooterItems.map(item => item.href), ['/app/customize']);
+});
+
+test('product tabs have their destination title before the page mounts', () => {
+  assert.equal(productTitle('/app/ci'), 'CI');
+  assert.equal(productTitle('/app/sandboxes'), 'Sandboxes');
+  assert.equal(productTitle('/app/sandboxes/developers'), 'CLI and SDK');
+  assert.equal(productTitle('/app/sandboxes/library'), 'Saved environments');
+  assert.equal(productTitle('/app/sandboxes/super'), 'Super Sandboxes');
+  assert.equal(productTitle('/app/sandboxes/super/one'), 'Super Sandbox');
+  assert.equal(productTitle('/app/sandboxes/one'), 'Sandbox');
+  assert.equal(productTitle('/app/settings'), undefined);
 });
