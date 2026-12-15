@@ -241,13 +241,30 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
 
   const accountControl = <div className={styles.profileAnchor} ref={accountMenu}>
     <ProfileButton name={accountName} aria-label={`Account menu for ${accountName}`} aria-haspopup="menu" aria-controls={accountOpen ? accountId : undefined} aria-expanded={accountOpen} onKeyDown={event => { if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); setAccountOpen(true); } }} onClick={() => setAccountOpen(!accountOpen)} />
-    <MotionPresence open={accountOpen}><div id={accountId} className={styles.accountMenu} role="menu" aria-label="Account" onKeyDown={moveMenuFocus}>
-      {data?.account && <div className={profileStyles.menuIdentity}><AccountAvatar account={data.account} size={48} status /><div><strong>{accountName}</strong><small>{data.account.profile?.username ? `@${data.account.profile.username} · ` : ""}{presenceLabels[data.account.profile?.presence ?? "online"]}</small></div>{data.account.profile?.status && <p>{data.account.profile.status}</p>}</div>}
-      {(data?.workspaces??(data?[data.workspace]:[])).map(workspace=><button type="button" role="menuitemradio" tabIndex={-1} aria-checked={workspace.id===data?.workspace.id} key={workspace.id} className={styles.workspaceChoice} disabled={!!switchingWorkspace} onClick={()=>void switchWorkspace(workspace.id)}><span>{workspaceDisplayName(workspace.name)}</span><small>{workspace.id===data?.workspace.id?"Current":switchingWorkspace===workspace.id?"Opening…":workspace.role}</small></button>)}
-      <button type="button" role="menuitem" tabIndex={-1} className={styles.workspaceChoice} onClick={()=>{closeAccount();setCreateOpen(true);}}><span>Create organization</span><WorkspaceIcon name="plus" width="14" height="14" /></button>
-      {workspaceSwitchError?<p role="alert" className={styles.menuLabel}>{workspaceSwitchError}</p>:null}
-      <Link role="menuitem" tabIndex={-1} prefetch={true} href="/app/account" onNavigate={closeAccount}><WorkspaceIcon name="profile" />Profile</Link>
-      <Link role="menuitem" tabIndex={-1} prefetch={true} href="/app/billing" onNavigate={closeAccount}><WorkspaceIcon name="invoice" />Usage & billing</Link>
+    <MotionPresence open={accountOpen} anchor={accountMenu}><div id={accountId} className={styles.accountMenu} role="menu" aria-label="Account" onKeyDown={moveMenuFocus} data-glass-host>
+      <WorkspaceGlass surface="frost" />
+      {data?.account && <div className={profileStyles.menuIdentity}>
+        <AccountAvatar account={data.account} size={44} status />
+        <div><strong>{accountName}</strong><small>{data.account.profile?.username ? `@${data.account.profile.username} · ` : ""}{presenceLabels[data.account.profile?.presence ?? "online"]}</small></div>
+        {data.account.profile?.status && <p>{data.account.profile.status}</p>}
+      </div>}
+      <Link role="menuitem" tabIndex={-1} prefetch={true} href="/app/account" onNavigate={() => { closeAccount(); closeNavigation(); }}><WorkspaceIcon name="profile" />Profile</Link>
+      <Link role="menuitem" tabIndex={-1} prefetch={true} href="/app/billing" onNavigate={() => { closeAccount(); closeNavigation(); }}><WorkspaceIcon name="invoice" />Usage & billing</Link>
+      <div className={profileStyles.orgHeading}>Organizations</div>
+      {(data?.workspaces ?? (data ? [data.workspace] : [])).map(workspace => {
+        const current = workspace.id === data?.workspace.id;
+        const name = workspaceDisplayName(workspace.name);
+        return <button type="button" role="menuitemradio" tabIndex={-1} aria-checked={current} key={workspace.id}
+          className={styles.workspaceChoice} title={name} disabled={!!switchingWorkspace} onClick={() => void switchWorkspace(workspace.id)}>
+          <span className={profileStyles.orgMark} aria-hidden="true">{Array.from(name)[0]?.toUpperCase()}</span>
+          <span>{name}</span>
+          {current ? <WorkspaceIcon name="check" width="16" height="16" /> : <small>{switchingWorkspace === workspace.id ? "Opening…" : workspace.role}</small>}
+        </button>;
+      })}
+      <button type="button" role="menuitem" tabIndex={-1} className={styles.workspaceChoice} onClick={() => { closeAccount(); setCreateOpen(true); }}>
+        <WorkspaceIcon name="plus" width="17" height="17" />Create organization
+      </button>
+      {workspaceSwitchError && <p role="alert" className={styles.menuLabel}>{workspaceSwitchError}</p>}
     </div></MotionPresence>
   </div>;
 

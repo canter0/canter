@@ -803,3 +803,36 @@ a.actionRow:hover { background: #1b1b1b; }
 @media (prefers-reduced-motion: reduce) {
   .shell[data-floating] .sidebar { transition: none; }
 }
+
+.profileAnchor .accountMenu {
+  width: min(288px, calc(100vw - 74px));
+  max-height: calc(100dvh - 80px);
+  padding: 8px;
+  border: 0;
+  border-radius: 22px;
+  box-shadow: var(--glass-edge), var(--glass-depth);
+  transform-origin: center;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.profileAnchor .accountMenu :is(a, .workspaceChoice) {
+  display: flex;
+  gap: 11px;
+  align-items: center;
+  justify-content: flex-start;
+  min-height: 39px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  font: 13px/19px var(--font-interface);
+  letter-spacing: -.01em;
+  color: #e2e2e2;
+}
+.profileAnchor .accountMenu :is(a, .workspaceChoice):is(:focus-visible, :hover) {
+  background: #ffffff10;
+  color: white;
+  outline: none;
+}
+.profileAnchor .accountMenu :is(a, .workspaceChoice) > svg:first-child { flex: none; width: 19px; height: 18px; color: #bcbcbc; }
+.profileAnchor .workspaceChoice > :last-child:not(:first-child) { flex: none; margin-left: auto; }
+.profileAnchor .workspaceChoice small { font-size: 11px; text-transform: capitalize; }
+@media (pointer: coarse) { .profileAnchor .accountMenu :is(a, .workspaceChoice) { min-height: 44px; } }
