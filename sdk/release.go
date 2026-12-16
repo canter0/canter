@@ -496,6 +496,23 @@ func (c *Client) exposeSpecTCP(ctx context.Context, spec Spec, result *ApplyResu
 		cause := fmt.Errorf("durable public endpoint intent does not match the requested exposure")
 		return c.escalateExposure(context.WithoutCancel(ctx), key, result, intent.OperationID, cause)
 	}
+	if intent.Phase == "prepared" {
+		// Claim attachment only after boot proof. The provider re-reads
+		// both port membership and exact ownership before changing the port.
+		if port != 22 || current.Phase != "ready" || current.CreationIntent == nil || current.CreationIntent.Phase != "ready" || intent.MutationUnresolved || intent.Prepared == nil || intent.Prepared.ID == "" || intent.Prepared.PortID == "" || intent.Prepared.Port != port {
+			return fmt.Errorf("invalid prepared SSH policy")
+		}
+		now := time.Now().UTC()
+		intent.Phase = "creating"
+		intent.MutationUnresolved = true
+		intent.AttemptedAt = &now
+		if _, written, err := c.m1.PutJSONIfMatch(ctx, key, etag, result.State); err != nil {
+			return err
+		} else if !written {
+			return fmt.Errorf("prepared SSH policy was concurrently claimed")
+		}
+		createCapable = true
+	}
 	operationID := intent.OperationID
 	matchingPolicies := 0
 	var existingPolicy NetworkPolicy
@@ -512,7 +529,7 @@ func (c *Client) exposeSpecTCP(ctx context.Context, spec Spec, result *ApplyResu
 	if matchingPolicies == 1 {
 		return c.completeExposureMode(ctx, key, result, operationID, compute.SecurityPolicy{ID: existingPolicy.ID, PortID: existingPolicy.PortID, RuleID: existingPolicy.RuleID, Port: existingPolicy.Port}, recoverableEscalation)
 	}
-	request := compute.ManagedTCPExposureRequest{ServerID: serverID, Name: name, Ownership: ownership, Port: port}
+	request := compute.ManagedTCPExposureRequest{ServerID: serverID, Name: name, Ownership: ownership, Port: port, Prepared: intent.Prepared}
 	if !createCapable {
 		if intent.Phase == "escalated" && recoverEscalated {
 			policy, recovered, lookupErr := c.compute.FindManagedTCPExposure(ctx, request)
@@ -594,6 +611,9 @@ func (c *Client) completeExposure(ctx context.Context, key string, result *Apply
 
 func (c *Client) completeExposureMode(ctx context.Context, key string, result *ApplyResult, operationID string, policy compute.SecurityPolicy, recoverEscalated bool) error {
 	persisted, err := c.mutateExposureState(ctx, key, operationID, func(current *State, intent *ExposureIntent) (bool, error) {
+		if expected := intent.Prepared; expected != nil && (expected.ID != policy.ID || expected.PortID != policy.PortID || expected.Port != policy.Port || (expected.RuleID != "" && expected.RuleID != policy.RuleID)) {
+			return false, &lifecycleFenceError{message: "prepared SSH policy changed before completion"}
+		}
 		mapped := NetworkPolicy{ID: policy.ID, PortID: policy.PortID, RuleID: policy.RuleID, Name: intent.Name, Ownership: intent.Ownership, Protocol: "tcp", Port: policy.Port}
 		recovering := recoverEscalated && current.Phase == "escalated" && intent.Phase == "escalated" && intent.MutationUnresolved
 		if (!recovering && current.Phase != "ready") || (!recovering && intent.Phase != "creating" && intent.Phase != "ready") {
@@ -605,6 +625,7 @@ func (c *Client) completeExposureMode(ctx context.Context, key string, result *A
 					return false, nil
 				}
 				intent.Phase = "ready"
+				intent.Prepared = nil
 				intent.MutationUnresolved = false
 				current.Phase = "ready"
 				current.Failure = ""
@@ -614,6 +635,7 @@ func (c *Client) completeExposureMode(ctx context.Context, key string, result *A
 		current.NetworkPolicies = append(current.NetworkPolicies, mapped)
 		current.Phase = "ready"
 		intent.Phase = "ready"
+		intent.Prepared = nil
 		intent.MutationUnresolved = false
 		current.Failure = ""
 		return true, nil

@@ -45,14 +45,20 @@ type SandboxConfig struct {
 	PreviewDomain               string
 	// ImageID pins sandboxes to a prebuilt provider image (CANTER_SANDBOX_IMAGE).
 	ImageID string
+	// FreeImageID overrides only the free headless image. Paid and graphical
+	// environments keep the default image during rollout and rollback.
+	FreeImageID string
 }
 
-// imageVersion is the build stamp baked into the pinned sandbox image.
-func (c SandboxConfig) imageVersion() string {
-	if c.ImageID == "" {
-		return ""
+func (c SandboxConfig) allocationImage(tier string, desktop bool) (id, version string) {
+	id = c.ImageID
+	if tier == "free" && !desktop && c.FreeImageID != "" {
+		id = c.FreeImageID
 	}
-	return "1"
+	if id == "" {
+		return "", ""
+	}
+	return id, "1"
 }
 
 func (c SandboxConfig) freeMax() int {
@@ -578,11 +584,12 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 	if err != nil {
 		return Sandbox{}, err
 	}
-	bootstrap, err := wrencomputer.Bootstrap(wrencomputer.BootstrapConfig{SSHPublicKey: publicKey, SSHSourceCIDR: cfg.SSHSourceCIDR, Egress: egress, ImageVersion: cfg.imageVersion(), Sandbox: true, Desktop: input.Desktop})
+	imageID, imageVersion := cfg.allocationImage(tier, input.Desktop)
+	bootstrap, err := wrencomputer.Bootstrap(wrencomputer.BootstrapConfig{SSHPublicKey: publicKey, SSHSourceCIDR: cfg.SSHSourceCIDR, Egress: egress, ImageVersion: imageVersion, Sandbox: true, Desktop: input.Desktop})
 	if err != nil {
 		return Sandbox{}, err
 	}
-	request := sdk.VPSRequest{Name: "sandbox", VCPUs: size.VCPU, MemoryMiB: size.Memory, DiskGiB: size.Disk, SSHPublicKey: publicKey, SSHCIDR: cfg.SSHSourceCIDR, ForSeconds: 0, ImageID: cfg.ImageID}
+	request := sdk.VPSRequest{Name: "sandbox", VCPUs: size.VCPU, MemoryMiB: size.Memory, DiskGiB: size.Disk, SSHPublicKey: publicKey, SSHCIDR: cfg.SSHSourceCIDR, ForSeconds: 0, ImageID: imageID}
 	plan, err := engine.PlanVPS(ctx, workspace, id, request)
 	if err != nil {
 		return Sandbox{}, fmt.Errorf("no sandbox allocation is currently available")
@@ -591,7 +598,7 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 		return Sandbox{}, fmt.Errorf("sandbox allocation exceeded its authorized bounds")
 	}
 	// Deliver network configuration and user data locally on cloned images.
-	plan.ConfigDrive = cfg.ImageID != ""
+	plan.ConfigDrive = imageID != ""
 	plan.Spec.Spec.Compute.Bootstrap = bootstrap
 	plan.Spec.Spec.Intent = "Canter sandbox for " + id
 	plan.Spec.Spec.M1.Prefix = "workspaces/" + workspace + "/sandboxes/" + id
@@ -658,6 +665,7 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 	if err = tx.Commit(ctx); err != nil {
 		return Sandbox{}, err
 	}
+	signalSandboxWorker(h.sandboxWake)
 	details := map[string]any{"name": name, "size": input.Size, "tier": tier, "desktop": input.Desktop}
 	if sourceID != "" {
 		details["snapshotId"] = sourceID
@@ -793,13 +801,14 @@ func (h *HTTPServer) RequestSandboxWake(ctx context.Context, workspace, id, acco
 	if v.Tier == "free" {
 		egress = "restricted"
 	}
-	bootstrap, err := wrencomputer.Bootstrap(wrencomputer.BootstrapConfig{SSHPublicKey: v.SSHPublicKey, SSHSourceCIDR: cfg.SSHSourceCIDR, Egress: egress, ImageVersion: cfg.imageVersion(), Sandbox: true, Desktop: v.Desktop})
+	imageID, imageVersion := cfg.allocationImage(v.Tier, v.Desktop)
+	bootstrap, err := wrencomputer.Bootstrap(wrencomputer.BootstrapConfig{SSHPublicKey: v.SSHPublicKey, SSHSourceCIDR: cfg.SSHSourceCIDR, Egress: egress, ImageVersion: imageVersion, Sandbox: true, Desktop: v.Desktop})
 	if err != nil {
 		return err
 	}
 	generation := v.Generation + 1
 	allocation := id + "-g" + strconv.Itoa(generation)
-	request := sdk.VPSRequest{Name: "sandbox", VCPUs: size.VCPU, MemoryMiB: size.Memory, DiskGiB: size.Disk, SSHPublicKey: v.SSHPublicKey, SSHCIDR: cfg.SSHSourceCIDR, ForSeconds: 0, ImageID: cfg.ImageID}
+	request := sdk.VPSRequest{Name: "sandbox", VCPUs: size.VCPU, MemoryMiB: size.Memory, DiskGiB: size.Disk, SSHPublicKey: v.SSHPublicKey, SSHCIDR: cfg.SSHSourceCIDR, ForSeconds: 0, ImageID: imageID}
 	plan, err := engine.PlanVPS(ctx, workspace, allocation, request)
 	if err != nil {
 		return fmt.Errorf("no sandbox allocation is currently available")
@@ -808,7 +817,7 @@ func (h *HTTPServer) RequestSandboxWake(ctx context.Context, workspace, id, acco
 		return fmt.Errorf("sandbox allocation exceeded its authorized bounds")
 	}
 	// Deliver network configuration and user data locally on cloned images.
-	plan.ConfigDrive = cfg.ImageID != ""
+	plan.ConfigDrive = imageID != ""
 	plan.Spec.Spec.Compute.Bootstrap = bootstrap
 	plan.Spec.Spec.Intent = "Canter sandbox for " + allocation
 	plan.Spec.Spec.M1.Prefix = "workspaces/" + workspace + "/sandboxes/" + id + "/g" + strconv.Itoa(generation)
@@ -826,6 +835,7 @@ func (h *HTTPServer) RequestSandboxWake(ctx context.Context, workspace, id, acco
 	if err = tx.Commit(ctx); err != nil {
 		return err
 	}
+	signalSandboxWorker(h.sandboxWake)
 	_ = h.service.Store.Audit(ctx, workspace, actor, "sandbox.woke", id, map[string]any{})
 	return nil
 }
@@ -917,23 +927,31 @@ type sandboxAgentClient interface {
 	Close()
 }
 
+// Each RPC releases its own SSH session. The pooled client owns the
+// underlying transport and closes it on idle, including after eviction.
+type pooledSandboxClient struct{ *wrencomputer.Client }
+
+func (pooledSandboxClient) Close() {}
+
 func (h *HTTPServer) dialSandbox(config wrencomputer.Config) (sandboxAgentClient, error) {
 	if h.sandboxDial != nil {
 		return h.sandboxDial(config)
 	}
-	return wrencomputer.NewSSH(config)
+	if !config.UserFiles {
+		return wrencomputer.NewSSH(config)
+	}
+	client, err := h.sandboxClients.Get(config)
+	if err != nil {
+		return nil, err
+	}
+	return pooledSandboxClient{client}, nil
 }
 
 func (h *HTTPServer) sandboxClient(ctx context.Context, v Sandbox) (sandboxAgentClient, error) {
 	if (v.Phase != "ready" && v.Phase != "save_failed") || v.Address == "" {
 		return nil, fmt.Errorf("%w: this sandbox is not ready", ErrConflict)
 	}
-	key, err := h.config.Secrets.open(v.KeyVersion, v.KeyCiphertext, secretBinding(v.WorkspaceID, v.ID, "sandbox-ssh"))
-	if err != nil {
-		return nil, err
-	}
-	defer clear(key)
-	client, err := h.dialSandbox(wrencomputer.Config{Address: v.Address, PrivateKeyPEM: key, HostKeySHA256: v.HostFingerprint, UserFiles: true})
+	client, err := h.sandboxGuestClient(v, true)
 	if err != nil {
 		return nil, err
 	}
@@ -966,6 +984,15 @@ func (s *Store) SandboxPlans(ctx context.Context, workspace string) ([]sdk.VPSPl
 // SandboxDispatcher resumes sandbox intents: provisioning, checkpointed sleep,
 // wake-restore, verified deletion, idle auto-sleep, and free-hour accounting.
 type SandboxDispatcher struct{ Server *HTTPServer }
+
+// These coalescing hints only shorten the wait for a database scan. The
+// database remains authoritative across restarts and other replicas.
+func signalSandboxWorker(wake chan<- struct{}) {
+	select {
+	case wake <- struct{}{}:
+	default:
+	}
+}
 
 func (d *SandboxDispatcher) Run(ctx context.Context) error {
 	if d.Server == nil {
@@ -1023,6 +1050,7 @@ func (d *SandboxDispatcher) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-tick.C:
+		case <-d.Server.sandboxWake:
 		}
 	}
 }
@@ -1076,6 +1104,9 @@ func (d *SandboxDispatcher) save(ctx context.Context, v *Sandbox) error {
 	}
 	if err != nil {
 		return err
+	}
+	if v.observedPhase != v.Phase && !sandboxStarting(*v) {
+		signalSandboxWorker(d.Server.sandboxCommandsWake)
 	}
 	v.observedPhase = v.Phase
 	return nil
@@ -1275,12 +1306,19 @@ func (d *SandboxDispatcher) Reconcile(ctx context.Context, workspace, id string)
 		v.Failure = "Waiting for the provider VM."
 		return d.save(ctx, &v)
 	}
-	fingerprint, e := engine.VPSHostFingerprint(operation, v.Plan)
+	fingerprint := state.VerifiedVPSHostFingerprint(v.Plan)
+	var e error
+	if fingerprint == "" {
+		fingerprint, e = engine.VPSHostFingerprint(operation, v.Plan)
+	}
 	if e != nil || !strings.HasPrefix(fingerprint, "SHA256:") {
 		return fail("Sandbox identity could not be verified.", firstErr(e, ErrConflict))
 	}
 	v.Address, v.HostFingerprint = state.Resources[0].Address, fingerprint
-	client, e := d.sandboxDirectClient(v)
+	// A fresh guest needs only a capability probe. Use the same restricted
+	// client as the first command. Restore still uses a private client.
+	restoring := v.CurrentSnapshotID != "" || v.CheckpointObject.Key != ""
+	client, e := h.sandboxGuestClient(v, !restoring)
 	if e != nil {
 		return e
 	}
@@ -1293,7 +1331,7 @@ func (d *SandboxDispatcher) Reconcile(ctx context.Context, workspace, id string)
 		_ = d.save(ctx, &v)
 		return e
 	}
-	if v.CurrentSnapshotID != "" || v.CheckpointObject.Key != "" {
+	if restoring {
 		restoreView := v // immutable view for the monitor — v mutates after restore
 		restore, restoreCancel := context.WithTimeout(ctx, 6*time.Hour)
 		monitorDone := make(chan struct{})
@@ -1445,12 +1483,16 @@ func reinstallSandboxPackages(ctx context.Context, client sandboxAgentClient) st
 }
 
 func (d *SandboxDispatcher) sandboxDirectClient(v Sandbox) (sandboxAgentClient, error) {
-	key, err := d.Server.config.Secrets.open(v.KeyVersion, v.KeyCiphertext, secretBinding(v.WorkspaceID, v.ID, "sandbox-ssh"))
+	return d.Server.sandboxGuestClient(v, false)
+}
+
+func (h *HTTPServer) sandboxGuestClient(v Sandbox, userFiles bool) (sandboxAgentClient, error) {
+	key, err := h.config.Secrets.open(v.KeyVersion, v.KeyCiphertext, secretBinding(v.WorkspaceID, v.ID, "sandbox-ssh"))
 	if err != nil {
 		return nil, err
 	}
 	defer clear(key)
-	return d.Server.dialSandbox(wrencomputer.Config{Address: v.Address, PrivateKeyPEM: key, HostKeySHA256: v.HostFingerprint})
+	return h.dialSandbox(wrencomputer.Config{Address: v.Address, PrivateKeyPEM: key, HostKeySHA256: v.HostFingerprint, UserFiles: userFiles})
 }
 
 func firstErr(err, fallback error) error {

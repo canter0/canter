@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/netip"
 	"strings"
+	"time"
 
 	"github.com/canter0/canter/internal/provider/compute"
 	"golang.org/x/crypto/ssh"
@@ -73,27 +74,32 @@ func (c *Client) PlanVPS(ctx context.Context, workspace, id string, request VPSR
 	if !safeM1Segment.MatchString(workspace) || !safeM1Segment.MatchString(id) {
 		return VPSPlan{}, fmt.Errorf("invalid VPS ownership namespace")
 	}
-	resolver, ok := c.compute.(interface {
-		ResolveSize(context.Context, int, int, int, string) (compute.Shape, string, []string, error)
-	})
-	if !ok {
-		return VPSPlan{}, fmt.Errorf("VM catalog is unavailable")
-	}
-	shape, image, networks, err := resolver.ResolveSize(ctx, request.VCPUs, request.MemoryMiB, request.DiskGiB, "ubuntu-24.04")
-	if err != nil {
-		return VPSPlan{}, err
-	}
+	var shape compute.Shape
+	var image string
+	var networks []string
+	var err error
 	if request.ImageID != "" {
-		validator, ok := c.compute.(interface {
-			ResolveImageID(context.Context, string) error
+		resolver, ok := c.compute.(interface {
+			ResolveSizePinned(context.Context, int, int, int, string) (compute.Shape, string, []string, error)
 		})
 		if !ok {
 			return VPSPlan{}, fmt.Errorf("pinned VM images are unavailable")
 		}
-		if err := validator.ResolveImageID(ctx, request.ImageID); err != nil {
-			return VPSPlan{}, err
+		shape, image, networks, err = resolver.ResolveSizePinned(ctx, request.VCPUs, request.MemoryMiB, request.DiskGiB, request.ImageID)
+		if err == nil && image != request.ImageID {
+			return VPSPlan{}, fmt.Errorf("pinned VM image changed during allocation")
 		}
-		image = request.ImageID
+	} else {
+		resolver, ok := c.compute.(interface {
+			ResolveSize(context.Context, int, int, int, string) (compute.Shape, string, []string, error)
+		})
+		if !ok {
+			return VPSPlan{}, fmt.Errorf("VM catalog is unavailable")
+		}
+		shape, image, networks, err = resolver.ResolveSize(ctx, request.VCPUs, request.MemoryMiB, request.DiskGiB, "ubuntu-24.04")
+	}
+	if err != nil {
+		return VPSPlan{}, err
 	}
 	imageLabel := "ubuntu-24.04"
 	if request.ImageID != "" {
@@ -186,7 +192,72 @@ func (c *Client) ApplyVPS(ctx context.Context, plan VPSPlan) (State, error) {
 		}
 		return result.State, err
 	}
+	result.State.bootReceipt = state.bootReceipt
 	return result.State, nil
+}
+
+type detachedPolicyProvider interface {
+	PrepareManagedTCP(context.Context, compute.ManagedTCPExposureRequest) (compute.SecurityPolicy, error)
+}
+
+func newSSHPreparation(spec Spec, serverID string) *ExposureIntent {
+	sum := sha256.Sum256([]byte(spec.Spec.M1.Prefix))
+	now := time.Now().UTC()
+	return &ExposureIntent{OperationID: "expose-" + newID(), ServerID: serverID, Name: spec.Metadata.Name + "-ssh", Ownership: fmt.Sprintf("sha256:%x", sum), Protocol: "tcp", Port: 22, Phase: "preparing", MutationUnresolved: true, CreatedAt: now, AttemptedAt: &now}
+}
+
+// prepareVPSSSH never attaches a policy. Re-entry can adopt a provable
+// partial but cannot issue a second create on an indeterminate response.
+func (c *Client) prepareVPSSSH(ctx context.Context, key string, state *State, claim *ExposureIntent) error {
+	provider, ok := c.compute.(detachedPolicyProvider)
+	if !ok {
+		return fmt.Errorf("detached SSH preparation is unavailable")
+	}
+	intent := state.ExposureIntent
+	req := compute.ManagedTCPExposureRequest{ServerID: claim.ServerID, Name: claim.Name, Ownership: claim.Ownership, Port: claim.Port}
+	if intent.ServerID != req.ServerID || intent.Name != req.Name || intent.Ownership != req.Ownership || intent.Protocol != "tcp" || intent.Port != 22 {
+		return fmt.Errorf("SSH preparation does not match the approved VM")
+	}
+	var policy compute.SecurityPolicy
+	var err error
+	if intent.OperationID == claim.OperationID {
+		policy, err = provider.PrepareManagedTCP(ctx, req)
+		if err != nil {
+			return fmt.Errorf("prepare detached SSH policy: %w", err)
+		}
+	} else {
+		var partial *compute.AmbiguousManagedResourceError
+		_, _, err = c.compute.FindManagedTCPExposure(ctx, req)
+		if !errors.As(err, &partial) || partial.OwnedPolicy == nil || partial.OwnedPolicy.ID == "" || partial.OwnedPolicy.PortID == "" || partial.OwnedPolicy.Port != 22 || partial.OwnedPolicy.RuleID == "" {
+			return fmt.Errorf("SSH policy preparation is unresolved")
+		}
+		policy = *partial.OwnedPolicy
+	}
+	prepared, err := c.mutateExposureState(ctx, key, intent.OperationID, func(current *State, e *ExposureIntent) (bool, error) {
+		if current.Phase != "creating" || current.CreationIntent == nil || current.CreationIntent.OperationID != state.CreationIntent.OperationID || len(current.CreationIntent.Resources) != 1 || current.CreationIntent.Resources[0].AttemptID != state.CreationIntent.Resources[0].AttemptID || e.Phase != "preparing" || e.ServerID != req.ServerID {
+			return false, &lifecycleFenceError{message: "SSH preparation lost its lifecycle fence"}
+		}
+		if policy.ID == "" {
+			// Preparation was skipped before any mutation. Retain the
+			// original post-proof claim path for this allocation.
+			current.ExposureIntent = nil
+			return true, nil
+		}
+		e.Prepared = &policy
+		e.Phase = "prepared"
+		e.MutationUnresolved = false
+		return true, nil
+	})
+	if err != nil {
+		if isLifecycleFenceError(err) && policy.ID != "" {
+			if cleanupErr := c.cleanupExposureAfterFence(context.WithoutCancel(ctx), key, intent.OperationID, policy.ID); cleanupErr != nil {
+				return fmt.Errorf("%w; cleanup: %v", err, cleanupErr)
+			}
+		}
+		return err
+	}
+	*state = prepared
+	return nil
 }
 
 // recoverVPSSSHExposure resumes the same previously approved named and owned
@@ -224,6 +295,24 @@ func (c *Client) recoverVPSSSHExposure(ctx context.Context, spec Spec, result *A
 	return c.exposeSpecTCP(ctx, spec, result, true, 22, name, ownership)
 }
 
+type vpsBootReceipt struct {
+	sandbox, server, key, operation string
+	proof                           BootProof
+}
+
+// VerifiedVPSHostFingerprint reuses evidence only for the same allocation
+// in this apply. An empty result requires the ordinary durable lookup.
+func (s State) VerifiedVPSHostFingerprint(plan VPSPlan) string {
+	r := s.bootReceipt
+	if r == nil || s.Phase != "ready" || s.Sandbox != r.sandbox || plan.Spec.Metadata.Name != r.sandbox ||
+		s.CreationIntent == nil || s.CreationIntent.OperationID != r.operation || s.CreationIntent.ImageID != plan.ImageID ||
+		len(s.Resources) != 1 || s.Resources[0].ID != r.server || len(s.ProofKeys) != 1 || s.ProofKeys[0] != r.key {
+		return ""
+	}
+	value, _ := vpsFingerprint(plan, r.proof)
+	return value
+}
+
 func (c *Client) VPSHostFingerprint(ctx context.Context, plan VPSPlan) (string, error) {
 	var state State
 	if err := c.m1.Get(ctx, stateKey(plan.Spec), &state); err != nil {
@@ -236,6 +325,10 @@ func (c *Client) VPSHostFingerprint(ctx context.Context, plan VPSPlan) (string, 
 	if err := c.m1.Get(ctx, state.ProofKeys[0], &proof); err != nil {
 		return "", err
 	}
+	return vpsFingerprint(plan, proof)
+}
+
+func vpsFingerprint(plan VPSPlan, proof BootProof) (string, error) {
 	value, err := base64.StdEncoding.DecodeString(proof.MessageBase64)
 	if err != nil || proof.Sandbox != plan.Spec.Metadata.Name || proof.Status != "booted" || proof.ExitCode != 0 || !strings.HasPrefix(strings.TrimSpace(string(value)), "SHA256:") {
 		return "", fmt.Errorf("VM has no verified SSH host fingerprint")

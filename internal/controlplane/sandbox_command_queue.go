@@ -92,6 +92,7 @@ func (h *HTTPServer) submitSandboxCommand(ctx context.Context, v Sandbox, input 
 	if err = tx.Commit(ctx); err != nil {
 		return nil, err
 	}
+	signalSandboxWorker(h.sandboxCommandsWake)
 	_ = s.Audit(ctx, v.WorkspaceID, p.Actor, "sandbox.command_queued", v.ID, map[string]any{"jobId": q.id})
 	return sandboxJobView(wrencomputer.Job{ID: q.id, Status: "queued"}), nil
 }
@@ -237,6 +238,7 @@ func (d *SandboxDispatcher) runQueuedSandboxCommands(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
+		case <-d.Server.sandboxCommandsWake:
 		}
 		if time.Now().After(nextCleanup) {
 			s := d.Server.service.Store

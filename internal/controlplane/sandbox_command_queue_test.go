@@ -181,3 +181,36 @@ func TestSandboxCommandQueueCredentials(t *testing.T) {
 		t.Fatal("revoked authority still launched commands")
 	}
 }
+
+func TestSandboxDispatchHintsFollowCommit(t *testing.T) {
+	ctx := context.Background()
+	f := sandboxFixture(t)
+	f.enable(t)
+	v := f.create(t, "wake", "free-1x1", http.StatusAccepted)
+	check := func(ch <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-ch:
+		default:
+			t.Fatal("missing dispatcher signal")
+		}
+	}
+	check(f.h.sandboxWake)
+	if _, err := f.s.Sandbox(ctx, v.WorkspaceID, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	submitWaitingJob(t, f, v, "jobs", "echo first")
+	submitWaitingJob(t, f, v, "jobs", "echo second")
+	check(f.h.sandboxCommandsWake)
+	if len(f.h.sandboxCommandsWake) != 0 {
+		t.Fatal("queue hints did not coalesce")
+	}
+	d := SandboxDispatcher{Server: f.h}
+	if err := d.Reconcile(ctx, v.WorkspaceID, v.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(f.h.sandboxCommandsWake)
+	if ran, err := f.h.dispatchSandboxCommand(ctx); err != nil || !ran {
+		t.Fatalf("queued command did not run after readiness: %v", err)
+	}
+}

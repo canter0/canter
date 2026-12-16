@@ -96,6 +96,9 @@ type CIAdmissionConfig struct {
 
 type HTTPServer struct {
 	computerClients     wrencomputer.ClientPool
+	sandboxClients      wrencomputer.ClientPool
+	sandboxWake         chan struct{}
+	sandboxCommandsWake chan struct{}
 	sandboxDial         func(wrencomputer.Config) (sandboxAgentClient, error)
 	sandboxTerminalOpen func(context.Context, Sandbox, int, int) (terminalIO, error)
 	terminals           *terminalManager
@@ -123,7 +126,14 @@ type HTTPServer struct {
 
 func NewHTTPServer(service *Service, config HTTPConfig) http.Handler {
 	passkeys, _ := newPasskeys(config.PublicURL)
-	return &HTTPServer{passkeys: passkeys, service: service, config: config, limits: newRequestLimiter(), oauth: newOAuthProviders(config), artifactUploads: make(chan struct{}, 2), audioUploads: make(chan struct{}, 2), mcpRequests: make(chan struct{}, 8), mcpLargeBodies: make(chan struct{}, 1), ciEvidenceSlots: make(chan struct{}, ciEvidenceHTTPConcurrency), metrics: newHTTPMetrics()}
+	return &HTTPServer{
+		passkeys: passkeys, service: service, config: config, limits: newRequestLimiter(),
+		oauth: newOAuthProviders(config), metrics: newHTTPMetrics(),
+		sandboxWake: make(chan struct{}, 1), sandboxCommandsWake: make(chan struct{}, 1),
+		artifactUploads: make(chan struct{}, 2), audioUploads: make(chan struct{}, 2),
+		mcpRequests: make(chan struct{}, 8), mcpLargeBodies: make(chan struct{}, 1),
+		ciEvidenceSlots: make(chan struct{}, ciEvidenceHTTPConcurrency),
+	}
 }
 
 func (h *HTTPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
