@@ -644,7 +644,12 @@ func TestSandboxWakeReplanAndPolicy(t *testing.T) {
 	f := sandboxFixture(t)
 	ctx := context.Background()
 	f.enable(t)
+	f.h.config.Sandboxes.ImageID = "default-image"
+	f.h.config.Sandboxes.FreeImageID = "free-image"
 	v := f.ready(t, f.create(t, "dev", "free-1x1", http.StatusAccepted))
+	if f.engine.lastRequest.ImageID != "free-image" || !v.Plan.ConfigDrive {
+		t.Fatal("free creation did not select its image")
+	}
 	firstPlan := v.Plan.Spec.Metadata.Name
 	if _, err := f.s.pool.Exec(ctx, `UPDATE sandboxes SET phase='sleeping' WHERE id=$1`, v.ID); err != nil {
 		t.Fatal(err)
@@ -671,6 +676,9 @@ func TestSandboxWakeReplanAndPolicy(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, _ = f.s.Sandbox(ctx, f.space.ID, v.ID)
+	if f.engine.lastRequest.ImageID != "free-image" || !v.Plan.ConfigDrive {
+		t.Fatal("wake lost free image pin")
+	}
 	if v.Generation != 2 || v.Plan.Spec.Metadata.Name != firstPlan+"-g2" || !strings.HasSuffix(v.Plan.Spec.Spec.M1.Prefix, "/g2") {
 		t.Fatalf("wake replan: gen=%d name=%s prefix=%s", v.Generation, v.Plan.Spec.Metadata.Name, v.Plan.Spec.Spec.M1.Prefix)
 	}
@@ -4622,5 +4630,23 @@ func TestSandboxUnlimitedHoursGrant(t *testing.T) {
 	checkList(false, 50*3600)
 	if err := f.h.RequestSandboxWake(ctx, workspace, v.ID, f.account.ID, actor); !errors.Is(err, ErrCapacity) {
 		t.Fatalf("wake after revocation: %v", err)
+	}
+}
+
+func TestSandboxFreeImageIsolation(t *testing.T) {
+	cfg := SandboxConfig{ImageID: "default", FreeImageID: "free"}
+	for _, tc := range []struct {
+		tier    string
+		desktop bool
+		want    string
+	}{{"free", false, "free"}, {"paid", false, "default"}, {"paid", true, "default"}, {"free", true, "default"}} {
+		id, version := cfg.allocationImage(tc.tier, tc.desktop)
+		if id != tc.want || version != "1" {
+			t.Fatalf("unexpected allocation for %v: %s %s", tc, id, version)
+		}
+	}
+	cfg.ImageID = ""
+	if id, version := cfg.allocationImage("paid", true); id != "" || version != "" {
+		t.Fatal("unpinned desktop got an image fast path")
 	}
 }

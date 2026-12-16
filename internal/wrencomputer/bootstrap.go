@@ -104,6 +104,13 @@ CANTER_NETWORK
 fi
 `
 
+const sandboxResolver = `[Resolve]\nDNS=1.1.1.1 9.9.9.9\nDomains=~.\n`
+const installSandboxResolver = `mkdir -p /etc/systemd/resolved.conf.d
+printf '` + sandboxResolver + `' > /etc/systemd/resolved.conf.d/canter.conf
+`
+const installGuestSSH = `printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nAllowUsers wren\nAllowTcpForwarding no\nX11Forwarding no\nPermitTunnel no\n' > /etc/ssh/sshd_config.d/00-canter-computer.conf
+`
+
 const headlessInstall = `apt-get install -y --no-install-recommends python3 python-is-python3 ` + bootstrapSandboxPackages + ` openssh-server ufw ca-certificates
 `
 
@@ -259,14 +266,16 @@ CANTER_UNIT
 `)
 	}
 	if !config.Desktop || config.Sandbox {
-		write(`mkdir -p /etc/systemd/resolved.conf.d
-printf '[Resolve]\nDNS=1.1.1.1 9.9.9.9\nDomains=~.\n' > /etc/systemd/resolved.conf.d/canter.conf
-systemctl restart systemd-resolved
+		// Fresh images already loaded this drop-in at boot. Older images
+		// still get the same configuration before we restrict egress.
+		write(`if ! printf '` + sandboxResolver + `' | cmp -s - /etc/systemd/resolved.conf.d/canter.conf || ! systemctl is-active --quiet systemd-resolved; then
+` + installSandboxResolver + `systemctl restart systemd-resolved
+fi
+systemctl is-active --quiet systemd-resolved
 `)
 	}
-	write(`printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin no\nAllowUsers wren\nAllowTcpForwarding no\nX11Forwarding no\nPermitTunnel no\n' > /etc/ssh/sshd_config.d/00-canter-computer.conf
-ufw default deny incoming
-`)
+	write(installGuestSSH)
+	write("ufw default deny incoming\n")
 	if config.Egress == "" || config.Egress == "standard" {
 		write("ufw default allow outgoing\n")
 	}
@@ -293,10 +302,9 @@ ufw allow out to any port 123 proto udp
 	write(`ufw --force enable
 install -d -m 755 -o root -g root /run/sshd
 sshd -t
-systemctl daemon-reload
 `)
 	if config.Desktop {
-		write("systemctl enable --now canter-desktop.service\n")
+		write("systemctl daemon-reload\nsystemctl enable --now canter-desktop.service\n")
 	}
 	write(`systemctl restart ssh
 systemctl is-active --quiet ssh
@@ -321,14 +329,19 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256 | awk '{print $2}'
 // rules). It ends by cleaning the machine for imaging and powering off.
 func ImageBuildBootstrap(version string) string {
 	return `#!/bin/bash
+set -e
 ` + bootstrapPreamble + `apt-get update -qq
 ` + headlessInstall + createWrenAccount + `install -d -m 755 -o root -g root /opt/canter
-` + installCanterApt + `touch /opt/canter/sandbox
+` + installCanterApt + installSandboxResolver + installGuestSSH + `touch /opt/canter/sandbox
 printf '%s\n' '` + version + `' > /opt/canter/sandbox-image-version
 apt-get clean
-if command -v cloud-init >/dev/null; then cloud-init clean --logs --machine-id || true; fi
+# Keep package indexes for canter-apt install on the first boot.
+rm -f /var/cache/apt/*.bin
+cloud-init clean --logs --machine-id --seed
 rm -f /etc/ssh/ssh_host_*
 truncate -s 0 /var/log/wtmp /var/log/btmp /var/log/lastlog /var/log/faillog 2>/dev/null || true
+sync
+fstrim / || true
 ) > "$canter_computer_install_log" 2>&1
 poweroff
 `

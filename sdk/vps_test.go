@@ -4,6 +4,9 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -104,5 +107,168 @@ func TestVPSCancelledBeforeCreateCannotReappear(t *testing.T) {
 	}
 	if provider.createCalls != 0 {
 		t.Fatal("late create escaped deletion fence")
+	}
+}
+
+type pinnedSizeCompute struct{ *fakeCompute }
+
+func (p pinnedSizeCompute) ResolveSizePinned(_ context.Context, cpu, mem, disk int, image string) (compute.Shape, string, []string, error) {
+	return compute.Shape{ID: "small", VCPU: cpu, Memory: mem, GB: disk}, image, []string{"network"}, nil
+}
+
+func TestPlanVPSPinnedWithoutAliasResolver(t *testing.T) {
+	c, _, provider, _ := testClient(testSpec())
+	c.compute = pinnedSizeCompute{provider}
+	req := validVPSRequest(t)
+	req.ImageID = "only-image"
+	plan, err := c.PlanVPS(context.Background(), "workspace", "sandbox", req)
+	if err != nil || plan.ImageID != req.ImageID || plan.Spec.Spec.Compute.Image != req.ImageID || plan.Shape.Memory != req.MemoryMiB {
+		t.Fatalf("pinned lookup: %v %+v", err, plan.Shape)
+	}
+}
+
+type preparingCompute struct {
+	*fakeCompute
+	prepare      func(State) error
+	preparations int
+}
+
+func (p *preparingCompute) PrepareManagedTCP(ctx context.Context, req compute.ManagedTCPExposureRequest) (compute.SecurityPolicy, error) {
+	p.preparations++
+	var state State
+	if err := p.store.Get(ctx, p.stateKey, &state); err != nil {
+		return compute.SecurityPolicy{}, err
+	}
+	if state.Phase != "creating" || state.CreationIntent.Resources[0].Phase != "active" || state.ExposureIntent == nil ||
+		state.ExposureIntent.Phase != "preparing" || !state.ExposureIntent.MutationUnresolved || state.ExposureIntent.ServerID != req.ServerID ||
+		state.ExposureIntent.Ownership != req.Ownership || req.Port != 22 || p.exposeCalls != 0 {
+		return compute.SecurityPolicy{}, errors.New("preparation was not fenced")
+	}
+	if err := p.prepare(state); err != nil {
+		return compute.SecurityPolicy{}, err
+	}
+	return compute.SecurityPolicy{ID: "policy-1", RuleID: "rule-1", PortID: "port-1", Port: 22}, nil
+}
+func TestVPSPrepareDetachedPolicyAndReuseReceipt(t *testing.T) {
+	ctx := context.Background()
+	for _, mode := range []string{"ok", "foreign", "guest failure", "destroyed", "ambiguous"} {
+		t.Run(mode, func(t *testing.T) {
+			spec := testSpec()
+			c, store, provider, _ := testClient(spec)
+			store.autoProof = false
+			plan := recoveryTestPlan(spec)
+			plan.ConfigDrive = true
+			p := &preparingCompute{fakeCompute: provider}
+			c.compute = p
+			p.prepare = func(state State) error {
+				const fingerprint = "SHA256:guest"
+				proof := BootProof{Sandbox: spec.Metadata.Name, Status: "booted", MessageBase64: base64.StdEncoding.EncodeToString([]byte(fingerprint))}
+				switch mode {
+				case "foreign":
+					proof.Sandbox = "foreign"
+				case "guest failure":
+					proof.Status = "failed"
+					proof.ExitCode = 2
+				case "destroyed":
+					state.Phase = "destroyed"
+					return store.PutJSON(ctx, stateKey(spec), state)
+				case "ambiguous":
+					return errors.New("lost provider response")
+				}
+				return store.PutJSON(ctx, state.ProofKeys[0], proof)
+			}
+			p.assertExposure = func(s State) error {
+				if s.Phase != "ready" || s.CreationIntent.Phase != "ready" || s.CreationIntent.Resources[0].Phase != "ready" || s.ExposureIntent.Phase != "creating" || !s.ExposureIntent.MutationUnresolved {
+					return fmt.Errorf("attachment preceded proof or claim")
+				}
+				return nil
+			}
+			got, err := c.ApplyVPS(ctx, plan)
+			if p.preparations != 1 {
+				t.Fatalf("preparations=%d: %v", p.preparations, err)
+			}
+			if mode != "ok" {
+				if err == nil || p.exposeCalls != 0 || got.VerifiedVPSHostFingerprint(plan) != "" {
+					t.Fatal("failed boot exposed an endpoint or a receipt")
+				}
+				if mode == "ambiguous" {
+					if _, retryErr := c.ApplyVPS(ctx, plan); retryErr == nil || p.preparations != 1 || p.exposeCalls != 0 {
+						t.Fatal("replayed unresolved policy creation")
+					}
+				}
+				return
+			}
+			if err != nil || got.VerifiedVPSHostFingerprint(plan) != "SHA256:guest" || p.exposeCalls != 1 {
+				t.Fatalf("verified receipt: %q, %v", got.VerifiedVPSHostFingerprint(plan), err)
+			}
+			var durable State
+			if err := store.Get(ctx, stateKey(spec), &durable); err != nil || durable.VerifiedVPSHostFingerprint(plan) != "" {
+				t.Fatal("receipt cache was persisted")
+			}
+			if fingerprint, err := c.VPSHostFingerprint(ctx, plan); err != nil || fingerprint != "SHA256:guest" {
+				t.Fatal("durable fingerprint recovery failed")
+			}
+			got.Resources[0].ID = "replacement"
+			if got.VerifiedVPSHostFingerprint(plan) != "" {
+				t.Fatal("cached receipt crossed VM replacement")
+			}
+			if _, err := c.ApplyVPS(ctx, plan); err != nil || p.preparations != 1 || p.exposeCalls != 1 {
+				t.Fatalf("prepared policy replayed: %v", err)
+			}
+		})
+	}
+}
+
+func TestVPSProofReadyIsOneFencedWrite(t *testing.T) {
+	spec := testSpec()
+	c, store, _, _ := testClient(spec)
+	ctx := context.Background()
+	key := stateKey(spec)
+	state := readyState(spec, "operation", "vm")
+	state.Phase = "creating"
+	state.Failure = "interrupted"
+	state.CreationIntent.Phase = "creating"
+	r := &state.CreationIntent.Resources[0]
+	r.Phase = "active"
+	r.AttemptID = "current"
+	if err := store.PutJSON(ctx, key, state); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range [][2]string{{"old", "current"}, {"operation", "previous"}} {
+		if _, err := c.persistResourceReady(ctx, key, test[0], 0, test[1]); !isLifecycleFenceError(err) {
+			t.Fatalf("accepted a stale proof: %v", err)
+		}
+	}
+	ready, err := c.persistResourceReady(ctx, key, "operation", 0, "current")
+	if err != nil || ready.Phase != "ready" || ready.CreationIntent.Phase != "ready" || ready.CreationIntent.Resources[0].Phase != "ready" || ready.Failure != "" || store.versions[key] != 2 {
+		t.Fatalf("ready transition: %v, version %d, %v", ready.Phase, store.versions[key], err)
+	}
+	// A worker from a previous release may have written only resource readiness.
+	r.Phase = "ready"
+	if err := store.PutJSON(ctx, key, state); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.reconcileCreation(ctx, spec, key, &state, true); err != nil || state.Phase != "ready" {
+		t.Fatalf("cannot resume old state: %v", err)
+	}
+}
+
+func TestVPSPreparedPolicyIsRemovedOnBadBoot(t *testing.T) {
+	spec := testSpec()
+	ctx := context.Background()
+	c, store, provider, _ := testClient(spec)
+	plan := recoveryTestPlan(spec)
+	plan.ConfigDrive = true
+	p := &preparingCompute{fakeCompute: provider, prepare: func(s State) error {
+		return store.PutJSON(ctx, s.ProofKeys[0], BootProof{Sandbox: spec.Metadata.Name, Status: "failed", ExitCode: 1})
+	}}
+	c.compute = p
+	if _, err := c.ApplyVPS(ctx, plan); err == nil || p.exposeCalls != 0 {
+		t.Fatal("unverified VM became accessible")
+	}
+	c.compute = &recoveryCompute{fakeCompute: provider, findErr: ownedPartialPolicyErr()}
+	got, err := c.DestroyVPS(ctx, plan)
+	if err != nil || got.Phase != "destroyed" || len(provider.deletedServers) != 1 || len(provider.deletedPolicies) != 1 || provider.deletedPolicies[0] != "policy-1" {
+		t.Fatalf("failed boot cleanup: %s, %v", got.Phase, err)
 	}
 }

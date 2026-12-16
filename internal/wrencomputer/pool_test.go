@@ -30,6 +30,13 @@ func TestPinnedTransportReusedAcrossOperations(t *testing.T) {
 	if c.connection != first || first == nil {
 		t.Fatal("SSH transport was not reused")
 	}
+	otherScope := cfg
+	otherScope.UserFiles = !cfg.UserFiles
+	restricted, err := pool.Get(otherScope)
+	if err != nil || restricted == c || restricted.config.UserFiles != otherScope.UserFiles {
+		t.Fatal("file authorization crossed the transport cache")
+	}
+	defer restricted.Close()
 	cfg.HostKeySHA256 = "SHA256:different"
 	different, err := pool.Get(cfg)
 	if err != nil {

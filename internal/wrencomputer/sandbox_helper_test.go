@@ -306,12 +306,12 @@ func TestBootstrapImageFastPath(t *testing.T) {
 
 func TestImageBuildBootstrap(t *testing.T) {
 	out := ImageBuildBootstrap("1")
-	for _, want := range []string{"apt-get install -y --no-install-recommends", "nodejs npm", "/usr/local/sbin/canter-apt", "visudo -cf", "/opt/canter/sandbox", "/opt/canter/sandbox-image-version", "cloud-init clean", "ssh_host_", "poweroff"} {
+	for _, want := range []string{"apt-get install -y --no-install-recommends", "nodejs npm", "/usr/local/sbin/canter-apt", "visudo -cf", "/opt/canter/sandbox", "/opt/canter/sandbox-image-version", "cloud-init clean --logs --machine-id --seed", "ssh_host_", "poweroff", installSandboxResolver, installGuestSSH, "fstrim /"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("build bootstrap missing %q", want)
 		}
 	}
-	for _, banned := range []string{"authorized_keys", "computer-agent.py", "ufw allow from", "SSHCIDR", "169.254.169.254", "resolved.conf"} {
+	for _, banned := range []string{"authorized_keys", "computer-agent.py", "ufw allow from", "SSHCIDR", "169.254.169.254", "ufw --force enable"} {
 		if strings.Contains(out, banned) {
 			t.Fatalf("build bootstrap must not carry per-sandbox material %q", banned)
 		}

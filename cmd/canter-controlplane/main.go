@@ -299,7 +299,13 @@ func main() {
 	}
 	computerLifetime, _ := strconv.Atoi(os.Getenv("CANTER_COMPUTER_MAX_LIFETIME_SECONDS"))
 	computers := controlplane.WrenComputerConfig{SSHSourceCIDR: os.Getenv("CANTER_COMPUTER_SSH_SOURCE_CIDR"), AllowedWorkspaces: strings.FieldsFunc(os.Getenv("CANTER_COMPUTER_ALLOWED_WORKSPACES"), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' }), MaxLifetimeSeconds: computerLifetime}
-	sandboxes := controlplane.SandboxConfig{Enabled: strings.EqualFold(os.Getenv("CANTER_SANDBOXES_ENABLED"), "true"), SSHSourceCIDR: os.Getenv("CANTER_COMPUTER_SSH_SOURCE_CIDR"), PreviewDomain: strings.TrimSpace(os.Getenv("CANTER_SANDBOX_PREVIEW_DOMAIN")), ImageID: strings.TrimSpace(os.Getenv("CANTER_SANDBOX_IMAGE"))}
+	sandboxes := controlplane.SandboxConfig{
+		Enabled:       strings.EqualFold(os.Getenv("CANTER_SANDBOXES_ENABLED"), "true"),
+		SSHSourceCIDR: os.Getenv("CANTER_COMPUTER_SSH_SOURCE_CIDR"),
+		PreviewDomain: strings.TrimSpace(os.Getenv("CANTER_SANDBOX_PREVIEW_DOMAIN")),
+		ImageID:       strings.TrimSpace(os.Getenv("CANTER_SANDBOX_IMAGE")),
+		FreeImageID:   strings.TrimSpace(os.Getenv("CANTER_FREE_SANDBOX_IMAGE")),
+	}
 	if sandboxes.PreviewDomain != "" {
 		if err := controlplane.ValidatePreviewDomain(sandboxes.PreviewDomain, publicURL); err != nil {
 			log.Fatal(err)

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/canter0/canter/internal/computeclass"
+	"golang.org/x/sync/errgroup"
 )
 
 type Client struct {
@@ -125,6 +126,9 @@ var allocationID = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 func ValidAllocationID(id string) bool { return allocationID.MatchString(id) }
 
 type ManagedTCPExposureRequest struct {
+	// A prepared policy must still refer to the same port and group when
+	// it is attached. Do not replace a temporarily invisible policy.
+	Prepared                  *SecurityPolicy
 	ServerID, Name, Ownership string
 	Port                      int
 }
@@ -338,10 +342,23 @@ func (c *Client) ResolvePinned(ctx context.Context, flavorID, imageID string) (S
 // ResolveSize reads the live catalog and selects a shape meeting every target.
 // Callers must show and authorize the returned allocation, not the target.
 func (c *Client) ResolveSize(ctx context.Context, vcpus, memoryMiB, diskGiB int, imageAlias string) (Shape, string, []string, error) {
+	return c.resolveSize(ctx, vcpus, memoryMiB, diskGiB, imageAlias, "")
+}
+
+// ResolveSizePinned selects a size against the live catalog without needing
+// any alias to exist. A missing or inactive image is never substituted.
+func (c *Client) ResolveSizePinned(ctx context.Context, vcpus, memoryMiB, diskGiB int, imageID string) (Shape, string, []string, error) {
+	if !ValidAllocationID(imageID) {
+		return Shape{}, "", nil, fmt.Errorf("invalid pinned compute image ID")
+	}
+	return c.resolveSize(ctx, vcpus, memoryMiB, diskGiB, "", imageID)
+}
+
+func (c *Client) resolveSize(ctx context.Context, vcpus, memoryMiB, diskGiB int, imageAlias, imageID string) (Shape, string, []string, error) {
 	if vcpus < 1 || memoryMiB < 1 || diskGiB < 1 {
 		return Shape{}, "", nil, fmt.Errorf("positive compute dimensions are required")
 	}
-	return c.resolveShape(ctx, imageAlias, "", func(shapes []Shape) (Shape, error) {
+	return c.resolveShape(ctx, imageAlias, imageID, func(shapes []Shape) (Shape, error) {
 		for _, shape := range shapes {
 			if shape.VCPU >= vcpus && shape.Memory >= memoryMiB && shape.GB >= diskGiB {
 				return shape, nil
@@ -357,7 +374,30 @@ func (c *Client) resolveShape(ctx context.Context, imageAlias, pinnedImageID str
 		return Shape{}, "", nil, err
 	}
 	var fs flavorList
-	if err := c.get(ctx, s.ComputeURL+"/flavors/detail", &fs); err != nil {
+	var nets struct {
+		Networks []network `json:"networks"`
+	}
+	var imageID string
+	group, lookups := errgroup.WithContext(ctx)
+	group.Go(func() error { return c.get(lookups, s.ComputeURL+"/flavors/detail", &fs) })
+	group.Go(func() error { return c.get(lookups, s.NetworkURL+"/v2.0/networks", &nets) })
+	group.Go(func() error {
+		if pinnedImageID == "" {
+			resolved, err := c.resolveImageAlias(lookups, s, imageAlias)
+			imageID = resolved
+			return err
+		}
+		var out image
+		if err := c.get(lookups, s.ImageURL+"/v2/images/"+pinnedImageID, &out); err != nil {
+			return err
+		}
+		if out.ID != pinnedImageID || out.Status != "active" {
+			return fmt.Errorf("pinned compute image %q is unavailable", pinnedImageID)
+		}
+		imageID = out.ID
+		return nil
+	})
+	if err := group.Wait(); err != nil {
 		return Shape{}, "", nil, err
 	}
 	shapes := fs.shapes()
@@ -375,28 +415,6 @@ func (c *Client) resolveShape(ctx context.Context, imageAlias, pinnedImageID str
 	})
 	shape, err := selectShape(shapes)
 	if err != nil {
-		return Shape{}, "", nil, err
-	}
-	var imageID string
-	if pinnedImageID != "" {
-		var out image
-		if err := c.get(ctx, s.ImageURL+"/v2/images/"+pinnedImageID, &out); err != nil {
-			return Shape{}, "", nil, err
-		}
-		if out.ID != pinnedImageID || out.Status != "active" {
-			return Shape{}, "", nil, fmt.Errorf("pinned compute image %q is unavailable", pinnedImageID)
-		}
-		imageID = out.ID
-	} else {
-		imageID, err = c.resolveImageAlias(ctx, s, imageAlias)
-		if err != nil {
-			return Shape{}, "", nil, err
-		}
-	}
-	var nets struct {
-		Networks []network `json:"networks"`
-	}
-	if err := c.get(ctx, s.NetworkURL+"/v2.0/networks", &nets); err != nil {
 		return Shape{}, "", nil, err
 	}
 	sort.Slice(nets.Networks, func(i, j int) bool { return nets.Networks[i].Name < nets.Networks[j].Name })
@@ -728,7 +746,17 @@ func (c *Client) ExposeTCP(ctx context.Context, serverID, name string, portNumbe
 	return c.ExposeManagedTCP(ctx, ManagedTCPExposureRequest{ServerID: serverID, Name: name, Ownership: fmt.Sprintf("legacy-sha256:%x", ownershipDigest[:]), Port: portNumber})
 }
 
+// PrepareManagedTCP builds only a new, detached policy. Never add rules to
+// an existing group before boot proof, even after an ambiguous create.
+func (c *Client) PrepareManagedTCP(ctx context.Context, input ManagedTCPExposureRequest) (SecurityPolicy, error) {
+	return c.ensureManagedTCP(ctx, input, true)
+}
+
 func (c *Client) ExposeManagedTCP(ctx context.Context, input ManagedTCPExposureRequest) (SecurityPolicy, error) {
+	return c.ensureManagedTCP(ctx, input, false)
+}
+
+func (c *Client) ensureManagedTCP(ctx context.Context, input ManagedTCPExposureRequest, prepareOnly bool) (SecurityPolicy, error) {
 	serverID, name, portNumber := input.ServerID, input.Name, input.Port
 	if portNumber < 1 || portNumber > 65535 {
 		return SecurityPolicy{}, fmt.Errorf("invalid TCP port")
@@ -739,25 +767,46 @@ func (c *Client) ExposeManagedTCP(ctx context.Context, input ManagedTCPExposureR
 	description := managedPolicyDescription(input.Ownership)
 	s, err := c.authenticate(ctx)
 	if err != nil {
+		if prepareOnly {
+			return SecurityPolicy{}, nil
+		}
 		return SecurityPolicy{}, err
 	}
-	port, err := c.findServerPort(ctx, s, serverID)
-	if err != nil {
-		return SecurityPolicy{}, err
-	}
-	groups, err := c.findSecurityGroups(ctx, s, name, description)
-	if err != nil {
+	var port networkPort
+	var groups []securityGroup
+	checks, lookup := errgroup.WithContext(ctx)
+	checks.Go(func() error {
+		found, err := c.findServerPort(lookup, s, serverID)
+		port = found
+		return err
+	})
+	checks.Go(func() error {
+		found, err := c.findSecurityGroups(lookup, s, name, description)
+		groups = found
+		return err
+	})
+	if err := checks.Wait(); err != nil {
+		// Read-only preflight failed. Let the normal post-proof path
+		// retry from scratch. No remote mutation has been attempted.
+		if prepareOnly {
+			return SecurityPolicy{}, nil
+		}
 		return SecurityPolicy{}, err
 	}
 	if len(groups) > 1 {
 		return SecurityPolicy{}, &DuplicateManagedResourceError{Kind: "network policy", Identity: name, Count: len(groups)}
 	}
+	if expected := input.Prepared; expected != nil && (expected.Port != portNumber || expected.PortID != port.ID || len(groups) != 1 || groups[0].ID != expected.ID) {
+		return SecurityPolicy{}, &AmbiguousManagedResourceError{Kind: "prepared network policy", Identity: name, Cause: fmt.Errorf("policy or port changed before attachment")}
+	}
 	var group securityGroup
+	created := false
 	if len(groups) == 1 {
 		group = groups[0]
 	} else {
 		group, err = c.createSecurityGroup(ctx, s, name, description)
-		if err != nil || group.ID == "" {
+		created = err == nil && group.ID != ""
+		if !created {
 			reconciled, lookupErr := c.findSecurityGroups(ctx, s, name, description)
 			if lookupErr != nil {
 				return SecurityPolicy{}, fmt.Errorf("create network policy failed (%v) and reconciliation failed: %w", err, lookupErr)
@@ -775,9 +824,15 @@ func (c *Client) ExposeManagedTCP(ctx context.Context, input ManagedTCPExposureR
 			}
 		}
 	}
+	if prepareOnly && (!created || containsString(port.SecurityGroups, group.ID)) {
+		return SecurityPolicy{ID: group.ID, PortID: port.ID, Port: portNumber}, nil
+	}
 	rules := matchingTCPRules(group, portNumber)
 	if len(rules) > 1 {
 		return SecurityPolicy{}, &DuplicateManagedResourceError{Kind: "network policy rule", Identity: fmt.Sprintf("%s:tcp/%d", name, portNumber), Count: len(rules)}
+	}
+	if expected := input.Prepared; expected != nil && expected.RuleID != "" && (len(rules) != 1 || rules[0].ID != expected.RuleID) {
+		return SecurityPolicy{}, &AmbiguousManagedResourceError{Kind: "prepared network policy rule", Identity: name, Cause: fmt.Errorf("rule changed before attachment")}
 	}
 	ruleID := ""
 	if len(rules) == 1 {
@@ -808,7 +863,7 @@ func (c *Client) ExposeManagedTCP(ctx context.Context, input ManagedTCPExposureR
 			}
 		}
 	}
-	if !containsString(port.SecurityGroups, group.ID) {
+	if !prepareOnly && !containsString(port.SecurityGroups, group.ID) {
 		attached := append(append([]string(nil), port.SecurityGroups...), group.ID)
 		payload := map[string]any{"port": map[string]any{"security_groups": attached}}
 		attachErr := c.request(ctx, http.MethodPut, s.NetworkURL+"/v2.0/ports/"+port.ID, payload, nil)

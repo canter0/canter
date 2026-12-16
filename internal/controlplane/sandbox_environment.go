@@ -458,6 +458,9 @@ AND COALESCE(setup->>'status','')=$5 AND COALESCE(setup->>'jobId','')=$6`,
 		return err
 	}
 	v.Setup = setup
+	if !sandboxSetupPending(setup) {
+		signalSandboxWorker(d.Server.sandboxCommandsWake)
+	}
 	return nil
 }
 

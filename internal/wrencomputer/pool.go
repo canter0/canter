@@ -2,7 +2,6 @@ package wrencomputer
 
 import (
 	"crypto/sha256"
-	"fmt"
 	"sync"
 	"time"
 )
@@ -12,7 +11,13 @@ import (
 // Host identity and the credential both participate in the cache identity.
 type ClientPool struct {
 	mu      sync.Mutex
-	entries map[string]poolEntry
+	entries map[poolKey]poolEntry
+}
+type poolKey struct {
+	address, username, fingerprint string
+	port                           int
+	userFiles                      bool
+	credential                     [sha256.Size]byte
 }
 type poolEntry struct {
 	client *Client
@@ -20,12 +25,12 @@ type poolEntry struct {
 }
 
 func (p *ClientPool) Get(config Config) (*Client, error) {
-	key := fmt.Sprintf("%s:%d:%s:%s:%x", config.Address, config.Port, config.Username, config.HostKeySHA256, sha256.Sum256(config.PrivateKeyPEM))
+	key := poolKey{address: config.Address, port: config.Port, username: config.Username, fingerprint: config.HostKeySHA256, userFiles: config.UserFiles, credential: sha256.Sum256(config.PrivateKeyPEM)}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := time.Now()
 	if p.entries == nil {
-		p.entries = make(map[string]poolEntry)
+		p.entries = make(map[poolKey]poolEntry)
 	}
 	if entry, ok := p.entries[key]; ok {
 		entry.used = now
@@ -34,7 +39,8 @@ func (p *ClientPool) Get(config Config) (*Client, error) {
 	}
 	for key, entry := range p.entries {
 		if now.Sub(entry.used) > 2*time.Minute {
-			entry.client.Close()
+			// An old entry may still own a long-running stream. Let its
+			// ordinary idle timer retire it once the last session ends.
 			delete(p.entries, key)
 		}
 	}

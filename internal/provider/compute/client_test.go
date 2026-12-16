@@ -659,3 +659,105 @@ func TestResolveAliasRejectsAmbiguousMatches(t *testing.T) {
 		t.Fatal("an empty normalized alias matched everything")
 	}
 }
+
+func TestResolveSizePinnedConcurrentCatalog(t *testing.T) {
+	var calls atomic.Int32
+	all := make(chan struct{})
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 3 {
+			close(all)
+		}
+		select {
+		case <-all:
+		case <-ctx.Done():
+			t.Error("catalog reads were serialized")
+			return
+		}
+		switch r.URL.Path {
+		case "/flavors/detail":
+			fmt.Fprint(w, catalogFlavors)
+		case "/v2.0/networks":
+			fmt.Fprint(w, catalogNetworks)
+		case "/v2/images/pinned":
+			fmt.Fprint(w, `{"id":"pinned","status":"active"}`)
+		default:
+			t.Errorf("unexpected alias or other lookup: %s", r.URL.Path)
+		}
+	}))
+	defer s.Close()
+	shape, image, networks, err := catalogClient(s).ResolveSizePinned(ctx, 2, 4096, 40, "pinned")
+	if err != nil || calls.Load() != 3 || shape.ID != "small" || image != "pinned" || len(networks) != 1 || networks[0] != "network" {
+		t.Fatalf("catalog result: %+v %s %v %v", shape, image, networks, err)
+	}
+	if _, _, _, err = catalogClient(s).ResolveSizePinned(ctx, 2, 4096, 40, "../unsafe"); err == nil || calls.Load() != 3 {
+		t.Fatal("invalid pin reached provider")
+	}
+}
+
+func TestPrepareManagedTCPNeverAttachesOrEditsAnExistingPolicy(t *testing.T) {
+	for _, existing := range []bool{false, true} {
+		t.Run(fmt.Sprint(existing), func(t *testing.T) {
+			var writes atomic.Int32
+			s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /v2.0/ports":
+					fmt.Fprint(w, `{"ports":[{"id":"port","security_groups":["boot"]}]}`)
+				case "GET /v2.0/security-groups":
+					if existing {
+						fmt.Fprintf(w, `{"security_groups":[{"name":"ssh","id":"group","description":%q}]}`, managedPolicyDescription("owner"))
+					} else {
+						fmt.Fprint(w, `{"security_groups":[]}`)
+					}
+				case "POST /v2.0/security-groups":
+					writes.Add(1)
+					fmt.Fprint(w, `{"security_group":{"id":"group"}}`)
+				case "POST /v2.0/security-group-rules":
+					writes.Add(1)
+					fmt.Fprint(w, `{"security_group_rule":{"id":"rule"}}`)
+				default:
+					t.Errorf("unexpected network mutation %s %s", r.Method, r.URL.Path)
+				}
+			}))
+			defer s.Close()
+			p, err := catalogClient(s).PrepareManagedTCP(context.Background(), ManagedTCPExposureRequest{ServerID: "vm", Name: "ssh", Ownership: "owner", Port: 22})
+			if err != nil || p.ID != "group" || (existing && writes.Load() != 0) || (!existing && (writes.Load() != 2 || p.RuleID != "rule")) {
+				t.Fatalf("preparation %+v writes=%d: %v", p, writes.Load(), err)
+			}
+		})
+	}
+}
+
+func TestPreparedPolicyRequiresSameGroupPortAndRule(t *testing.T) {
+	for _, changed := range []string{"port", "group", "rule", "absent"} {
+		t.Run(changed, func(t *testing.T) {
+			ids := map[string]string{"port": "port", "group": "group", "rule": "rule"}
+			ids[changed] = "other"
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" {
+					t.Errorf("mutated network after %s changed: %s", changed, r.Method)
+					w.WriteHeader(400)
+					return
+				}
+				switch r.URL.Path {
+				case "/v2.0/ports":
+					fmt.Fprintf(w, `{"ports":[{"id":%q,"security_groups":["boot"]}]}`, ids["port"])
+				case "/v2.0/security-groups":
+					if changed == "absent" {
+						fmt.Fprint(w, `{"security_groups":[]}`)
+						return
+					}
+					fmt.Fprintf(w, `{"security_groups":[{"id":%q,"name":"ssh","description":%q,"security_group_rules":[{"id":%q,"direction":"ingress","protocol":"tcp","port_range_min":22,"port_range_max":22}]}]}`, ids["group"], managedPolicyDescription("owner"), ids["rule"])
+				default:
+					t.Errorf("unexpected lookup %s", r.URL.Path)
+				}
+			}))
+			defer server.Close()
+			_, err := catalogClient(server).ExposeManagedTCP(context.Background(), ManagedTCPExposureRequest{ServerID: "server", Name: "ssh", Port: 22, Ownership: "owner", Prepared: &SecurityPolicy{ID: "group", PortID: "port", RuleID: "rule", Port: 22}})
+			if !IsAmbiguousManagedResource(err) {
+				t.Fatalf("did not fail closed on %s: %v", changed, err)
+			}
+		})
+	}
+}

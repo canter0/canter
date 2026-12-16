@@ -106,6 +106,10 @@ func (p *BootProof) UnmarshalJSON(data []byte) error {
 }
 
 type State struct {
+	// Request-local evidence. Never trust or rehydrate a fingerprint from
+	// serialized state. Resumed applies read the signed boot receipt again.
+	bootReceipt *vpsBootReceipt
+
 	Sandbox         string          `json:"sandbox"`
 	Phase           string          `json:"phase"`
 	Class           string          `json:"class"`
@@ -147,16 +151,17 @@ type ComputeResourceIntent struct {
 }
 
 type ExposureIntent struct {
-	OperationID        string     `json:"operationId"`
-	ServerID           string     `json:"serverId"`
-	Name               string     `json:"name"`
-	Ownership          string     `json:"ownership"`
-	Protocol           string     `json:"protocol"`
-	Port               int        `json:"port"`
-	Phase              string     `json:"phase"`
-	MutationUnresolved bool       `json:"mutationUnresolved,omitempty"`
-	CreatedAt          time.Time  `json:"createdAt"`
-	AttemptedAt        *time.Time `json:"attemptedAt,omitempty"`
+	Prepared           *compute.SecurityPolicy `json:"prepared,omitempty"`
+	OperationID        string                  `json:"operationId"`
+	ServerID           string                  `json:"serverId"`
+	Name               string                  `json:"name"`
+	Ownership          string                  `json:"ownership"`
+	Protocol           string                  `json:"protocol"`
+	Port               int                     `json:"port"`
+	Phase              string                  `json:"phase"`
+	MutationUnresolved bool                    `json:"mutationUnresolved,omitempty"`
+	CreatedAt          time.Time               `json:"createdAt"`
+	AttemptedAt        *time.Time              `json:"attemptedAt,omitempty"`
 }
 
 type NetworkPolicy struct {
@@ -420,6 +425,7 @@ func (c *Client) lookupInterval() time.Duration {
 
 func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, state *State, configDrive bool) error {
 	operationID := state.CreationIntent.OperationID
+	var preparation *ExposureIntent
 	for index := range state.CreationIntent.Resources {
 		resourceIntent := &state.CreationIntent.Resources[index]
 		if resourceIntent.Phase == "ready" {
@@ -537,7 +543,10 @@ func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, s
 			}
 			active, waitErr := c.compute.WaitActive(ctx, server.ID)
 			if waitErr == nil {
-				activeState, persistErr := c.persistResourceActive(ctx, key, operationID, index, resourceIntent.AttemptID, active)
+				if _, ok := c.compute.(detachedPolicyProvider); ok && configDrive && len(state.CreationIntent.Resources) == 1 {
+					preparation = newSSHPreparation(spec, active.ID)
+				}
+				activeState, persistErr := c.persistResourceActive(ctx, key, operationID, index, resourceIntent.AttemptID, active, preparation)
 				if persistErr != nil {
 					if isLifecycleFenceError(persistErr) {
 						if cleanupErr := c.cleanupComputeAfterFence(context.WithoutCancel(ctx), key, operationID, index, resourceIntent.AttemptID, active); cleanupErr != nil {
@@ -567,7 +576,16 @@ func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, s
 		if resourceIntent.Phase != "active" {
 			return fmt.Errorf("all eligible compute networks exhausted their address capacity")
 		}
-		if err := waitForProof(ctx, c.m1, resourceIntent.ProofKey, spec.Metadata.Name, resourceIntent.ProofExpiresAt); err != nil {
+		// Once ACTIVE, the guest is booting independently. Only prepare
+		// a detached policy here. Attachment requires the verified receipt.
+		if preparation != nil && state.ExposureIntent != nil && state.ExposureIntent.Phase == "preparing" {
+			if err := c.prepareVPSSSH(ctx, key, state, preparation); err != nil {
+				return err
+			}
+			resourceIntent = &state.CreationIntent.Resources[index]
+		}
+		var proof BootProof
+		if err := readBootProof(ctx, c.m1, resourceIntent.ProofKey, spec.Metadata.Name, resourceIntent.ProofExpiresAt, 2*time.Second, &proof); err != nil {
 			var guestFailure *bootstrapFailure
 			guestFailed := errors.As(err, &guestFailure)
 			expired := errors.Is(err, ErrBootProofExpired)
@@ -602,7 +620,14 @@ func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, s
 			return persistErr
 		}
 		*state = ready
+		if ready.Phase == "ready" {
+			if configDrive && len(ready.CreationIntent.Resources) == 1 {
+				state.bootReceipt = &vpsBootReceipt{sandbox: spec.Metadata.Name, server: resourceIntent.ResourceID, key: resourceIntent.ProofKey, operation: operationID, proof: proof}
+			}
+			return nil
+		}
 	}
+	// Recover an older or interrupted creation with all proofs already stored.
 	ready, err := c.persistCreationReady(ctx, key, operationID)
 	if err != nil {
 		return err
@@ -790,7 +815,7 @@ func (c *Client) persistResourceAttachment(ctx context.Context, key, operationID
 	return state, nil
 }
 
-func (c *Client) persistResourceActive(ctx context.Context, key, operationID string, resourceIndex int, attemptID string, server compute.Server) (State, error) {
+func (c *Client) persistResourceActive(ctx context.Context, key, operationID string, resourceIndex int, attemptID string, server compute.Server, preparation *ExposureIntent) (State, error) {
 	state, err := c.mutateCreationState(ctx, key, operationID, resourceIndex, attemptID, func(current *State, resource *ComputeResourceIntent) (bool, error) {
 		if current.Phase != "creating" || current.CreationIntent.Phase != "creating" || resource.ResourceID != server.ID {
 			return false, &lifecycleFenceError{message: fmt.Sprintf("compute operation %s cannot record active resource %s", operationID, server.ID)}
@@ -803,6 +828,11 @@ func (c *Client) persistResourceActive(ctx context.Context, key, operationID str
 		}
 		resource.Phase = "active"
 		updateResource(current, server)
+		// The first observer claims preparation in the same conditional
+		// write as ACTIVE. A retry never replaces a prior claim.
+		if preparation != nil && current.ExposureIntent == nil && len(current.Resources) == 1 && current.Resources[0].ID == preparation.ServerID {
+			current.ExposureIntent = preparation
+		}
 		return true, nil
 	})
 	if err != nil {
@@ -853,6 +883,13 @@ func (c *Client) persistResourceReady(ctx context.Context, key, operationID stri
 			return false, &lifecycleFenceError{message: fmt.Sprintf("compute attempt %s cannot become ready from %s", attemptID, resource.Phase)}
 		}
 		resource.Phase = "ready"
+		// Commit the sole resource and its parent under the very same
+		// operation, attempt and object-version fences.
+		if len(current.CreationIntent.Resources) == 1 {
+			current.CreationIntent.Phase = "ready"
+			current.Phase = "ready"
+			current.Failure = ""
+		}
 		return true, nil
 	})
 	if err != nil {
@@ -1368,10 +1405,6 @@ type bootstrapFailure struct{ cause error }
 
 func (e *bootstrapFailure) Error() string { return e.cause.Error() }
 
-func waitForProof(ctx context.Context, store proofStore, key, sandbox string, expiresAt *time.Time) error {
-	return waitForProofInterval(ctx, store, key, sandbox, expiresAt, 2*time.Second)
-}
-
 // bootProofWaitEnded marks a proof wait ended by the caller's context rather
 // than by proof content. missing records whether a successful read established
 // the proof's absence before the wait ended: a failed read never provides
@@ -1391,6 +1424,10 @@ func (e *bootProofWaitEnded) Error() string {
 func (e *bootProofWaitEnded) Unwrap() error { return e.cause }
 
 func waitForProofInterval(ctx context.Context, store proofStore, key, sandbox string, expiresAt *time.Time, interval time.Duration) error {
+	return readBootProof(ctx, store, key, sandbox, expiresAt, interval, nil)
+}
+
+func readBootProof(ctx context.Context, store proofStore, key, sandbox string, expiresAt *time.Time, interval time.Duration, receipt *BootProof) error {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
 	readFailures := 0
@@ -1415,7 +1452,13 @@ func waitForProofInterval(ctx context.Context, store proofStore, key, sandbox st
 		} else {
 			readFailures = 0
 			if found {
-				return classifyProof(proof, sandbox)
+				if err := classifyProof(proof, sandbox); err != nil {
+					return err
+				}
+				if receipt != nil {
+					*receipt = proof
+				}
+				return nil
 			}
 			if expiresAt != nil && !time.Now().Before(*expiresAt) {
 				return ErrBootProofExpired
