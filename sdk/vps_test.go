@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/canter0/canter/internal/provider/compute"
 	"golang.org/x/crypto/ssh"
@@ -270,5 +271,34 @@ func TestVPSPreparedPolicyIsRemovedOnBadBoot(t *testing.T) {
 	got, err := c.DestroyVPS(ctx, plan)
 	if err != nil || got.Phase != "destroyed" || len(provider.deletedServers) != 1 || len(provider.deletedPolicies) != 1 || provider.deletedPolicies[0] != "policy-1" {
 		t.Fatalf("failed boot cleanup: %s, %v", got.Phase, err)
+	}
+}
+
+func TestVPSDeleteInterruptsWaitAfterDurableAttachment(t *testing.T) {
+	spec := testSpec()
+	c, _, provider, _ := testClient(spec)
+	plan := VPSPlan{Spec: spec, Shape: compute.Shape{ID: "shape", VCPU: 2, Memory: 4096, GB: 80}, ImageID: "image", Networks: []string{"network"}}
+	provider.waitActiveAccepted = make(chan struct{})
+	provider.waitActiveRelease = make(chan struct{})
+	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+	defer stop()
+	work, interrupt := WithVPSWaitCancel(ctx)
+	defer interrupt()
+	done := make(chan error, 1)
+	go func() { _, err := c.ApplyVPS(work, plan); done <- err }()
+	select {
+	case <-provider.waitActiveAccepted:
+	case <-ctx.Done():
+		t.Fatal("VM wait never reached")
+	}
+	interrupt()
+	if err := <-done; !errors.Is(err, context.Canceled) || ctx.Err() != nil {
+		t.Fatalf("wait cancellation: %v", err)
+	}
+	if state, err := c.DestroyVPS(ctx, plan); err != nil || state.Phase != "destroyed" {
+		t.Fatalf("destroy after interruption: %s, %v", state.Phase, err)
+	}
+	if provider.createCalls != 1 || len(provider.deletedServers) != 1 || provider.exposeCalls != 0 {
+		t.Fatal("cancelled creation changed ownership or exposed a guest")
 	}
 }
