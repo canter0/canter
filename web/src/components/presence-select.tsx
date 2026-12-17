@@ -4,6 +4,7 @@ import { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { AccountProfile } from "@/lib/canter-api";
 import { presenceLabels } from "@/lib/account-profile";
 import { usePopover } from "./use-popover";
+import { MotionPresence } from "./motion-presence";
 import { moveMenuFocus } from "@/lib/interaction";
 import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./account-profile.module.css";
@@ -28,8 +29,8 @@ export function PresenceSelect({ value, onChange, disabled = false }: { value: P
   useEffect(() => { if (open) root.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus(); }, [open]);
   return <div ref={root} className={styles.presenceControl}>
     <button ref={trigger} type="button" className={styles.presenceTrigger} aria-disabled={disabled || undefined} aria-label={`Availability: ${presenceLabels[value]}`} aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => { if (!disabled) setOpen(!open); }} onKeyDown={event => { if (!disabled && ["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); setOpen(true); } }}><PresenceIcon value={value} /><span>{presenceLabels[value]}</span><WorkspaceIcon name="down" width="14" height="14" /></button>
-    {open ? <div id={id} className={styles.presenceMenu} role="menu" aria-label="Set availability" onKeyDown={moveMenuFocus}>
+    <MotionPresence open={open} anchor={trigger}><div id={id} className={styles.presenceMenu} role="menu" aria-label="Set availability" onKeyDown={moveMenuFocus}>
       {(Object.entries(presenceLabels) as [Presence, string][]).map(([option, label]) => <button key={option} type="button" role="menuitemradio" aria-checked={value === option} tabIndex={-1} onClick={() => { close(); onChange(option); trigger.current?.focus(); }}><PresenceIcon value={option} /><span>{label}</span>{value === option ? <WorkspaceIcon name="check" width="14" height="14" /> : null}</button>)}
-    </div> : null}
+    </div></MotionPresence>
   </div>;
 }

@@ -309,43 +309,33 @@
 
 
 /* First-run uses the same conversation, composer, and workspace shell. */
-.workspace[data-onboarding="true"] { isolation: isolate; background: #101010; }
-.workspace[data-onboarding="true"] .conversationPane { position: relative; z-index: 1; background: transparent; box-shadow: none; border-radius: 0; overflow: auto; }
-.workspace[data-welcome-stage="leaving"] .conversationPane { position: relative; z-index: 1; }
-.workspace[data-onboarding="true"] .conversation { justify-content: flex-start; overflow: visible; }
-.workspace[data-onboarding="true"] .composerArea { width: min(690px,100%); padding: 0 0 80px 64px; flex: none; }
-.workspace[data-onboarding="true"] .transcript { flex: none; width: min(690px,100%); padding: clamp(96px,16vh,150px) 0 0 64px; overflow: visible; }
-.onboardingSkip { position: absolute; top: 25px; right: 34px; z-index: 4; padding: 8px 4px; border-radius: 5px; color: #999; font-size: 12px; animation: onboardingReveal 900ms 180ms both; }
-.onboardingSkip:hover { color: #e1e1e1; }
-.onboardingIntro { margin: 0 0 29px; animation: onboardingReveal 900ms 100ms both; }
-.onboardingIdentity { position: relative; height: 34px; margin-bottom: 26px; }
-.onboardingWordmark { position: relative; font-size: 27px; transition: color 650ms ease; }
-.onboardingWordmark::before { transition: background 650ms ease; }
-.onboardingWordmark::after { content: ""; position: absolute; left: 0; top: 50%; translate: 0 -50%; width: 1.2em; height: 1em; background: url("/canter-mark-trace.svg") center/contain no-repeat; opacity: 0; transition: opacity 650ms ease; pointer-events: none; }
-.onboardingThinking { position: absolute; top: 0; left: 46px; font-family: "Canter Wordmark", Georgia, serif; font-weight: 500; font-size: 27px; line-height: 1.2; color: #aaa; background: linear-gradient(105deg,#777 25%,#ededed 45%,#777 65%); background-size: 250% 100%; background-clip: text; -webkit-text-fill-color: transparent; animation: onboardingShimmer 2s linear infinite; }
-.onboardingGreeting .markdown { transition: font-size 700ms ease; }
-.onboardingGreeting { animation: onboardingReveal 700ms both; }
-.workspace[data-onboarding="true"] .onboardingGreeting .markdown { font-size: 19px; line-height: 1.65; color: #c9c9c9; }
-.onboardingIntro[data-stage="arrival"] .onboardingWordmark { color: transparent; }
-.onboardingIntro[data-stage="arrival"] .onboardingWordmark::before { background: #444; }
-.onboardingIntro[data-stage="arrival"] .onboardingWordmark::after { opacity: 1; }
-.workspace[data-onboarding="true"] .promptCard { animation: onboardingReveal 900ms 250ms both; }
-@keyframes onboardingShimmer { from { background-position: 150% 0; } to { background-position: -100% 0; } }
-@keyframes onboardingReveal { from { opacity: 0; filter: blur(6px); transform: translateY(7px) scale(.995); } to { opacity: 1; filter: blur(0); transform: translateY(0) scale(1); } }
-@media (max-width: 760px) { .workspace[data-onboarding="true"] .composerArea { width: 100%; padding: 0 28px 50px; } .workspace[data-onboarding="true"] .transcript { width: 100%; padding: 80px 28px 0; } .onboardingSkip { right: 25px; top: 20px; } .workspace[data-onboarding="true"] .onboardingGreeting .markdown { font-size: 17px; } }
-@media (max-height: 680px) { .workspace[data-onboarding="true"] .transcript { padding-top: 90px; } }
-@media (prefers-reduced-motion: reduce) { .onboardingIntro, .onboardingGreeting, .onboardingSkip, .onboardingThinking, .onboardingWordmark, .onboardingWordmark::before, .onboardingWordmark::after, .workspace[data-onboarding="true"] .promptCard { animation: none !important; transition: none !important; } .onboardingWordmark::after { display: none; } }
-
-.onboardingIntro[data-stage="leaving"] { z-index: 40; pointer-events: none; animation: onboardingDepart 550ms ease-out both; }
-@keyframes onboardingDepart { to { opacity: 0; filter: blur(8px); transform: translateY(-8px); } }
-
-.onboardingGitHub { margin: 26px 0 0; animation: onboardingReveal 700ms both; }
+.workspace[data-onboarding="true"] { isolation: isolate; background: #000; }
+.workspace[data-onboarding="true"] .conversationPane {
+  position: relative;
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.workspace[data-onboarding="true"] .conversation { width: 50%; }
+.workspace[data-onboarding="true"] :is(.composerArea, .transcript) { padding: 0; overflow: visible; }
+.workspace[data-onboarding="true"] .transcript > div, .onboardingIntro { height: 100%; }
+.workspace[data-onboarding="true"] .conversation::before { display: none; }
+.onboardingIntro[data-stage="leaving"] { z-index: 40; pointer-events: none; animation: onboardingDepart 360ms ease-out both; }
+@keyframes onboardingDepart { to { opacity: 0; } }
+@keyframes onboardingReveal { from { opacity: 0; filter: blur(6px); transform: translateY(7px); } }
+.onboardingGreeting { margin: 22px 0 18px; animation: onboardingReveal 450ms both; }
+.onboardingGreeting .markdown { color: #bbb; font-size: 14px; line-height: 1.6; }
+.onboardingGitHub:not(:empty) { margin-top: 16px; animation: onboardingReveal 420ms both; }
+@media (max-width: 760px) {
+  .workspace[data-onboarding="true"] .conversation { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) { .onboardingGreeting, .onboardingIntro[data-stage="leaving"] { animation: none; } }
 .onboardingConnect { display: inline-flex; align-items: center; gap: 10px; padding: 12px 17px; border: 1px solid #ffffff20; border-radius: 12px; background: #242424; color: #ededed; font-size: 14px; transition: background 180ms ease; }
 .onboardingConnect:hover { background: #303030; }
 .onboardingConnect:disabled { opacity: .45; cursor: default; }
 .onboardingConnect svg { width: 18px; height: 18px; }
 .onboardingGitHub p { margin: 12px 0 0; max-width: 440px; color: #969696; font-size: 12px; line-height: 1.6; }
-.onboardingProjects { margin-top: 26px; padding-top: 22px; border-top: 1px solid #ffffff12; }
+.workspace[data-onboarding] .onboardingComposerReveal:not([hidden]) { margin: 0 24px 12px; }
 .onboardingComposerReveal[hidden] { display: none; }
 .workspace[data-onboarding="true"] .onboardingComposerReveal:not([hidden]) { animation: onboardingReveal 750ms both; }
 @media (prefers-reduced-motion: reduce) { .onboardingGitHub, .workspace[data-onboarding="true"] .onboardingComposerReveal:not([hidden]) { animation: none; } }
@@ -401,8 +391,6 @@
 .onboardingChoices { display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin-top:24px;animation:onboardingReveal 700ms both; }
 .onboardingChoices p { max-width:440px;margin:0;color:rgb(var(--ui-text-secondary));font-size:12px;line-height:1.6; }
 .onboardingChoices p[role=alert] { color:rgb(var(--ui-text-primary)); }
-.onboardingCreate.onboardingCreate { background:rgb(var(--ui-text-primary));border-color:rgb(var(--ui-text-primary));color:rgb(var(--ui-bg-page)); }
-.onboardingCreate.onboardingCreate:hover:not(:disabled) { background:color-mix(in srgb,rgb(var(--ui-text-primary)) 92%,rgb(var(--ui-bg-page))); }
 @media(prefers-reduced-motion:reduce) { .onboardingChoices { animation:none; } }
 
 /* Context notes and settings accompany the conversation. Computers and document previews retain their wider work area. */
@@ -669,4 +657,12 @@
   /* Expand the hit area without squeezing the message field on narrow screens. */
   .stopCircle { position: relative; }
   .primaryAction::before, .stopCircle::before { content: ""; position: absolute; inset: -5px; }
+}
+
+.workspace .composerMenu[data-glass-popup] {
+  max-height: min(440px, calc(100dvh - 162px));
+  border: none;
+  border-radius: 18px;
+  padding: 6px;
+  animation: none;
 }

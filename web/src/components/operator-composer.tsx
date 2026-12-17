@@ -1,4 +1,7 @@
 "use client";
+
+import { pullControl } from "./control-pull";
+import { LiquidAnchor, LiquidPanel, useLiquidPanel } from "./liquid-panel";
 import { hasLikelyPromptSecret } from "@/lib/prompt-secrets";
 import { useCallback, useEffect, useLayoutEffect, useId, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { appendDictationDraft } from "@/lib/wren-dictation";
@@ -111,6 +114,7 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
   const [reading, setReading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [attachmentErrors, setAttachmentErrors] = useState<string[]>([]);
+  const attachPopup = useLiquidPanel("grow", "bottom");
   const contextMenu = useRef<HTMLDivElement>(null);
   const appsMenu = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
@@ -207,10 +211,9 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
       </button> : null}
       {secretWarning ? <p id={warningId} className={styles.attachmentStatus} role="status">This message may contain a secret. Remove it before sending, or choose Send anyway. <button type="button" className={styles.secretOverride} disabled={!canSend || sending} onClick={() => { if (canSend && !sending) onSend(); }}>Send anyway</button></p> : null}
       </div>
-      <div className={styles.promptToolbar}><div className={styles.promptControls}>
-        <div ref={contextMenu} className={styles.composerAddAnchor}><button ref={addButton} type="button" className={`${shared.iconButton} ${styles.composerAdd}`} aria-label="Attach files or add context" title="Attach files or add context" aria-haspopup="menu" aria-expanded={menu === "context"} disabled={sending} onClick={() => setMenu(menu === "context" ? null : "context")}><WorkspaceIcon name="plus" /></button>
-          <MotionPresence open={menu === "context"} anchor={addButton}><div data-glass-host className={`${shared.contextMenu} ${styles.composerMenu} ${styles.contextPicker}`} role="menu" aria-label="Attach files or add context" onKeyDown={event => { event.currentTarget.dataset.keyboard = ""; moveMenuFocus(event); }} onPointerMove={focusMenuItemUnderPointer}>
-            <WorkspaceGlass surface="frost" />
+      <div className={styles.promptToolbar} onPointerDownCapture={pullControl}><div className={styles.promptControls}>
+        <div ref={contextMenu} className={styles.composerAddAnchor}><button ref={addButton} data-glass-host type="button" className={`${shared.iconButton} ${styles.composerAdd}`} aria-label="Attach files or add context" title="Attach files or add context" aria-haspopup="menu" aria-expanded={menu === "context"} disabled={sending} onClick={() => setMenu(menu === "context" ? null : "context")}><LiquidAnchor popup={attachPopup} /><WorkspaceIcon name="plus" /></button>
+          <LiquidPanel open={menu === "context"} popup={attachPopup} side="top" className={`${shared.contextMenu} ${styles.composerMenu} ${styles.contextPicker}`} role="menu" aria-label="Attach files or add context" onKeyDown={event => { event.currentTarget.dataset.keyboard = ""; moveMenuFocus(event); }} onPointerMove={focusMenuItemUnderPointer}>
             <button type="button" role="menuitem" tabIndex={-1} className={styles.uploadItem} aria-describedby={uploadHintId} onClick={() => { setMenu(null); fileInput.current?.click(); requestAnimationFrame(() => addButton.current?.focus()); }}>
               <WorkspaceIcon name="attachment" />
               <span>Upload images or files
@@ -226,7 +229,7 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
             </div>
             {appsEnabled ? <><div className={styles.menuDivider} role="separator" /><button type="button" role="menuitem" tabIndex={-1} onClick={openApps}><WorkspaceIcon name="apps"/>Apps and connections</button></> : null}
 
-          </div></MotionPresence>
+          </LiquidPanel>
         </div>
         {appsEnabled?<div ref={appsMenu} className={styles.menuAnchor}><MotionPresence open={menu==="apps"}>{data?<WrenAppsMenu workspaceId={data.workspace.id} conversationId={conversationId} onClose={closeMenu}/>:null}</MotionPresence></div>:null}
       </div><div className={styles.promptControls}>

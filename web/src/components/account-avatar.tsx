@@ -10,7 +10,7 @@ export function AccountAvatar({ account, size = 28, preview, status = false }: {
   const src = preview ?? profileAvatarURL(account.profile);
   return <span className={styles.avatarWrap} style={{ width: size, height: size }} aria-hidden="true">
     <span className={styles.avatar} style={{ fontSize: size * .38 }}>
-      {src ? <img src={src} alt="" width={size} height={size} /> : profileName(account).slice(0, 1).toUpperCase()}
+      {src ? <img draggable={false} src={src} alt="" width={size} height={size} /> : profileName(account).slice(0, 1).toUpperCase()}
     </span>
     {status ? <span className={styles.presenceDot} data-presence={account.profile?.presence ?? "online"} /> : null}
   </span>;

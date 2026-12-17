@@ -9,6 +9,7 @@
 }
 .choice {
   display: grid;
+  user-select: none;
   grid-template-columns: 21px 1fr 18px;
   align-items: center;
   gap: 14px;

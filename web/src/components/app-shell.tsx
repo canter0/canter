@@ -1,4 +1,7 @@
 "use client";
+
+import { pullControl } from "./control-pull";
+import { LiquidAnchor, LiquidPanel, useLiquidPanel } from "./liquid-panel";
 import { WrenShell } from "./wren-shell";
 import { ProductTour } from "./product-tour";
 import { SandboxNav } from "./sandbox-nav";
@@ -113,6 +116,7 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
   const pageFocused = useSyncExternalStore(subscribeToPageFocus, pageIsFocused, serverPageIsFocused);
   const router = useRouter();
   const shortcuts = useShortcutPreference();
+  const accountPopup = useLiquidPanel("grow", "bottom", "default");
   const [accountOpen, setAccountOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -240,16 +244,15 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
   }
 
   const accountControl = <div className={styles.profileAnchor} ref={accountMenu}>
-    <ProfileButton name={accountName} aria-label={`Account menu for ${accountName}`} aria-haspopup="menu" aria-controls={accountOpen ? accountId : undefined} aria-expanded={accountOpen} onKeyDown={event => { if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); setAccountOpen(true); } }} onClick={() => setAccountOpen(!accountOpen)} />
-    <MotionPresence open={accountOpen} anchor={accountMenu}><div id={accountId} className={styles.accountMenu} role="menu" aria-label="Account" onKeyDown={moveMenuFocus} data-glass-host>
-      <WorkspaceGlass surface="frost" />
+    <ProfileButton data-glass-host name={accountName} aria-label={`Account menu for ${accountName}`} aria-haspopup="menu" aria-controls={accountOpen ? accountId : undefined} aria-expanded={accountOpen} onKeyDown={event => { if (["ArrowDown", "ArrowUp"].includes(event.key)) { event.preventDefault(); setAccountOpen(true); } }} onClick={() => setAccountOpen(!accountOpen)}><LiquidAnchor popup={accountPopup} /></ProfileButton>
+    <LiquidPanel open={accountOpen} popup={accountPopup} side="right" id={accountId} className={styles.accountMenu} role="menu" aria-label="Account" onKeyDown={moveMenuFocus}>
       {data?.account && <div className={profileStyles.menuIdentity}>
         <AccountAvatar account={data.account} size={44} status />
         <div><strong>{accountName}</strong><small>{data.account.profile?.username ? `@${data.account.profile.username} · ` : ""}{presenceLabels[data.account.profile?.presence ?? "online"]}</small></div>
         {data.account.profile?.status && <p>{data.account.profile.status}</p>}
       </div>}
-      <Link role="menuitem" tabIndex={-1} prefetch={true} href="/app/account" onNavigate={() => { closeAccount(); closeNavigation(); }}><WorkspaceIcon name="profile" />Profile</Link>
-      <Link role="menuitem" tabIndex={-1} prefetch={true} href="/app/billing" onNavigate={() => { closeAccount(); closeNavigation(); }}><WorkspaceIcon name="invoice" />Usage & billing</Link>
+      <Link role="menuitem" draggable={false} tabIndex={-1} prefetch={true} href="/app/account" onNavigate={() => { closeAccount(); closeNavigation(); }}><WorkspaceIcon name="profile" />Profile</Link>
+      <Link role="menuitem" draggable={false} tabIndex={-1} prefetch={true} href="/app/billing" onNavigate={() => { closeAccount(); closeNavigation(); }}><WorkspaceIcon name="invoice" />Usage & billing</Link>
       <div className={profileStyles.orgHeading}>Organizations</div>
       {(data?.workspaces ?? (data ? [data.workspace] : [])).map(workspace => {
         const current = workspace.id === data?.workspace.id;
@@ -265,7 +268,7 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
         <WorkspaceIcon name="plus" width="17" height="17" />Create organization
       </button>
       {workspaceSwitchError && <p role="alert" className={styles.menuLabel}>{workspaceSwitchError}</p>}
-    </div></MotionPresence>
+    </LiquidPanel>
   </div>;
 
   const workspaceHeading = <div ref={heading} className={styles.workspaceHeading}>
@@ -289,7 +292,7 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
       <Quicknav onTabClick={interceptTabClick} className={styles.homeRail} inert={navigationModal || onboarding} onNavigate={closeAccount} account={mobile ? undefined : accountControl}
         onCompose={() => { closeAccount(); if (showTabs) sessionTabs.openTab(); else newConversation(); }}
       />
-      <header className={styles.topBar} data-conversation={agentView || undefined} data-endcap data-session-tabs={showTabs || undefined} data-update-available={!!releaseUpdate.available || undefined} inert={navigationModal || onboarding}>
+      <header onPointerDownCapture={pullControl} className={styles.topBar} data-conversation={agentView || undefined} data-endcap data-session-tabs={showTabs || undefined} data-update-available={!!releaseUpdate.available || undefined} inert={navigationModal || onboarding}>
         <button ref={mobile ? navigationTrigger : undefined} className={`${styles.iconButton} ${styles.mobileMenu}`} aria-label="Open navigation" aria-expanded={navigationModal} aria-controls={sidebarId} onClick={() => { setAccountOpen(false); setDrawerOpen(true); }}><WorkspaceIcon name="panel" /></button>
         {!mobile && workspaceHeading}
         {showTabs && <SessionTabs />}
@@ -298,11 +301,11 @@ export function AppShell({ active, context, children, onNewInstruction, agentVie
         <div className={styles.headerActions}>
           {pageAction}
           <ReleaseUpdateNotice update={releaseUpdate} />
-          <div className={styles.headerTools} data-glass-host>
+          <div className={styles.headerTools} role="group" aria-label="Workspace tools" data-glass-host>
             <WorkspaceGlass surface="selection" />
-            <button type="button" className={styles.iconButton} aria-label="Search organization" title="Spotlight · ⌘K" aria-haspopup="dialog" aria-expanded={searchOpen} onClick={openSearch}><WorkspaceIcon name="search" /></button>
+            <button type="button" className={styles.iconButton} aria-label="Search organization" aria-keyshortcuts="Meta+K Control+K" aria-haspopup="dialog" aria-expanded={searchOpen} onClick={openSearch}><WorkspaceIcon name="search" /><span className={styles.toolName} aria-hidden="true"><span>Search</span></span></button>
             <WorkspaceInbox />
-            <Link href="/app/settings" prefetch={true} className={styles.iconButton} aria-label="Settings" title="Settings" aria-current={isSettings ? "location" : undefined}><WorkspaceIcon name="gear" /></Link>
+            <Link href="/app/settings" prefetch={true} className={styles.iconButton} data-pull draggable={false} aria-label="Settings" aria-current={isSettings ? "location" : undefined}><WorkspaceIcon name="gear" /><span className={styles.toolName} aria-hidden="true"><span>Settings</span></span></Link>
           </div>
         </div>
       </header>

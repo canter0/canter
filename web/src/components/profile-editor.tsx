@@ -55,7 +55,9 @@ export function ProfileEditor({ account, onSavingChange, onClose }: { account: A
   }
   return <form className={styles.editor} onSubmit={save} aria-label="Edit profile" aria-busy={busy || preparing}>
     <div className={styles.photoRow}>
-      <AccountAvatar account={{ ...account, profile: draft }} status size={64} preview={avatarData === "" ? "" : avatarData ? `data:image/png;base64,${avatarData}` : undefined} />
+      <button type="button" className={styles.photoButton} aria-label="Choose a profile photo" disabled={busy || preparing} onClick={() => photo.current?.click()}>
+        <AccountAvatar account={{ ...account, profile: draft }} status size={64} preview={avatarData === "" ? "" : avatarData ? `data:image/png;base64,${avatarData}` : undefined} />
+      </button>
       <div>
         <div className={styles.photoActions}>
           <button type="button" className={shared.button} disabled={busy || preparing} onClick={() => photo.current?.click()}>{preparing ? "Preparing…" : "Change photo"}</button>

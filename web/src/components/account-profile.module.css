@@ -1,4 +1,4 @@
-.avatarWrap { position: relative; display: inline-flex; flex: none; vertical-align: middle; }
+.avatarWrap { position: relative; display: inline-flex; flex: none; vertical-align: middle; pointer-events: none; user-select: none; }
 .avatar {
   display: grid;
   place-items: center;
@@ -11,7 +11,7 @@
   font-weight: 500;
   box-shadow: var(--glass-edge);
 }
-.avatar img { width: 100%; height: 100%; object-fit: cover; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; -webkit-user-drag: none; }
 .presenceDot {
   position: absolute;
   right: 1%;
@@ -118,6 +118,7 @@ dialog.editDialog::backdrop { background: #0008; backdrop-filter: blur(9px); }
 .dialogHeader button:hover { background: var(--surface-hover); color: white; }
 .editor { display: flex; flex-direction: column; gap: 18px; padding: 18px 24px 22px; }
 .photoRow { display: flex; align-items: center; gap: 16px; margin-bottom: 4px; }
+.photoButton { display: grid; flex: none; padding: 0; border-radius: 50%; touch-action: none; cursor: pointer; }
 .photoActions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; margin-bottom: 6px; }
 .textButton { color: var(--text-secondary); font-size: 13px; min-height: 34px; padding-inline: 4px; border-radius: 8px; }
 .textButton:hover { color: white; }
@@ -203,6 +204,6 @@ dialog.editDialog::backdrop { background: #0008; backdrop-filter: blur(9px); }
   .dialogHeader button { width: 44px; }
 }
 @media (prefers-reduced-motion: no-preference) {
-  .editDialog[open], .presenceMenu { animation: enter 180ms var(--ease-out); }
+  .editDialog[open] { animation: enter 390ms cubic-bezier(.22,1,.36,1); }
 }
-@keyframes enter { from { opacity: 0; transform: translateY(5px) scale(.985); } to { opacity: 1; transform: none; } }
+@keyframes enter { from { opacity: 0; transform: translateY(10px) scale(.95); filter: blur(4px); } }

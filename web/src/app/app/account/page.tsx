@@ -8,6 +8,7 @@ import { AccountDeletion } from "@/components/account-deletion";
 import { WorkspaceGlass } from "@/components/workspace-glass";
 import { WorkspaceIcon } from "@/components/workspace-icon";
 import { AccountAvatar } from "@/components/account-avatar";
+import { pullControl } from "@/components/control-pull";
 import { ProfileEditDialog } from "@/components/profile-edit-dialog";
 import { profileName, presenceLabels } from "@/lib/account-profile";
 import profileStyles from "@/components/account-profile.module.css";
@@ -35,14 +36,16 @@ export default function AccountPage() {
   const profile = account?.profile;
   return <SettingsShell active="Profile" title="Profile">
     {error || loadError ? <p className={`${styles.notice} ${styles.error}`} role="alert">{error || String(loadError)}</p> : null}
-    {account && <section className={profileStyles.identity} aria-label="Your profile">
-      <AccountAvatar account={account} size={68} status />
+    {account && <section className={profileStyles.identity} aria-label="Your profile" onPointerDownCapture={pullControl}>
+      <button type="button" className={profileStyles.photoButton} aria-label="Edit profile photo" aria-haspopup="dialog" onClick={() => setEditing(true)}>
+        <AccountAvatar account={account} size={68} status />
+      </button>
       <div className={profileStyles.identityText}>
         <h2>{profileName(account)}</h2>
         <p>{profile?.username && <span>@{profile.username}</span>}{presenceLabels[profile?.presence ?? "online"]}</p>
       </div>
       <button type="button" className={profileStyles.editButton} aria-haspopup="dialog" data-glass-host onClick={() => setEditing(true)}>
-        <WorkspaceGlass surface="selection" /><WorkspaceIcon name="edit" width="16" height="16" />Edit profile
+        <WorkspaceGlass /><WorkspaceIcon name="edit" width="16" height="16" />Edit profile
       </button>
       {(profile?.status || profile?.bio) && <div className={profileStyles.details}>
         {profile.status && <p><WorkspaceIcon name="message" width="16" height="16" /><span>{profile.status}</span></p>}

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowUpRight, Check, ChevronDown, Copy, ShieldCheck, X } from "lucide-react";
 import { CanterAPIError, canterFetch, type Authority, type Workspace } from "@/lib/canter-api";
 import { workspaceDisplayName } from "@/lib/workspace-selection";
+import { pullControl } from "./control-pull";
 import { AgentMark } from "./agent-mark";
 import { AgentPermissions, permissionLevel, permissionName } from "./agent-permissions";
 import { WorkspaceGlass } from "./workspace-glass";
@@ -84,7 +85,7 @@ function connectionCopy(stage: Stage, workspace: string, pairing: Pairing | null
   }
 }
 
-function ConnectionGraphic({ stage, harness }: { stage: Stage; harness?: string }) {
+export function ConnectionGraphic({ stage, harness }: { stage: Stage; harness?: string }) {
   return (
     <div className={styles.graphic} data-stage={stage} aria-hidden>
       <div className={styles.tile} data-glass-host><WorkspaceGlass surface="selection" /><AgentMark canter size={33} /></div>
@@ -264,7 +265,7 @@ export function AgentConnectionDialog({ accountId, workspace, review, onClose, o
   }
 
   return (
-    <dialog ref={dialog} className={`dashboard-theme ${styles.dialog}`}
+    <dialog onPointerDownCapture={pullControl} ref={dialog} className={`dashboard-theme ${styles.dialog}`}
       aria-labelledby="connect-agent-title" aria-describedby="connect-agent-detail"
       onCancel={event => { event.preventDefault(); requestClose(); }}>
       <button className={styles.close} aria-label={stage === "confirm" ? "Back to connection" : "Close agent connection"}

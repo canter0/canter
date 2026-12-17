@@ -32,5 +32,5 @@ export function WorkspaceGlass({ surface = "control" }: { surface?: "control" | 
   const accessibleFallback = useMediaQuery("(forced-colors: active), (prefers-reduced-transparency: reduce)");
   if (accessibleFallback) return null;
   if (surface === "frost") return <GlassLayer tint={0.86} blur={12} optics={frost} swell={false} />;
-  return <GlassLayer material="tinted" optics={chrome} swell={surface === "control"} pull={false} />;
+  return <GlassLayer material="tinted" optics={chrome} swell={surface === "control"} />;
 }
