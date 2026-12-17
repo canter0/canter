@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 // Adapted from React Bits Dither by David Haz; see licenses/react-bits.txt.
 // https://reactbits.dev/backgrounds/dither
@@ -14,6 +14,8 @@ precision highp float;
 uniform vec2 resolution;
 uniform float time;
 uniform vec2 mouse;
+uniform bool night;
+uniform float speed;
 out vec4 outputColor;
 vec4 mod289(vec4 x) { return x - floor(x / 289.0) * 289.0; }
 vec4 permute(vec4 x) { return mod289(((x * 34.0) + 1.0) * x); }
@@ -64,6 +66,26 @@ void main() {
   vec2 pixel = floor(gl_FragCoord.xy);
   vec2 uv = pixel * 2.0 / resolution - 0.5;
   uv.x *= resolution.x / resolution.y;
+  if (night) {
+    vec2 pos = (gl_FragCoord.xy * 2.0 - 0.5 * resolution) / resolution.y;
+    vec2 delta = (gl_FragCoord.xy * 2.0 - vec2(mouse.x, resolution.y - mouse.y)) / resolution.y;
+    float wake = exp(-dot(delta, delta) * 19.0);
+    pos += (0.74 + speed * 0.45) * wake * vec2(-delta.y,delta.x);
+    float a = time * 0.24;
+    vec2 q = vec2(pos.x * 1.22, pos.y);
+    float warp = cnoise(vec2(q.x * 1.44 + sin(a), q.y * 1.4 + cos(a * 0.83)));
+    float crest = q.y + 0.33 * sin(3.7 * q.x - a) + warp * 0.18 + 0.14 * cos(a * 1.28);
+    float other = q.y - 0.32 * cos(q.x * 4.0 + a) + 0.15 * warp;
+    float field = 0.052 / (abs(crest) + 0.039) + 0.037 / (abs(other) + 0.05);
+    field += 0.12 * warp + wake * (0.60 + speed * 0.46) + 0.03;
+    float t = bayer[int(mod(pixel.y,8.0)) * 8 + int(mod(pixel.x,8.0))] / 64.0;
+    float d = clamp(field, 0.0, 1.0);
+    vec3 green = mix(vec3(0.08,0.59,0.40),vec3(0.73,1.0,0.35),clamp(0.47 + 0.63*warp + pos.x*0.65,0.0,1.0));
+    vec3 ink = mix(green,vec3(0.81,1.0,0.76),pow(d,4.0));
+    vec3 base = vec3(0.012,0.026,0.021) + green*d*d*0.28;
+    outputColor = vec4(base + ink * step(t + 0.055,d * 0.88) * (0.20 + d * 0.53),1.0);
+    return;
+  }
   float f = fbm(uv + fbm(uv - time * 0.05));
   vec2 mouseUV = (mouse / resolution - 0.5) * vec2(1.0, -1.0);
   mouseUV.x *= resolution.x / resolution.y;
@@ -76,8 +98,17 @@ void main() {
 }
 `;
 
-export function DitherBackground({ className }: { className?: string }) {
+export function DitherBackground({ className, night = false, paused = false, pulse }: {
+  className?: string; night?: boolean; paused?: boolean; pulse?: RefObject<number>;
+}) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+
+  const stopped = useRef(paused);
+  const sync = useRef<() => void>(null);
+  useEffect(() => {
+    stopped.current = paused;
+    sync.current?.();
+  }, [paused]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -117,7 +148,11 @@ export function DitherBackground({ className }: { className?: string }) {
     const resolution = gl.getUniformLocation(program, "resolution");
     const time = gl.getUniformLocation(program, "time");
     const mouse = gl.getUniformLocation(program, "mouse");
+    const speed = gl.getUniformLocation(program, "speed");
+    gl.uniform1i(gl.getUniformLocation(program, "night"), night ? 1 : 0);
     gl.uniform2f(mouse, -10000, -10000);
+    let velocity = 0;
+    let x = -10000, y = -10000, targetX = x, targetY = y;
 
     const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
     const container = canvas.parentElement!;
@@ -136,8 +171,18 @@ export function DitherBackground({ className }: { className?: string }) {
     }
     function animate(now: number) {
       if (now - lastDraw >= 1000 / 30) {
-        elapsed += Math.min((now - lastDraw) / 1000, 0.1);
+        const dt = Math.min((now - lastDraw) / 1000, 0.1);
         lastDraw = now;
+        if (night) {
+          velocity *= Math.exp(-dt * 2.6);
+          const burst = Math.max(0, 1 - (now - (pulse?.current ?? -5000)) / 1050);
+          const follow = 1 - Math.exp(-dt * 12);
+          x += (targetX - x) * follow;
+          y += (targetY - y) * follow;
+          gl!.uniform2f(mouse, x, y);
+          gl!.uniform1f(speed, velocity);
+          elapsed += dt * (0.55 + 0.35 * Math.sin(now / 1800) + velocity * 2.2 + burst * 4.8);
+        } else elapsed += dt;
         draw();
       }
       raf = requestAnimationFrame(animate);
@@ -145,7 +190,7 @@ export function DitherBackground({ className }: { className?: string }) {
     function syncAnimation() {
       cancelAnimationFrame(raf);
       if (lost) return;
-      if (!motion.matches && visible && !document.hidden) {
+      if (!motion.matches && !stopped.current && visible && !document.hidden) {
         lastDraw = performance.now();
         raf = requestAnimationFrame(animate);
       }
@@ -165,16 +210,26 @@ export function DitherBackground({ className }: { className?: string }) {
       draw();
     }
     function pointerMove(event: PointerEvent) {
-      if (motion.matches || event.pointerType === "touch") return;
+      if (motion.matches || stopped.current || event.pointerType === "touch") return;
       const bounds = container.getBoundingClientRect();
-      gl!.uniform2f(mouse, event.clientX - bounds.left, event.clientY - bounds.top);
+      if (!night) { gl!.uniform2f(mouse, event.clientX - bounds.left, event.clientY - bounds.top); return; }
+      targetX = event.clientX - bounds.left;
+      targetY = event.clientY - bounds.top;
+      if (x === -10000) { x = targetX; y = targetY; }
+      velocity = Math.min(1.5, velocity + Math.hypot(event.movementX, event.movementY) * 0.003);
     }
-    function pointerLeave() { gl!.uniform2f(mouse, -10000, -10000); }
+    function pointerLeave() {
+      if (night) {
+        targetX = x < container.clientWidth / 2 ? -container.clientWidth : container.clientWidth * 2;
+        targetY = y;
+      } else gl!.uniform2f(mouse, -10000, -10000);
+    }
     function contextLost() {
       lost = true;
       cancelAnimationFrame(raf);
       canvas!.style.opacity = "0";
     }
+    sync.current = syncAnimation;
     const resizeObserver = new ResizeObserver(resize);
     const intersectionObserver = new IntersectionObserver(([entry]) => {
       visible = entry.isIntersecting;
@@ -189,6 +244,7 @@ export function DitherBackground({ className }: { className?: string }) {
     document.addEventListener("visibilitychange", syncAnimation);
 
     return () => {
+      sync.current = null;
       cancelAnimationFrame(raf);
       resizeObserver.disconnect();
       intersectionObserver.disconnect();
@@ -199,7 +255,7 @@ export function DitherBackground({ className }: { className?: string }) {
       document.removeEventListener("visibilitychange", syncAnimation);
       dispose();
     };
-  }, []);
+  }, [night, pulse]);
 
   return <div className={className} aria-hidden="true"><canvas ref={canvasRef} style={{ opacity: 0 }} /></div>;
 }

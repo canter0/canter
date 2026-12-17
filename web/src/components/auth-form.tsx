@@ -8,9 +8,13 @@ import { authDestination, authError, type AuthProviders } from "@/lib/auth";
 import { ProviderIcon } from "./provider-icon";
 import { finishAcquisition } from "@/lib/acquisition";
 import { authenticatePasskey } from "@/lib/passkeys";
+import { pullControl } from "./control-pull";
 import { AuthBotCheck } from "./auth-bot-check";
 import { MorphLabel } from "./conversation-motion";
 import { MotionHeight } from "./motion-height";
+import { ArrowRight, Fingerprint } from "lucide-react";
+import { WorkspaceGlass } from "./workspace-glass";
+import styles from "./login-shell.module.css";
 
 const inputClass =
   "h-11 w-full rounded-lg border border-[#444] bg-[#202020] px-3 text-[16px] outline-none transition-colors placeholder:text-[#999] focus:border-[#bacbc0] focus:ring-1 focus:ring-[#bacbc0]";
@@ -286,7 +290,7 @@ export function AuthForm({
     <MotionHeight className="text-[14px]">
       {!reset && entry ? (
         <>
-          <div className="grid gap-2">
+          <div className="grid gap-2" onPointerDownCapture={pullControl}>
             {(["github", "google"] as const).map((provider) => {
               const enabled =
                 providers?.providers.some(
@@ -304,11 +308,11 @@ export function AuthForm({
                   onClick={(event) => void startProvider(event, enabled)}
                   aria-disabled={pending || !enabled}
                   tabIndex={pending || !enabled ? -1 : 0}
-                  className="relative flex h-11 items-center justify-center rounded-lg border border-[#363636] bg-[#222] hover:bg-[#2a2a2a] focus-visible:outline-2 focus-visible:outline-[#4aaaf0] aria-disabled:opacity-50"
+                  className={styles.provider}
+                  data-pull draggable={false} data-glass-host
                 >
-                  <span className="absolute left-3">
-                    <ProviderIcon provider={provider} />
-                  </span>
+                  {enabled && <WorkspaceGlass />}
+                  <ProviderIcon provider={provider} />
                   Continue with {provider === "github" ? "GitHub" : "Google"}
                 </a>
               );
@@ -318,17 +322,16 @@ export function AuthForm({
                 type="button"
                 disabled={pending}
                 onClick={() => void passkeyLogin()}
-                className="h-11 rounded-lg border border-[#363636] bg-[#222] hover:bg-[#2a2a2a] disabled:opacity-50"
+                className={styles.provider}
+                data-glass-host
               >
+                <WorkspaceGlass />
+                <Fingerprint size={18} aria-hidden />
                 Sign in with a passkey
               </button>
             ) : null}
           </div>
-          <div className="my-6 flex items-center gap-3 text-[10px] text-[#aaa]">
-            <span className="h-px flex-1 bg-[#252525]" />
-            OR
-            <span className="h-px flex-1 bg-[#252525]" />
-          </div>
+          <div className={styles.divider}>or</div>
         </>
       ) : null}
       {loadError ? (
@@ -359,7 +362,7 @@ export function AuthForm({
       {stage === "mfa" ? (
         <h2 className="mb-4 text-lg">Verify it’s you</h2>
       ) : null}
-      <form
+      <form onPointerDownCapture={pullControl}
         ref={formRef}
         onSubmit={submit}
         className="grid gap-3"
@@ -411,9 +414,10 @@ export function AuthForm({
         ) : null}
         {stage === "password" || newPassword ? (
           <>
-            <label htmlFor={passwordId}>
-              {newPassword ? "New password" : "Password"}
-            </label>
+            <div className={styles.passwordLabel}>
+              <label htmlFor={passwordId}>{newPassword ? "New password" : "Password"}</label>
+              {!newPassword && <Link href="/reset-password">Forgot password?</Link>}
+            </div>
             <div className="relative" data-motion="fade">
               <input
                 id={passwordId}
@@ -427,7 +431,7 @@ export function AuthForm({
               />
               <button
                 type="button"
-                className="absolute right-1 top-1 h-9 rounded-md px-2 text-[#bcbcbc] hover:bg-[#333]"
+                className="absolute right-1 top-1.5 h-9 rounded-md px-2 text-[#bcbcbc] hover:bg-[#333]"
                 aria-label={showPassword ? "Hide password" : "Show password"}
                 aria-pressed={showPassword}
                 onClick={() => setShowPassword(!showPassword)}
@@ -440,14 +444,7 @@ export function AuthForm({
                 Use at least 15 characters. A long, unique passphrase works
                 well.
               </p>
-            ) : (
-              <Link
-                href="/reset-password"
-                className="text-xs text-[#4aaaf0] hover:underline"
-              >
-                Forgot your password?
-              </Link>
-            )}
+            ) : null}
           </>
         ) : null}
         {stage === "signup" && providers?.requireInvite ? (
@@ -494,9 +491,10 @@ export function AuthForm({
             ((create || reset) && !config.email) ||
             (needsBot && !botToken)
           }
-          style={{ color: "#111" }}
-          className="h-11 rounded-lg border border-[#d1d1d1] bg-[#e5e5e5] hover:bg-white focus-visible:outline-2 focus-visible:outline-[#4aaaf0] disabled:opacity-60"
+          className={styles.submit}
+          data-glass-host
         >
+          <WorkspaceGlass />
           <MorphLabel shimmer={pending} text={pending
             ? "Please wait…"
             : stage === "start"
@@ -510,6 +508,7 @@ export function AuthForm({
                   : stage === "mfa" || stage === "verify"
                     ? "Verify and continue"
                     : "Log in"} />
+          <ArrowRight size={17} aria-hidden />
         </button>
       </form>
       {emailCode ? (
@@ -543,7 +542,6 @@ export function AuthForm({
             : "Don't have an account? "}
         <Link
           href={`${create || reset || !entry ? "/sign-in" : "/create-account"}${next ? `?next=${encodeURIComponent(destination)}` : ""}`}
-          style={{ color: "#4aaaf0" }}
           className="hover:underline"
           onClick={() => {
             setStage("start");

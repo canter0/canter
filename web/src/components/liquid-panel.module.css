@@ -1,0 +1,45 @@
+.surface[data-glass-popup] {
+  isolation: isolate;
+  border: 0;
+  animation: none;
+  overflow: visible;
+}
+.surface[data-glass-popup]:not([data-glass-off]) {
+  background: transparent;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+.surface[data-glass-popup][data-glass-off] {
+  background: #191919;
+  color: #fff;
+  box-shadow: var(--glass-edge), var(--glass-depth);
+}
+/* The same anchors still open from their controls without WebGL. */
+@media (prefers-reduced-motion: no-preference) {
+  .surface[data-glass-popup][data-glass-off] {
+    transform-origin: left bottom;
+    animation: reveal 320ms cubic-bezier(.22, 1, .36, 1) backwards;
+  }
+  .surface[data-glass-off][data-side=right] { animation-duration: 460ms; }
+  .surface[data-glass-off][data-side=bottom] { transform-origin: right top; }
+  .surface[data-glass-off][data-ending-style] { animation: reveal 140ms ease-in reverse forwards; }
+}
+@keyframes reveal {
+  from { opacity: 0; scale: .84; filter: blur(5px); }
+}
+.body {
+  width: 100%;
+  min-height: 0;
+  max-height: inherit;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  border-radius: inherit;
+}
+.surface[role=dialog] .body { display: flex; flex-direction: column; flex: 1; }
+.body > :nth-child(2) { --glass-i: 1; }
+.body > :nth-child(3) { --glass-i: 2; }
+.body > :nth-child(4) { --glass-i: 3; }
+.body > :nth-child(5) { --glass-i: 4; }
+.body > :nth-child(n+6) { --glass-i: 5; }
+@media (forced-colors: active) { .surface[data-glass-popup] { outline: 1px solid ButtonText; } }

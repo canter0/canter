@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type ButtonHTMLAttributes, type FocusEvent
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { sessionUpdatedAt } from "./conversation-list";
+import { pullControl } from "./control-pull";
 import { MotionPresence } from "./motion-presence";
 import { WorkspaceIcon } from "./workspace-icon";
 import { WorkspaceGlass } from "./workspace-glass";
@@ -27,7 +28,7 @@ export function Quicknav({ className = "", inert, onNavigate, onTabClick, accoun
   useShellMotion(rail, "compose", showCompose);
   const [home, ...products] = quicknavItems(data?.products);
   const accountName = data?.account ? profileName(data.account) : "Account";
-  return <nav ref={rail} data-compose={showCompose || undefined} className={`${styles.rail} ${className}`} aria-label="Quicknav" inert={inert} onClick={onTabClick} onAuxClick={onTabClick}>
+  return <nav onPointerDownCapture={pullControl} ref={rail} data-compose={showCompose || undefined} className={`${styles.rail} ${className}`} aria-label="Quicknav" inert={inert} onClick={onTabClick} onAuxClick={onTabClick}>
     {onCompose && <svg className={styles.homeShoulder} viewBox="0 0 54 80" width="54" height="80" aria-hidden="true" focusable="false">
       <path d="M.5 82 V75.5 Q.5 66.5 7.5 59.5 L27.5 39.5 Q34.5 32.5 34.5 23.5 V16.5 Q34.5 .5 50.5 .5 H56 V-2 H-2 V82 Z" vectorEffect="non-scaling-stroke" />
     </svg>}
@@ -43,7 +44,7 @@ export function Quicknav({ className = "", inert, onNavigate, onTabClick, accoun
     </div>
     <div className={`${styles.group} ${styles.workspace}`}>{quicknavWorkspaceItems.map(item => <RailItem key={item.href} item={item} pathname={pathname} onNavigate={onNavigate} />)}</div>
     <div className={`${styles.group} ${styles.footer}`}>{quicknavFooterItems.map(item => <RailItem key={item.href} item={item} pathname={pathname} onNavigate={onNavigate} />)}
-      {account ?? <Link href="/app/account" className={styles.profile} aria-label={`Profile for ${accountName}`} title="Profile" aria-current={pathname.startsWith("/app/account") ? "location" : undefined} onNavigate={onNavigate}><ProfileAvatar name={accountName} /></Link>}
+      {account ?? <Link href="/app/account" data-pull draggable={false} className={styles.profile} aria-label={`Profile for ${accountName}`} title="Profile" aria-current={pathname.startsWith("/app/account") ? "location" : undefined} onNavigate={onNavigate}><ProfileAvatar name={accountName} /></Link>}
     </div>
   </nav>;
 }
@@ -54,8 +55,8 @@ function ProfileAvatar({ name }: { name: string }) {
   return <span className={styles.avatar} aria-hidden="true">{name.slice(0, 1).toUpperCase()}</span>;
 }
 
-export function ProfileButton({ name, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { name: string }) {
-  return <button type="button" className={styles.profile} {...props}><ProfileAvatar name={name} /></button>;
+export function ProfileButton({ name, children, ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { name: string }) {
+  return <button type="button" className={styles.profile} {...props}>{children}<ProfileAvatar name={name} /></button>;
 }
 
 function RailItem({ item, pathname, onNavigate }: { item: QuicknavItem; pathname: string; onNavigate?: () => void }) {
@@ -74,7 +75,7 @@ function RailItem({ item, pathname, onNavigate }: { item: QuicknavItem; pathname
     if (!(event.relatedTarget instanceof Node && root.current?.contains(event.relatedTarget))) setOpen(false);
   }
   return <div ref={root} className={styles.item} onPointerEnter={event => { if (event.pointerType === "mouse" && window.matchMedia("(hover: hover)").matches) schedule(true); }} onPointerLeave={event => { if (event.pointerType === "mouse") schedule(false); }} onFocus={event => { if (preview && event.target instanceof Element && event.target.matches(":focus-visible") && window.matchMedia("(hover: hover)").matches) setOpen(true); }} onBlur={blur} onKeyDown={event => { if (event.key === "Escape") setOpen(false); }}>
-    <Link href={item.href} prefetch={item.href === "/app"} aria-label={item.label} title={item.preview ? undefined : item.label} aria-current={current ? "location" : undefined} className={styles.link} data-glass-host={current || undefined} onNavigate={navigate}>{current && <WorkspaceGlass />}{item.wren ? <WrenMark /> : <WorkspaceIcon name={item.icon ?? "apps"} width="20" height="20" />}</Link>
+    <Link href={item.href} prefetch={item.href === "/app"} aria-label={item.label} title={item.preview ? undefined : item.label} aria-current={current ? "location" : undefined} className={styles.link} data-pull draggable={false} data-glass-host={current || undefined} onNavigate={navigate}>{current && <WorkspaceGlass />}{item.wren ? <WrenMark /> : <WorkspaceIcon name={item.icon ?? "apps"} width="20" height="20" />}</Link>
     {preview ? <MotionPresence open={open}><div className={styles.card} data-glass-host><WorkspaceGlass surface="frost" /><RailPreview item={item} onNavigate={navigate} /></div></MotionPresence> : null}
   </div>;
 }

@@ -40,7 +40,7 @@ export function AgentPermissions({ value, onChange, disabled = false }: { value:
         const selected = sameAuthority(value, grant);
         const optionId = `${id}-${index}`;
         return (
-          <label className={styles.choice} key={label} data-selected={selected || undefined}>
+          <label className={styles.choice} data-pull key={label} data-selected={selected || undefined}>
             <input type="radio" name={id} checked={selected} onChange={() => onChange(grant)}
               aria-labelledby={optionId} aria-describedby={`${optionId}-detail`} />
             <Icon size={19} strokeWidth={1.65} aria-hidden />

@@ -548,8 +548,8 @@ export const SPRINGS = {
 export const PULL = {
   on: true,
   /**
-   * Glass whose longer side is at most this (px) is small: it follows the pointer from the point
-   * it was pressed at. Larger glass moves only once the pointer is past its edge, by how far past.
+   * Small glass, buttons and popup triggers follow the pointer from the point of contact.
+   * Larger panels move once the pointer is past their edge, by how far past.
    */
   smallUntil: 72,
   /** The furthest the pull moves small glass, px: `smallReach + smallReachPerPx × its longer side`. */
@@ -2266,8 +2266,11 @@ function createEngine(): GlassEngine | null {
     const k = Math.max(0.5, v.grow ?? 1)
     const far = clamp(f.spread.x)
     const reach = f.choice ? tune.selectReach + tune.selectSpread * far : tune.reach + tune.spread * far
+    // Keep white labels legible on dark buttons, even on repeated presses.
+    const strength = Math.max(0, f.glow.x)
+    const amount = v.button ? Math.min(1, strength) * 0.72 : strength * tune.amount
     // (A thumb's light spills past its edge, as an open surface's does: white glass has nothing left to brighten in itself.)
-    return { x: f.x / k, y: f.y / k, r: f.height * reach, amount: Math.max(0, f.glow.x) * tune.amount, blob: 1, halo: f.halo ? { around: 'body', amount: tune.halo } : undefined }
+    return { x: f.x / k, y: f.y / k, r: f.height * reach, amount, blob: 1, halo: f.halo ? { around: 'body', amount: tune.halo } : undefined }
   }
 
   // Pull (PULL): glass a held pointer drags after itself, where the view asks for it (buttons).
@@ -2326,10 +2329,12 @@ function createEngine(): GlassEngine | null {
       const by = s.by
       if (by) {
         const at = restOf(host, s)
-        // Small glass: how far the pointer has gone since the press. Larger: how far past the edge it is.
-        const dx = small ? by.nowX - by.x - (at.x - by.cx) : by.nowX - clamp(by.nowX, at.x - w / 2, at.x + w / 2)
-        const dy = small ? by.nowY - by.y - (at.y - by.cy) : by.nowY - clamp(by.nowY, at.y - h / 2, at.y + h / 2)
-        const limit = small ? PULL.smallReach + PULL.smallReachPerPx * size : Math.min(PULL.reachMax, PULL.reach + PULL.reachPerPx * size)
+        // Buttons follow from the point of contact, including wide labels.
+        // Larger non-button surfaces keep their edge-based pull.
+        const direct = small || v.button === true || host.hasAttribute('data-glass-anchor')
+        const dx = direct ? by.nowX - by.x - (at.x - by.cx) : by.nowX - clamp(by.nowX, at.x - w / 2, at.x + w / 2)
+        const dy = direct ? by.nowY - by.y - (at.y - by.cy) : by.nowY - clamp(by.nowY, at.y - h / 2, at.y + h / 2)
+        const limit = direct ? PULL.smallReach + PULL.smallReachPerPx * Math.min(size, PULL.smallUntil) : Math.min(PULL.reachMax, PULL.reach + PULL.reachPerPx * size)
         tx = rubberBand(dx, limit, PULL.resistance)
         ty = rubberBand(dy, limit, PULL.resistance)
         if (dt > 0) {

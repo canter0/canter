@@ -29,7 +29,7 @@ import { OperatorComposer } from "./operator-composer";
 import { githubMention } from "@/lib/github-mention";
 import { githubConnectURL, githubSettingsHref, type GitHubRepositoryResult } from "@/lib/github-connection";
 import { ProviderIcon } from "./provider-icon";
-import { OnboardingPrism } from "./onboarding-prism";
+import type { SetupStep } from "./workspace-setup";
 import { GitHubPickerButton, GitHubRepositories } from "./github-repositories";
 import { AppShell } from "./app-shell";
 import { WrenAvatar } from "./wren-avatar";
@@ -61,6 +61,8 @@ import { type WrenLifecycle, wrenLifecycleEvent } from "@/lib/wren-lifecycle";
 import styles from "./operator-workspace.module.css";
 
 // The empty composer and ordinary transcripts don't need the workspace panels.
+const WorkspaceSetup = dynamic(() => import("./workspace-setup").then(module => module.WorkspaceSetup));
+
 const OperatorSurfaceView = dynamic(
   () => import("./operator-surface").then(module => module.OperatorSurfaceView),
   { loading: () => <WorkspaceLoading /> },
@@ -73,8 +75,6 @@ const viewIcons = {
   "wren-skills": "terminal", "wren-extensions": "apps", "wren-members": "profile", "wren-library": "file",
 } as const satisfies Record<string, WorkspaceIconName>;
 
-const welcomeFallback = "Welcome to Canter. Work with people and Wrens—AI teammates you shape around what you need.\n\nCreate your first Wren, or skip to a general conversation. GitHub is optional when you want to work with code.";
-const computeWelcomeFallback = "Welcome to Canter. Ask for what you need in chat, then inspect your Sandboxes and CI work as it happens.\n\nStart a conversation, or connect GitHub when you want to work with code.";
 function projectWelcomeFallback(value: GitHubRepositoryResult, wrensEnabled: boolean) {
   if (!wrensEnabled) return "GitHub is connected. What would you like to work on in chat?";
   const names = value.repositories.slice(0, 2).map(repo => repo.full_name);
@@ -120,11 +120,12 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     editDraft(prefillPrompt);
     requestAnimationFrame(() => composer.current?.focus());
   }, [prefillPrompt]); // eslint-disable-line react-hooks/exhaustive-deps -- prefill runs once per mount
-  const [welcomeStage, setWelcomeStage] = useState<"arrival" | "welcome" | "leaving" | "done">(welcome && !initialId ? "arrival" : "done");
-  const onboarding = welcomeStage === "arrival" || welcomeStage === "welcome";
+  const [welcomeStage, setWelcomeStage] = useState<"welcome" | "leaving" | "done">(welcome && !initialId ? "welcome" : "done");
+  const onboarding = welcomeStage === "welcome";
+  const [setupStep, setSetupStep] = useState<SetupStep>(githubResult ? "ready" : "profile");
+  const enteringWorkspace = useRef(false);
   const intro = useRef<HTMLDivElement>(null);
   const [introPosition, setIntroPosition] = useState<{ left: number; top: number; width: number } | null>(null);
-  const [introText, setIntroText] = useState("");
   const [projectWelcome, setProjectWelcome] = useState("");
   const [welcomeGitHub, setWelcomeGitHub] = useState<GitHubRepositoryResult | null>(null);
   const [welcomeGitHubChecked, setWelcomeGitHubChecked] = useState(false);
@@ -136,7 +137,6 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
   const { data, conversationCache, retry: refreshWorkspace } = useWorkspace();
   const workspace = data?.workspace.id;
   const wrensAvailable = !!data?.products?.some(product => product.id === "wrens" && product.enabled);
-  const fallbackWelcome = wrensAvailable ? welcomeFallback : computeWelcomeFallback;
   const [lifecycle,setLifecycle]=useState<{key:string;value:WrenLifecycle}|null>(null);
   const archived=lifecycle?.key===`${workspace}:${id}`&&lifecycle.value.archived;
   const personaUnavailable=wren?.sharedAvailable===false;
@@ -211,7 +211,7 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
   const reducedMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
   useEffect(() => {
     if (welcomeStage !== "leaving") return;
-    const timer = window.setTimeout(() => { setWelcomeStage("done"); setIntroText(""); setProjectWelcome(""); }, reducedMotion ? 0 : 1000);
+    const timer = window.setTimeout(() => { setWelcomeStage("done"); setProjectWelcome(""); }, reducedMotion ? 0 : 1000);
     return () => window.clearTimeout(timer);
   }, [welcomeStage, reducedMotion]);
   useEffect(() => {
@@ -220,13 +220,8 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     welcomeController.current = controller;
     const base = `/workspaces/${encodeURIComponent(workspace)}`;
     async function introduce() {
-      const [greeting, github] = await Promise.allSettled([
-        canterFetch<{ text: string }>(`${base}/welcome`, { method: "POST", signal: controller.signal }),
-        canterFetch<GitHubRepositoryResult>(`${base}/github/repositories`, { signal: controller.signal }),
-      ]);
+      const connected = await canterFetch<GitHubRepositoryResult>(`${base}/github/repositories`, { signal: controller.signal }).catch(() => null);
       if (controller.signal.aborted) return;
-      setIntroText(greeting.status === "fulfilled" ? greeting.value.text.trim() || fallbackWelcome : fallbackWelcome);
-      const connected = github.status === "fulfilled" ? github.value : null;
       setWelcomeGitHub(connected);
       setWelcomeGitHubChecked(true);
       if (!connected?.connection.connected) return;
@@ -241,7 +236,7 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     // Strict Mode's setup/cleanup probe must not consume a generation budget.
     const timer = window.setTimeout(() => void introduce(), 0);
     return () => { window.clearTimeout(timer); controller.abort(); };
-  }, [welcome, onboarding, initialId, workspace, fallbackWelcome, wrensAvailable]);
+  }, [welcome, onboarding, initialId, workspace, wrensAvailable]);
   const narrowPanel = useMediaQuery("(max-width: 1100px)");
   const overlayPanel = !wrenWorkspace || narrowPanel;
   const surfacePanel = useRef<HTMLElement>(null);
@@ -620,8 +615,9 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     try{await openWrenOnboarding(canterFetch,destination=>{welcomeController.current?.abort();router.push(destination);});}
     catch{firstWrenLock.current=false;setCreatingFirstWren(false);setOnboardingActionError("Couldn’t open Wrens. Try again.");}
   }
-  function enterWorkspace() {
-    if (!onboarding) return;
+  function enterWorkspace(swept = false) {
+    if (!onboarding || enteringWorkspace.current) return;
+    enteringWorkspace.current = true;
     const position = intro.current?.getBoundingClientRect();
     if (position) setIntroPosition({ left: position.left, top: position.top, width: position.width });
     welcomeController.current?.abort();
@@ -629,9 +625,9 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     void completeOnboarding(canterFetch).catch(() => { /* A later welcome can retry completion. */ });
     window.history.replaceState(null, "", "/app?compose=1");
     const composerBox = composer.current?.closest<HTMLElement>("[data-operator-composer]")?.getBoundingClientRect();
-    composerOrigin.current = composerBox?.width ? composerBox : null;
-    onboardingMotion.current = true;
-    setWelcomeStage("leaving");
+    composerOrigin.current = !swept && composerBox?.width ? composerBox : null;
+    onboardingMotion.current = !!composerOrigin.current;
+    setWelcomeStage(swept || reducedMotion ? "done" : "leaving");
     requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }));
   }
 
@@ -883,8 +879,6 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
   const githubRun = githubRequest && githubRequest.sequence > dismissedGitHubSequence ? githubRequest.runId : undefined;
   const latestRun = detail?.run?.id ?? detail?.messages.at(-1)?.runId;
   const githubReply = repositoryReply(attachedContext, githubRun, latestRun);
-  const welcomeText = introText || (data && !data.agent.available ? fallbackWelcome : "");
-  const introPending = !welcomeText || (!!welcomeGitHub?.connection.connected && !welcomeReady);
   const hasMessages = !!detail?.messages.length;
   const showConversationWelcome = welcomeStage === "done" && !wren && !id && !hasMessages && !submittedPrompt;
   const starterScope = (onboarding || showConversationWelcome) && !wrenWorkspace && !id && data?.agent.available && data.workspace.role === "owner";
@@ -947,9 +941,7 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
 
   return <AppShell pageAction={wrenWorkspace && workspace && id ? <WrenWorkStrip membersLabel={room ? roomPeopleCount===undefined?"Members":`${roomPeopleCount??0} ${(roomPeopleCount??0)===1?"person":"people"}${room.wrens.length?` · ${room.wrens.length} ${room.wrens.length===1?"Wren":"Wrens"}`:""}` : undefined} triggerRef={panelTrigger} workOpen={workOpen} onChat={()=>setWorkOpen(false)} onBrowse={()=>{setWorkOpen(true);setWorkCollection(null);setPanelOpen(false);}} onConfigure={onEditWren} computerOpen={showPanel&&!inspecting&&selected?.kind==="computer"} workspaceId={workspace} conversationId={id} events={events} onSelect={(surface,label)=>surface.kind==="computer"?openPanel():openSurface(surface,label)}/> : null} active={wren || room ? "Wrens" : "Home"} sidebarContent={sidebarContent} pageIcon={room ? <span className={styles.roomHeaderMark}>{room.kind === "channel" ? <span aria-hidden="true">#</span> : <WorkspaceIcon name="message" width="22" height="22"/>}</span> : wren ? <WrenAvatar shape={wren.shape} palette={wren.palette} status={running ? "running" : "idle"} size={26} /> : undefined} pageTitleAction={wren || room ? onEditWren : undefined} agentView onboarding={onboarding} onboardingTransition={welcomeStage === "leaving"} pageTitle={room ? room.name.replace(/^\s*#\s*/, "") : wren?.name ?? detail?.conversation.title} workspaceCommands={workspaceCommands} onNewInstruction={() => { if (wren || room) { window.dispatchEvent(new CustomEvent("canter-create-conversation",{detail:{kind:"wren"}})); return; } if (id) router.push("/app?compose=1"); else { setRepositoryPicker(null); setPanelOpen(false); requestAnimationFrame(() => composer.current?.focus()); } }}>
     {repositoryPicker && workspace ? <GitHubRepositories workspaceId={workspace} settingsHref={repositorySettings(pendingMention?.end)} initialFilter={pendingMention?.query} result={repositoryPicker.result} busy={sending} onClose={() => setRepositoryPicker(null)} onAttach={attachRepository} /> : null}
-    <div className={styles.workspace} data-wren={wrenWorkspace || undefined} data-inspecting={inspecting || undefined} data-onboarding={onboarding || undefined} data-welcome-stage={onboarding && welcomeText ? "welcome" : welcomeStage} data-has-surface={showPanel} data-context-panel={showPanel && ((!wrenWorkspace && inspecting) || !!selected && ["wren-projects", "wren-messaging", "wren-memory", "wren-skills", "wren-responsibility", "wren-members", "wren-extensions"].includes(selected.kind)) || undefined} data-working={running} data-wide={wide && showPanel} data-empty={(!id || !!wren || !!room) && !hasMessages && !submittedPrompt}>
-      {welcomeStage !== "done" ? <OnboardingPrism leaving={welcomeStage === "leaving"} reducedMotion={reducedMotion} /> : null}
-      {onboarding ? <button type="button" className={styles.onboardingSkip} disabled={creatingFirstWren} onClick={enterWorkspace}>Skip</button> : null}
+    <div className={styles.workspace} data-wren={wrenWorkspace || undefined} data-inspecting={inspecting || undefined} data-onboarding={onboarding || undefined} data-welcome-stage={welcomeStage} data-has-surface={showPanel} data-context-panel={showPanel && ((!wrenWorkspace && inspecting) || !!selected && ["wren-projects", "wren-messaging", "wren-memory", "wren-skills", "wren-responsibility", "wren-members", "wren-extensions"].includes(selected.kind)) || undefined} data-working={running} data-wide={wide && showPanel} data-empty={(!id || !!wren || !!room) && !hasMessages && !submittedPrompt}>
       <div className={styles.conversationPane} inert={(wide || overlayPanel) && showPanel}>
         {wrenWorkspace && workspace && id ? <div ref={workCanvas} className={styles.workCanvas} hidden={!workOpen}>
           {workCollection ? <div className={styles.collectionHeading} data-collection-heading tabIndex={-1}><button type="button" onClick={()=>{setWorkCollection(null);requestAnimationFrame(()=>workCanvas.current?.querySelector<HTMLElement>("h2")?.focus({preventScroll:true}));}}><WorkspaceIcon name="right" style={{transform:"rotate(180deg)"}} width="14" height="14"/>All work</button><span>{tabLabel(workCollection)}</span></div> : null}
@@ -961,33 +953,34 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
             <div className={styles.startBrand}><span className="wordmark">canter</span></div>
             {showConversationWelcome && starter}
           </div>
-          <div className={styles.transcript} data-session={id && !wrenWorkspace && !onboarding ? true : undefined} ref={transcript} tabIndex={0} role="region" aria-label="Conversation messages" onWheel={event => { if (event.deltaY < 0) followScroll.current = false; }} onTouchMove={() => { followScroll.current = false; }} onKeyDown={event => { if (["ArrowUp", "PageUp", "Home"].includes(event.key)) followScroll.current = false; }} onScroll={() => { const element = transcript.current; if (element) { const gap = element.scrollHeight - element.scrollTop - element.clientHeight; setShowScroll(!followScroll.current && gap >= 80); setHasEarlierMessages(element.scrollTop > 1); if (gap <= 4) followScroll.current = true; } }}>
+          <div className={styles.transcript} data-session={id && !wrenWorkspace && !onboarding ? true : undefined} ref={transcript} tabIndex={onboarding ? -1 : 0} role="region" aria-label={onboarding ? "Workspace setup" : "Conversation messages"} onWheel={event => { if (event.deltaY < 0) followScroll.current = false; }} onTouchMove={() => { followScroll.current = false; }} onKeyDown={event => { if (["ArrowUp", "PageUp", "Home"].includes(event.key)) followScroll.current = false; }} onScroll={() => { const element = transcript.current; if (element) { const gap = element.scrollHeight - element.scrollTop - element.clientHeight; setShowScroll(!followScroll.current && gap >= 80); setHasEarlierMessages(element.scrollTop > 1); if (gap <= 4) followScroll.current = true; } }}>
             <div ref={transcriptContent}>
             {!welcome && id && !detail && !connectionError && !submittedPrompt ? <WorkspaceLoading variant="conversation" /> : null}
             {wren && detail && !hasMessages && !submittedPrompt && !running && !connectionError ? <WrenConversationIntro wren={wren} onEdit={onEditWren} /> : null}
             {room && detail && !hasMessages && !submittedPrompt && !running ? <section className={styles.roomArrival}><span aria-hidden="true">{room.kind === "channel" ? "#" : <WorkspaceIcon name="message" width="28" height="28"/>}</span><h2>{room.name.replace(/^\s*#\s*/, "")}</h2><p>{room.purpose || "Start the conversation. Share an idea, ask a question, or bring something to work on together."}</p><small>{room.kind === "channel" ? "Shared with everyone in this workspace" : "Only invited people can see this conversation"}</small></section> : null}
             {detail?.hasMore ? <div className={styles.earlierMessages}><button type="button" onClick={() => void loadEarlierMessages()} disabled={loadingEarlier}>{loadingEarlier ? "Loading earlier messages…" : "Load earlier messages"}</button>{historyError ? <p className={styles.error} role="alert">{historyError}</p> : null}</div> : null}
-            {welcomeStage !== "done" ? <div ref={intro} className={styles.onboardingIntro} data-stage={welcomeStage === "leaving" ? "leaving" : introPending ? "arrival" : "welcome"} aria-hidden={welcomeStage === "leaving" || undefined} style={welcomeStage === "leaving" && introPosition ? { position: "fixed", ...introPosition } : undefined}>
-              <div className={styles.onboardingIdentity}><span className={`wordmark ${styles.onboardingWordmark}`}>canter</span>{introPending ? <span className={styles.onboardingThinking} role="status">Thinking</span> : null}</div>
-              {welcomeText ? <div className={styles.onboardingGreeting}><ResponseText text={welcomeText} /></div> : null}
-              <div className={styles.onboardingChoices}>
+            {welcomeStage !== "done" && <div ref={intro} className={styles.onboardingIntro} data-stage={welcomeStage} inert={!onboarding}
+              style={!onboarding && introPosition ? { position: "fixed", ...introPosition } : undefined}>
+              <WorkspaceSetup key={`${data.account.id}:${data.workspace.id}:${data.workspace.role}`} step={setupStep} onStep={setSetupStep} onOpen={enterWorkspace} busy={creatingFirstWren}>
+                {projectWelcome && <div className={styles.onboardingGreeting}><ResponseText text={projectWelcome} /></div>}
                 {onboarding && starter}
-                {wrensAvailable ? <>
-                  <button type="button" className={`${styles.onboardingConnect} ${styles.onboardingCreate}`} disabled={creatingFirstWren||!onboarding} onClick={()=>void createFirstWren()}>{creatingFirstWren?"Opening Wrens…":"Create a Wren"}<WorkspaceIcon name="right" width="16" height="16"/></button>
-                  <p>An AI teammate with its own purpose. Work together privately or bring people and Wrens into shared conversations.</p>
-                  {onboardingActionError?<p role="alert">{onboardingActionError}</p>:null}
-                </> : <>
-                  <button type="button" className={`${styles.onboardingConnect} ${styles.onboardingCreate}`} onClick={enterWorkspace}>Start with Canter<WorkspaceIcon name="right" width="16" height="16"/></button>
-                  <p>Ask Canter to work with Sandboxes and CI. GitHub is optional.</p>
-                </>}
-              </div>
-              {welcomeText && welcomeGitHubChecked && !welcomeReady && !welcomeGitHub?.connection.connected ? <div className={styles.onboardingGitHub}>
-                {welcomeGitHub?.connection.enabled && workspace ? <a className={styles.onboardingConnect} href={githubConnectURL(welcomeGitHub.connection, workspace, "/app?welcome=1")}><ProviderIcon provider="github" />{welcomeGitHub.connection.reconnect ? "Reconnect GitHub" : "Connect GitHub"}<WorkspaceIcon name="external" width="14" height="14" /></a> : <button className={styles.onboardingConnect} disabled><ProviderIcon provider="github" />Connect GitHub</button>}
-                <p>Optional for coding. {welcomeGitHub?.connection.enabled ? welcomeGitHub.connection.appEnabled ? "Choose which repositories to share with Canter. Access is read-only." : "GitHub requests repository access, including write permission. Canter uses this connection to read source." : "GitHub connection isn’t available in this environment yet. You can skip and start with an idea."}</p>
-                {githubResult && githubResult !== "connected" ? <p>You can try connecting again, or skip for now.</p> : null}
-              </div> : null}
-              {projectWelcome ? <div className={`${styles.onboardingGreeting} ${styles.onboardingProjects}`}><ResponseText text={projectWelcome} /></div> : null}
-            </div> : null}
+                {wrensAvailable && <div className={styles.onboardingChoices}>
+                  <button type="button" className={styles.onboardingConnect} disabled={creatingFirstWren || !onboarding} onClick={() => void createFirstWren()}>
+                    {creatingFirstWren ? "Opening Wrens…" : "Create a Wren"}<WorkspaceIcon name="right" width="16" height="16"/>
+                  </button>
+                  {onboardingActionError && <p role="alert">{onboardingActionError}</p>}
+                </div>}
+                {welcomeGitHubChecked && !welcomeReady && !welcomeGitHub?.connection.connected && <div className={styles.onboardingGitHub}>
+                  {welcomeGitHub?.connection.enabled && workspace && <>
+                    <a className={styles.onboardingConnect} href={githubConnectURL(welcomeGitHub.connection, workspace, "/app?welcome=1")}>
+                      <ProviderIcon provider="github" />{welcomeGitHub.connection.reconnect ? "Reconnect GitHub" : "Connect GitHub"}<WorkspaceIcon name="external" width="14" height="14" />
+                    </a>
+                    <p>{welcomeGitHub.connection.appEnabled ? "Choose which repositories to share with Canter. Access is read-only." : "GitHub requests repository access, including write permission. Canter uses this connection to read source."}</p>
+                  </>}
+                  {githubResult && githubResult !== "connected" && <p role="status">GitHub didn’t connect. You can try again in Settings.</p>}
+                </div>}
+              </WorkspaceSetup>
+            </div>}
             {room && detail ? <RoomTranscript ownEmail={data?.account.email} onReply={!archived&&!personaUnavailable&&data?.workspace.role!=="viewer"?replyToMessage:undefined} detail={detail} events={events} onSelect={openSurface} conversations={data?.conversations ?? []} /> : wrenWorkspace && detail ? <WrenTranscript onReply={!archived&&!personaUnavailable&&data?.workspace.role!=="viewer"?replyToMessage:undefined} detail={detail} events={events} wren={wren} onSelect={openSurface} conversations={data?.conversations ?? []} inlineForRun={runID=><>{githubRun===runID?github:null}</>} /> : detail?.messages.filter(message => message.role === "user").map(message => <TranscriptTurn
               key={message.id}
               message={message}
@@ -1013,7 +1006,7 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
             {connectionError ? <p className={styles.error} role="status">{deliveryNotice || connectionError} <button onClick={() => setAttempt(value => value + 1)}>Reconnect</button></p> : null}
             {!onboarding && data && !data.agent.available ? <p className={styles.error} role="alert">{wrenWorkspace ? "Wrens are temporarily unavailable. You can keep your message here and try again shortly." : managedModel ? "Canter is temporarily unavailable. You can keep your message here and try again shortly." : "The workspace agent is unavailable. Ask your administrator to configure its model connection."}</p> : null}
             {attachmentDraft.error ? <p className={styles.error} role="status">{attachmentDraft.error}</p> : null}
-            <div className={styles.onboardingComposerReveal} hidden={onboarding && !welcomeReady}>
+            <div className={styles.onboardingComposerReveal} hidden={onboarding && (setupStep !== "ready" || !welcomeReady)}>
             {room && room.wrens.length>0 ? <div className={styles.roomComposerContext}>{mentionedWrens.length?<div className={styles.roomMentionAudience} role="status"><span>{mentionedWrens.length>1?"Reply order":"Reply from mention"}</span><strong>{mentionedWrens.map(item=>item.name).join(" → ")}</strong></div>:<><span className={styles.roomParticipants}>{room.wrens.map(wren=><button key={wren.id} type="button" title={`Ask ${wren.name}`} onClick={()=>{editDraft(`${draft}${draft&&!/\s$/.test(draft)?" ":""}@${wren.name} `);composer.current?.focus();}}><WrenAvatar shape={wren.shape} palette={wren.palette} size={19}/><span>{wren.name}</span></button>)}</span><label><CanterSelect ariaLabel="Message audience" className="canter-select-compact" value={roomRecipient} onChange={setRoomRecipient} options={[...room.wrens.map(wren=>({value:wren.id,label:`Ask ${wren.name}`})),...(room.wrens.length>1?[{value:"team",label:"Ask all Wrens"}]:[]),{value:"people",label:"Message the room"}]}/></label></>}</div> : null}
             {personaUnavailable&&!archived?<p className={styles.note} role="status">This Wren is unavailable. Your saved conversation and files remain here.</p>:null}
             {archived?<p className={styles.note} role="status">Archived. History and files remain available; restore this conversation in its settings before starting new work.</p>:null}

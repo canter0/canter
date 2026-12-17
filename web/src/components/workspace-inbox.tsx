@@ -10,8 +10,7 @@ import { selectWorkspace, openSelectedWorkspace } from "@/lib/workspace-selectio
 import { useWorkspace } from "./workspace-context";
 import { useMediaQuery } from "./use-media-query";
 import { useFocusContainment } from "./use-focus-containment";
-import { WorkspaceGlass } from "./workspace-glass";
-import { MotionPresence } from "./motion-presence";
+import { LiquidAnchor, LiquidPanel, useLiquidPanel } from "./liquid-panel";
 import { MotionNav } from "./motion-nav";
 import { WorkspaceIcon } from "./workspace-icon";
 import shell from "./workspace.module.css";
@@ -62,7 +61,8 @@ export function WorkspaceInbox() {
   const [accepted, setAccepted] = useState<Record<string, WorkspaceNotification>>({});
   const [fallback, setFallback] = useState({ key: "", raw: "", localOnly: false });
   const trigger = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const popup = useLiquidPanel("stretch");
   const id = useId();
   const mobile = useMediaQuery("(max-width: 1023px)");
   const key = notificationReceiptKey(data.account.id, data.workspace.id);
@@ -133,16 +133,15 @@ export function WorkspaceInbox() {
   function dismiss() { close(); if (!mobile) trigger.current?.focus(); }
 
   return <>
-    <button ref={trigger} type="button" className={`${shell.iconButton} ${styles.trigger}`} aria-label={`Notifications${unread.length ? `, ${unread.length} unread` : ""}`} title="Notifications" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => { if (!open) { if (securityAllowed) setAuditAttempt(value => value + 1); } setOpen(!open); }}><WorkspaceIcon name="inbox" />{unread.length ? <span className={styles.unreadDot} aria-hidden="true" /> : null}</button>
-    {typeof document !== "undefined" ? createPortal(<MotionPresence open={open} anchor={trigger}><aside ref={panel} tabIndex={-1} role="dialog" aria-modal={mobile || undefined} aria-label="Notifications" id={id} className={`dashboard-theme ${styles.panel}`} data-glass-host>
-      <WorkspaceGlass surface="frost" />
-      <header className={styles.header}><h2>Notifications</h2><div className={styles.headerActions}><button type="button" disabled={!unread.length} aria-label="Mark all notifications as read" title="Mark all as read" onClick={() => markRead(unread.map(item => item.id))}><WorkspaceIcon name="check" width="17" height="17" /></button><button type="button" aria-label="Close notifications" onClick={dismiss}><WorkspaceIcon name="close" width="18" height="18" /></button></div></header>
+    <button ref={trigger} data-glass-host type="button" className={`${shell.iconButton} ${styles.trigger}`} aria-label={`Notifications${unread.length ? `, ${unread.length} unread` : ""}`} aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? id : undefined} onClick={() => { if (!open) { if (securityAllowed) setAuditAttempt(value => value + 1); } setOpen(!open); }}><LiquidAnchor popup={popup} /><WorkspaceIcon name="inbox" /><span className={shell.toolName} aria-hidden="true"><span>Notifications</span></span>{unread.length ? <span className={styles.unreadDot} aria-hidden="true" /> : null}</button>
+    {typeof document !== "undefined" ? createPortal(<LiquidPanel open={open} popup={popup} side="bottom" ref={panel} tabIndex={-1} role="dialog" aria-modal={mobile || undefined} aria-label="Notifications" id={id} className={`dashboard-theme ${styles.panel}`}>
+      <header className={styles.header} data-glass-item><h2>Notifications</h2><div className={styles.headerActions}><button type="button" disabled={!unread.length} aria-label="Mark all notifications as read" title="Mark all as read" onClick={() => markRead(unread.map(item => item.id))}><WorkspaceIcon name="check" width="17" height="17" /></button><button type="button" aria-label="Close notifications" onClick={dismiss}><WorkspaceIcon name="close" width="18" height="18" /></button></div></header>
       <MotionNav name="notification-tabs" label="Notification filters" role="tablist" className={styles.tabs}><button type="button" role="tab" aria-selected={filter === "all"} aria-controls={`${id}-items`} id={`${id}-all`} onClick={() => setFilter("all")} onKeyDown={event => { if (event.key === "ArrowRight") { event.preventDefault(); setFilter("unread"); panel.current?.querySelector<HTMLButtonElement>(`#${CSS.escape(id)}-unread`)?.focus(); } }}>All</button><button type="button" role="tab" aria-selected={filter === "unread"} aria-controls={`${id}-items`} id={`${id}-unread`} onClick={() => setFilter("unread")} onKeyDown={event => { if (event.key === "ArrowLeft") { event.preventDefault(); setFilter("all"); panel.current?.querySelector<HTMLButtonElement>(`#${CSS.escape(id)}-all`)?.focus(); } }}>Unread <span>{unread.length}</span></button></MotionNav>
-      <div className={styles.content} role="tabpanel" id={`${id}-items`} aria-labelledby={`${id}-${filter}`}>
+      <div className={styles.content} data-glass-item role="tabpanel" id={`${id}-items`} aria-labelledby={`${id}-${filter}`}>
         {sourceFailed ? <div className={styles.syncNotice} role="status">Some notifications couldn’t refresh.<button type="button" onClick={retryAll}>Retry</button></div> : null}
         {scoped.error ? <div className={styles.syncNotice} role="status">Security activity couldn’t refresh.<button type="button" onClick={() => setAuditAttempt(value => value + 1)}>Retry</button></div> : null}
         {shown.length ? <ul className={styles.list}>{shown.map(item => <li key={item.id} data-unread={!read[item.id]}>{item.kind === "invite" && item.inviteId ? <InviteNotification item={item} onRead={markRead} onChanged={retry} onAccepted={item => setAccepted(current => ({ ...current, [item.id]: item }))} /> : <><Link href={item.href} onClick={() => markRead([item.id])} onNavigate={close} className={styles.notification}><span className={styles.itemIcon} data-kind={item.kind}><WorkspaceIcon name={item.kind === "review" ? "changes" : item.kind === "security" ? "lock" : "activity"} width="18" height="18" /></span><span className={styles.itemBody}><strong>{item.title}</strong><span>{item.detail}</span>{item.updatedAt ? <time dateTime={item.updatedAt}>{relativeTime(item.updatedAt) === "now" ? "just now" : `${relativeTime(item.updatedAt)} ago`}</time> : null}</span>{!read[item.id] ? <span className={styles.itemDot} aria-label="Unread" /> : null}</Link>{!read[item.id] ? <button type="button" className={styles.markRead} aria-label={`Mark ${item.title} as read`} title="Mark as read" onClick={() => markRead([item.id])}><WorkspaceIcon name="check" width="14" height="14" /></button> : null}</>}</li>)}</ul> : <div className={styles.empty} role="status"><span className={styles.emptyIcon}><WorkspaceIcon name="bell" width="24" height="24" /></span><h3>{checking ? "Checking your organization…" : failed ? "Couldn’t load notifications" : "You’re all caught up"}</h3><p>{checking ? "Looking for updates that need your attention." : failed ? "Retry to check for updates." : filter === "unread" ? "You have no unread notifications." : "New notifications will show up here."}</p></div>}
       </div>
-    </aside></MotionPresence>, document.body) : null}
+    </LiquidPanel>, document.body) : null}
   </>;
 }
