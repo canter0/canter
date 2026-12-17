@@ -34,12 +34,15 @@ type sandboxFakeEngine struct {
 	destroyErr  error
 	applyErr    error
 	applies     atomic.Int64
+	planMu      sync.Mutex
 	lastRequest sdk.VPSRequest
 	destroyed   map[string]bool
 }
 
 func (e *sandboxFakeEngine) PlanVPS(ctx context.Context, workspace, id string, r sdk.VPSRequest) (sdk.VPSPlan, error) {
+	e.planMu.Lock()
 	e.lastRequest = r
+	e.planMu.Unlock()
 	return sdk.VPSPlan{Spec: sdk.Spec{Metadata: sdk.Metadata{Name: id}, Spec: sdk.Desired{M1: sdk.M1Spec{Prefix: "workspaces/" + workspace + "/sandboxes/" + id}}}, Shape: compute.Shape{ID: "sandbox-shape", VCPU: r.VCPUs, Memory: r.MemoryMiB, GB: r.DiskGiB}, ImageID: "private-image", Networks: []string{"private-network"}}, nil
 }
 

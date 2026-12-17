@@ -424,6 +424,11 @@ func (c *Client) lookupInterval() time.Duration {
 }
 
 func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, state *State, configDrive bool) error {
+	waitCtx, stopWait := VPSWaitContext(ctx)
+	defer stopWait()
+	if err := waitCtx.Err(); err != nil {
+		return err
+	}
 	operationID := state.CreationIntent.OperationID
 	var preparation *ExposureIntent
 	for index := range state.CreationIntent.Resources {
@@ -541,7 +546,10 @@ func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, s
 				*state = attached
 				resourceIntent = &state.CreationIntent.Resources[index]
 			}
-			active, waitErr := c.compute.WaitActive(ctx, server.ID)
+			active, waitErr := c.compute.WaitActive(waitCtx, server.ID)
+			if waitCtx.Err() != nil && ctx.Err() == nil {
+				return waitCtx.Err()
+			}
 			if waitErr == nil {
 				if _, ok := c.compute.(detachedPolicyProvider); ok && configDrive && len(state.CreationIntent.Resources) == 1 {
 					preparation = newSSHPreparation(spec, active.ID)
@@ -585,7 +593,10 @@ func (c *Client) reconcileCreation(ctx context.Context, spec Spec, key string, s
 			resourceIntent = &state.CreationIntent.Resources[index]
 		}
 		var proof BootProof
-		if err := readBootProof(ctx, c.m1, resourceIntent.ProofKey, spec.Metadata.Name, resourceIntent.ProofExpiresAt, 2*time.Second, &proof); err != nil {
+		if err := readBootProof(waitCtx, c.m1, resourceIntent.ProofKey, spec.Metadata.Name, resourceIntent.ProofExpiresAt, 2*time.Second, &proof); err != nil {
+			if waitCtx.Err() != nil && ctx.Err() == nil {
+				return waitCtx.Err()
+			}
 			var guestFailure *bootstrapFailure
 			guestFailed := errors.As(err, &guestFailure)
 			expired := errors.Is(err, ErrBootProofExpired)

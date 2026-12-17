@@ -21,6 +21,7 @@ import (
 
 	"github.com/canter0/canter/internal/computeclass"
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/sync/singleflight"
 )
 
 type Client struct {
@@ -28,6 +29,7 @@ type Client struct {
 	config  config
 	mu      sync.Mutex
 	session session
+	lookups singleflight.Group
 }
 
 const maxProviderJSONBody = 16 << 20
@@ -358,14 +360,41 @@ func (c *Client) resolveSize(ctx context.Context, vcpus, memoryMiB, diskGiB int,
 	if vcpus < 1 || memoryMiB < 1 || diskGiB < 1 {
 		return Shape{}, "", nil, fmt.Errorf("positive compute dimensions are required")
 	}
-	return c.resolveShape(ctx, imageAlias, imageID, func(shapes []Shape) (Shape, error) {
-		for _, shape := range shapes {
-			if shape.VCPU >= vcpus && shape.Memory >= memoryMiB && shape.GB >= diskGiB {
-				return shape, nil
+	// Share only overlapping reads for the exact same shape and image on
+	// this provider client. No catalog entry survives the in-flight request.
+	if err := ctx.Err(); err != nil {
+		return Shape{}, "", nil, err
+	}
+	type selection struct {
+		shape    Shape
+		image    string
+		networks []string
+	}
+	key := fmt.Sprintf("%d/%d/%d/%q/%q", vcpus, memoryMiB, diskGiB, imageAlias, imageID)
+	result := c.lookups.DoChan(key, func() (any, error) {
+		// A cancelled caller must not abort another admission's lookup.
+		lookup, stop := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer stop()
+		shape, image, networks, err := c.resolveShape(lookup, imageAlias, imageID, func(shapes []Shape) (Shape, error) {
+			for _, shape := range shapes {
+				if shape.VCPU >= vcpus && shape.Memory >= memoryMiB && shape.GB >= diskGiB {
+					return shape, nil
+				}
 			}
-		}
-		return Shape{}, fmt.Errorf("no available VM meets the requested CPU, memory, and disk targets")
+			return Shape{}, fmt.Errorf("no available VM meets the requested CPU, memory, and disk targets")
+		})
+		return selection{shape, image, networks}, err
 	})
+	select {
+	case <-ctx.Done():
+		return Shape{}, "", nil, ctx.Err()
+	case r := <-result:
+		if r.Err != nil {
+			return Shape{}, "", nil, r.Err
+		}
+		v := r.Val.(selection)
+		return v.shape, v.image, append([]string(nil), v.networks...), nil
+	}
 }
 
 func (c *Client) resolveShape(ctx context.Context, imageAlias, pinnedImageID string, selectShape func([]Shape) (Shape, error)) (Shape, string, []string, error) {

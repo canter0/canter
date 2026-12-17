@@ -23,6 +23,7 @@ import (
 	"github.com/canter0/canter/pricing"
 	"github.com/canter0/canter/sdk"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -388,6 +389,87 @@ func sandboxTier(size sandboxSize) string {
 	return "paid"
 }
 
+// checkSandboxAdmission runs first in a read-only snapshot and again under
+// the workspace lock. Only the second pass can activate a product, reserve
+// capacity or admit a new sandbox. Replays never depend on a live catalog.
+func (h *HTTPServer) checkSandboxAdmission(ctx context.Context, tx pgx.Tx, workspace, account string, actor sdk.ActorRef, input SandboxCreateInput, idle int, commit bool) (Sandbox, error) {
+	cfg := h.config.Sandboxes
+	tier := sandboxTier(sandboxSizes[input.Size])
+	if account != "" {
+		if err := requireWorkspaceWriter(ctx, tx, workspace, account, commit); err != nil {
+			return Sandbox{}, err
+		}
+	}
+	enabled, err := h.service.Store.productEnabled(ctx, tx, workspace, "sandboxes")
+	if err != nil {
+		return Sandbox{}, err
+	}
+	if !enabled {
+		if !input.EnableIfNeeded || tier != "free" || account == "" {
+			return Sandbox{}, fmt.Errorf("%w: Enable Sandboxes first", ErrConflict)
+		}
+		personal, e := ownsPersonalWorkspace(ctx, tx, workspace, account)
+		if e != nil {
+			return Sandbox{}, e
+		}
+		if !personal {
+			return Sandbox{}, fmt.Errorf("%w: Enable Sandboxes in this organization first", ErrConflict)
+		}
+		if commit {
+			if e = h.service.Store.requireWorkspaceProductForUseTx(ctx, tx, workspace, "sandboxes", account, actor); e != nil {
+				return Sandbox{}, e
+			}
+		}
+	}
+	if input.IdempotencyKey != "" {
+		keyHash := fmt.Sprintf("%x", sha256.Sum256([]byte(input.IdempotencyKey)))
+		var priorHash, priorSandbox string
+		err = tx.QueryRow(ctx, `SELECT request_hash,sandbox_id FROM sandbox_create_requests WHERE workspace_id=$1 AND key_hash=$2`, workspace, keyHash).Scan(&priorHash, &priorSandbox)
+		switch {
+		case err == nil:
+			if priorHash != sandboxRequestHash(input, idle) {
+				return Sandbox{}, fmt.Errorf("%w: idempotency key was already used with different parameters", ErrConflict)
+			}
+			existing, serr := h.service.Store.sandbox(ctx, tx, workspace, priorSandbox)
+			if serr != nil {
+				return Sandbox{}, serr
+			}
+			return existing, nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return Sandbox{}, err
+		}
+	}
+	limit := cfg.paidMax()
+	if tier == "free" {
+		limit = cfg.freeMax()
+	}
+	var count int
+	if err = tx.QueryRow(ctx, `SELECT count(*) FROM sandboxes WHERE workspace_id=$1 AND phase<>'deleted' AND tier=$2`, workspace, tier).Scan(&count); err != nil {
+		return Sandbox{}, err
+	}
+	if count >= limit {
+		return Sandbox{}, fmt.Errorf("%w: this organization already has its allowed %s sandboxes", ErrCapacity, tier)
+	}
+	if tier == "free" {
+		usage, err := cfg.freeUsage(ctx, tx, workspace, h.service.Store.now())
+		if err != nil {
+			return Sandbox{}, err
+		}
+		if usage.exhausted() {
+			return Sandbox{}, fmt.Errorf("%w: this month's free sandbox hours are used up", ErrCapacity)
+		}
+	} else {
+		var billing string
+		if err = tx.QueryRow(ctx, `SELECT COALESCE(status,'') FROM workspace_billing WHERE workspace_id=$1`, workspace).Scan(&billing); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return Sandbox{}, err
+		}
+		if billing != "active" {
+			return Sandbox{}, fmt.Errorf("%w: paid sandboxes require active billing", ErrConflict)
+		}
+	}
+	return Sandbox{}, nil
+}
+
 // CreateSandbox validates the product, role, tier policy, and capacity under
 // the workspace row, then queues an allocation. account is empty only for
 // installation callers already authorized by workspace write grants.
@@ -452,91 +534,21 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 	if tier == "free" && idle != -1 {
 		return Sandbox{}, fmt.Errorf("%w: free sandboxes keep the mandatory idle policy", ErrConflict)
 	}
-	now := h.service.Store.now()
-	tx, err := h.service.Store.pool.Begin(ctx)
-	if err != nil {
-		return Sandbox{}, err
-	}
-	defer tx.Rollback(ctx)
-	var locked string
-	if err = tx.QueryRow(ctx, `SELECT id FROM workspaces WHERE id=$1 FOR UPDATE`, workspace).Scan(&locked); err != nil {
-		return Sandbox{}, err
-	}
-	if account != "" {
-		if err = requireWorkspaceWriter(ctx, tx, workspace, account, true); err != nil {
-			return Sandbox{}, err
-		}
-	}
-	enabled, err := h.service.Store.productEnabled(ctx, tx, workspace, "sandboxes")
-	if err != nil {
-		return Sandbox{}, err
-	}
-	if !enabled {
-		if !input.EnableIfNeeded || !size.Free || account == "" {
-			return Sandbox{}, fmt.Errorf("%w: Enable Sandboxes first", ErrConflict)
-		}
-		personal, e := ownsPersonalWorkspace(ctx, tx, workspace, account)
-		if e != nil {
-			return Sandbox{}, e
-		}
-		if !personal {
-			return Sandbox{}, fmt.Errorf("%w: Enable Sandboxes in this organization first", ErrConflict)
-		}
-		if e = h.service.Store.requireWorkspaceProductForUseTx(ctx, tx, workspace, "sandboxes", account, actor); e != nil {
-			return Sandbox{}, e
-		}
-	}
 	environment, err := normalizeSandboxEnvironment(input.Environment, input.SnapshotID != "" || input.TemplateID != "")
 	if err != nil {
 		return Sandbox{}, err
 	}
 	input.Environment = environment
-	if input.IdempotencyKey != "" {
-		keyHash := fmt.Sprintf("%x", sha256.Sum256([]byte(input.IdempotencyKey)))
-		var priorHash, priorSandbox string
-		err = tx.QueryRow(ctx, `SELECT request_hash,sandbox_id FROM sandbox_create_requests WHERE workspace_id=$1 AND key_hash=$2`, workspace, keyHash).Scan(&priorHash, &priorSandbox)
-		switch {
-		case err == nil:
-			if priorHash != sandboxRequestHash(input, idle) {
-				return Sandbox{}, fmt.Errorf("%w: idempotency key was already used with different parameters", ErrConflict)
-			}
-			existing, serr := h.service.Store.sandbox(ctx, tx, workspace, priorSandbox)
-			if serr != nil {
-				return Sandbox{}, serr
-			}
-			tx.Rollback(ctx)
-			return existing, nil
-		case !errors.Is(err, pgx.ErrNoRows):
-			return Sandbox{}, err
-		}
-	}
-	limit := cfg.paidMax()
-	if tier == "free" {
-		limit = cfg.freeMax()
-	}
-	var count int
-	if err = tx.QueryRow(ctx, `SELECT count(*) FROM sandboxes WHERE workspace_id=$1 AND phase<>'deleted' AND tier=$2`, workspace, tier).Scan(&count); err != nil {
+	// Release the database connection before resolving the provider catalog.
+	// Concurrent requests can plan together without holding the workspace lock.
+	pre, err := h.service.Store.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly})
+	if err != nil {
 		return Sandbox{}, err
 	}
-	if count >= limit {
-		return Sandbox{}, fmt.Errorf("%w: this organization already has its allowed %s sandboxes", ErrCapacity, tier)
-	}
-	if tier == "free" {
-		usage, err := cfg.freeUsage(ctx, tx, workspace, now)
-		if err != nil {
-			return Sandbox{}, err
-		}
-		if usage.exhausted() {
-			return Sandbox{}, fmt.Errorf("%w: this month's free sandbox hours are used up", ErrCapacity)
-		}
-	} else {
-		var billing string
-		if err = tx.QueryRow(ctx, `SELECT COALESCE(status,'') FROM workspace_billing WHERE workspace_id=$1`, workspace).Scan(&billing); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return Sandbox{}, err
-		}
-		if billing != "active" {
-			return Sandbox{}, fmt.Errorf("%w: paid sandboxes require active billing", ErrConflict)
-		}
+	previous, err := h.checkSandboxAdmission(ctx, pre, workspace, account, actor, input, idle, false)
+	_ = pre.Rollback(ctx)
+	if err != nil || previous.ID != "" {
+		return previous, err
 	}
 	id, err := newID("sbx_")
 	if err != nil {
@@ -567,11 +579,6 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 	if tier == "free" {
 		egress = "restricted"
 	}
-	if environment != nil && len(environment.SecretRefs) > 0 {
-		if err := h.validateSandboxSecretRefsTx(ctx, tx, workspace, environment); err != nil {
-			return Sandbox{}, err
-		}
-	}
 	environmentJSON, err := sandboxEnvJSON(environment)
 	if err != nil {
 		return Sandbox{}, err
@@ -590,8 +597,27 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 		return Sandbox{}, err
 	}
 	request := sdk.VPSRequest{Name: "sandbox", VCPUs: size.VCPU, MemoryMiB: size.Memory, DiskGiB: size.Disk, SSHPublicKey: publicKey, SSHCIDR: cfg.SSHSourceCIDR, ForSeconds: 0, ImageID: imageID}
-	plan, err := engine.PlanVPS(ctx, workspace, id, request)
+	plan, planErr := engine.PlanVPS(ctx, workspace, id, request)
+	tx, err := h.service.Store.pool.Begin(ctx)
 	if err != nil {
+		return Sandbox{}, err
+	}
+	defer tx.Rollback(ctx)
+	var locked string
+	if err = tx.QueryRow(ctx, `SELECT id FROM workspaces WHERE id=$1 FOR UPDATE`, workspace).Scan(&locked); err != nil {
+		return Sandbox{}, err
+	}
+	previous, err = h.checkSandboxAdmission(ctx, tx, workspace, account, actor, input, idle, true)
+	if err != nil || previous.ID != "" {
+		return previous, err
+	}
+	now := h.service.Store.now()
+	if environment != nil && len(environment.SecretRefs) > 0 {
+		if err := h.validateSandboxSecretRefsTx(ctx, tx, workspace, environment); err != nil {
+			return Sandbox{}, err
+		}
+	}
+	if planErr != nil {
 		return Sandbox{}, fmt.Errorf("no sandbox allocation is currently available")
 	}
 	if plan.Shape.VCPU != size.VCPU || plan.Shape.Memory != size.Memory || plan.Shape.GB != size.Disk || plan.Shape.ID == "" || plan.ImageID == "" || len(plan.Networks) == 0 {
@@ -853,6 +879,7 @@ func (h *HTTPServer) RequestSandboxDelete(ctx context.Context, workspace, id str
 	if result.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	signalSandboxWorker(h.sandboxWake)
 	_ = h.service.Store.Audit(ctx, workspace, actor, "sandbox.deleted", id, map[string]any{})
 	return nil
 }
@@ -1017,42 +1044,7 @@ func (d *SandboxDispatcher) Run(ctx context.Context) error {
 			}
 		}
 	}()
-	tick := time.NewTicker(2 * time.Second)
-	defer tick.Stop()
-	slots := make(chan struct{}, 2)
-	for {
-		rows, err := d.Server.service.Store.pool.Query(ctx, `SELECT workspace_id,id FROM sandboxes WHERE phase<>'deleted' AND (delete_requested OR phase NOT IN ('failed','asleep','save_failed')) AND (next_attempt_at IS NULL OR next_attempt_at<=now()) ORDER BY next_attempt_at LIMIT 30`)
-		if err != nil {
-			return err
-		}
-		items := [][2]string{}
-		for rows.Next() {
-			var item [2]string
-			if err = rows.Scan(&item[0], &item[1]); err != nil {
-				rows.Close()
-				return err
-			}
-			items = append(items, item)
-		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
-			return err
-		}
-		for _, item := range items {
-			select {
-			case slots <- struct{}{}:
-				go func(workspace, id string) { defer func() { <-slots }(); _ = d.Reconcile(ctx, workspace, id) }(item[0], item[1])
-			default:
-			}
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-tick.C:
-		case <-d.Server.sandboxWake:
-		}
-	}
+	return d.runSandboxWork(ctx)
 }
 
 func sandboxSetupFailure(err error) string {
@@ -1128,22 +1120,51 @@ func (v Sandbox) checkpointScope() string {
 }
 
 func (d *SandboxDispatcher) Reconcile(ctx context.Context, workspace, id string) error {
+	return d.reconcileSandbox(ctx, workspace, id, nil, -1)
+}
+
+func (d *SandboxDispatcher) reconcileSandbox(ctx context.Context, workspace, id string, locks *pgxpool.Pool, kind int) error {
 	h := d.Server
 	s := h.service.Store
 	engine, ok := h.service.Engine.(VPSEngine)
 	if !ok {
 		return fmt.Errorf("sandbox provider unavailable")
 	}
-	conn, err := s.pool.Acquire(ctx)
+	conn, release, err := d.sandboxLockSession(ctx, locks)
 	if err != nil {
 		return err
 	}
-	defer conn.Release()
+	defer release()
 	var locked bool
-	if err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1,947))`, id).Scan(&locked); err != nil || !locked {
+	if err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1,947))`, id).Scan(&locked); err != nil {
+		// A lost response might still have granted the session lock.
+		_ = conn.Close(context.Background())
 		return err
 	}
-	defer conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock(hashtextextended($1,947))`, id)
+	if !locked {
+		if locks != nil {
+			return ErrConflict
+		}
+		return nil
+	}
+	defer func() {
+		unlock, stop := context.WithTimeout(context.Background(), 5*time.Second)
+		defer stop()
+		var released bool
+		if err := conn.QueryRow(unlock, `SELECT pg_advisory_unlock(hashtextextended($1,947))`, id).Scan(&released); err != nil || !released {
+			_ = conn.Close(unlock)
+		}
+	}()
+	// A competing replica may already have finished since the scan.
+	if locks != nil {
+		var due bool
+		if err = conn.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sandboxes WHERE workspace_id=$1 AND id=$2 AND `+sandboxDueSQL+` AND (`+sandboxKindSQL+`)=$3)`, workspace, id, kind).Scan(&due); err != nil {
+			return err
+		}
+		if !due {
+			return nil
+		}
+	}
 	v, err := s.sandbox(ctx, conn, workspace, id)
 	if err != nil {
 		return err
@@ -1286,7 +1307,14 @@ func (d *SandboxDispatcher) Reconcile(ctx context.Context, workspace, id string)
 	if v.bootRetryPending {
 		return d.replaceUnstartedSandbox(operation, engine, &v)
 	}
+	wait, stopWait := sdk.VPSWaitContext(operation)
+	defer stopWait()
 	state, applyErr := engine.ApplyVPS(operation, v.Plan)
+	// Only the durable delete signal interrupts wait while operation is live.
+	// Release the claim before attempting another phase transition.
+	if wait.Err() != nil && operation.Err() == nil {
+		return wait.Err()
+	}
 	if applyErr != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -1309,7 +1337,7 @@ func (d *SandboxDispatcher) Reconcile(ctx context.Context, workspace, id string)
 	fingerprint := state.VerifiedVPSHostFingerprint(v.Plan)
 	var e error
 	if fingerprint == "" {
-		fingerprint, e = engine.VPSHostFingerprint(operation, v.Plan)
+		fingerprint, e = engine.VPSHostFingerprint(wait, v.Plan)
 	}
 	if e != nil || !strings.HasPrefix(fingerprint, "SHA256:") {
 		return fail("Sandbox identity could not be verified.", firstErr(e, ErrConflict))
@@ -1323,9 +1351,12 @@ func (d *SandboxDispatcher) Reconcile(ctx context.Context, workspace, id string)
 		return e
 	}
 	defer client.Close()
-	probeCtx, probeCancel := context.WithTimeout(operation, 30*time.Second)
+	probeCtx, probeCancel := context.WithTimeout(wait, 30*time.Second)
 	capabilities, e := client.Probe(probeCtx)
 	probeCancel()
+	if wait.Err() != nil && operation.Err() == nil {
+		return wait.Err()
+	}
 	if e != nil || !capabilities.PersistentFiles || !capabilities.DurableJobs {
 		v.Failure = "The VM is running; waiting for its tools."
 		_ = d.save(ctx, &v)

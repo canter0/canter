@@ -141,6 +141,31 @@ systemctl is-active --quiet ssh
 ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256 | awk '{print $2}'`
 }
 
+type vpsWaitKey struct{}
+
+// WithVPSWaitCancel lets the dispatcher interrupt read-only VM and boot
+// waits after a durable delete. Provider mutations and ownership writes
+// retain the parent context so an accepted create can still be reconciled.
+func WithVPSWaitCancel(ctx context.Context) (context.Context, context.CancelFunc) {
+	wait, cancel := context.WithCancel(ctx)
+	return context.WithValue(ctx, vpsWaitKey{}, wait), cancel
+}
+
+// VPSWaitContext propagates the caller's deadline and any durable deletion
+// signal to a read-only wait. Always release the returned context.
+func VPSWaitContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	wait, ok := ctx.Value(vpsWaitKey{}).(context.Context)
+	if !ok {
+		return ctx, func() {}
+	}
+	op, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(wait, cancel)
+	if wait.Err() != nil {
+		cancel()
+	}
+	return op, func() { stop(); cancel() }
+}
+
 // ApplyVPS reuses the fenced lifecycle without a second model-generated plan.
 // Recovery cannot recreate a destroyed server or substitute another shape.
 func (c *Client) ApplyVPS(ctx context.Context, plan VPSPlan) (State, error) {

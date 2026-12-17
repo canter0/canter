@@ -761,3 +761,73 @@ func TestPreparedPolicyRequiresSameGroupPortAndRule(t *testing.T) {
 		})
 	}
 }
+
+// lookupJoined reports when resolveSize has registered its waiter and is
+// selecting between that result and the individual caller's cancellation.
+type lookupJoined struct {
+	context.Context
+	joined chan struct{}
+}
+
+func (c lookupJoined) Done() <-chan struct{} {
+	select {
+	case c.joined <- struct{}{}:
+	default:
+	}
+	return c.Context.Done()
+}
+
+func TestResolveSizeSharesOnlyConcurrentCatalogReads(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 5*time.Second)
+	defer stop()
+	var reads atomic.Int32
+	release := make(chan struct{})
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reads.Add(1)
+		select {
+		case <-release:
+		case <-ctx.Done():
+			return
+		}
+		switch r.URL.Path {
+		case "/flavors/detail":
+			fmt.Fprint(w, catalogFlavors)
+		case "/v2.0/networks":
+			fmt.Fprint(w, catalogNetworks)
+		case "/v2/images/pinned":
+			fmt.Fprint(w, `{"id":"pinned","status":"active"}`)
+		default:
+			t.Errorf("unexpected lookup %s", r.URL.Path)
+		}
+	}))
+	defer s.Close()
+	client := catalogClient(s)
+	start := func(parent context.Context) <-chan error {
+		joined := make(chan struct{}, 1)
+		out := make(chan error, 1)
+		go func() {
+			_, _, _, err := client.ResolveSizePinned(lookupJoined{parent, joined}, 2, 4096, 40, "pinned")
+			out <- err
+		}()
+		select {
+		case <-joined:
+		case <-ctx.Done():
+			t.Fatal("lookup was not registered")
+		}
+		return out
+	}
+	first, cancel := context.WithCancel(ctx)
+	defer cancel()
+	a, b := start(first), start(ctx)
+	cancel()
+	if err := <-a; !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	close(release)
+	if err := <-b; err != nil || reads.Load() != 3 {
+		t.Fatalf("shared lookup: %v (%d reads)", err, reads.Load())
+	}
+	if err := <-start(ctx); err != nil || reads.Load() != 6 {
+		t.Fatalf("subsequent lookup: %v (%d reads)", err, reads.Load())
+	}
+}
