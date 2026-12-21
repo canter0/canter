@@ -36,7 +36,7 @@ function pricingSlide(pricing?: CIPricing) {
   const free = pricing.freeSecondsPerRun;
   return {
     title: free === 3600 ? "A free hour for every job" : free ? `${freePeriodText(free)} free per job` : "Runner usage",
-    text: free ? `Free time resets with every job. ${monthlyQuotaText(pricing.monthlyMinuteLimit)} ${free === 3600 ? "A 45-minute build and a separate 38-minute test both run free. " : ""}Jobs stop at the free limit.` :
+    text: free ? `Free time resets with every job. ${monthlyQuotaText(pricing.monthlyMinuteLimit)} ${free === 3600 ? "A 45-minute build and a separate 38-minute test both run free. " : ""}Longer execution requires paid access in CI settings when available.` :
       "Check Runners for the current usage rates and limits.",
   };
 }

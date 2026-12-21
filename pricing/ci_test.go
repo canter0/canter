@@ -2,6 +2,7 @@ package pricing
 
 import (
 	"encoding/json"
+	"os"
 	"strconv"
 	"testing"
 )
@@ -133,5 +134,27 @@ func TestCIVersionsCoexist(t *testing.T) {
 		if err != nil || paid.CostMicros != cost {
 			t.Fatalf("%s paid hour: %+v %v", version, paid, err)
 		}
+	}
+}
+
+func TestWebCIRatesMatchCatalog(t *testing.T) {
+	raw, err := os.ReadFile("../web/src/lib/ci-rates.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture CICatalog
+	if err = json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	got, err := json.Marshal(fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := json.Marshal(CurrentCI())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("web CI rates differ from Go catalog:\nfixture: %s\ncatalog: %s", got, want)
 	}
 }

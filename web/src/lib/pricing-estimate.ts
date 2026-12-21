@@ -1,12 +1,12 @@
 import {
-  ciRuntimeCost, entrySandboxSize, monthHours, runnerSizes, sandboxRuntimeCost, sandboxSizes,
+  ciDefaults, ciRate, ciRuntimeCost, entrySandboxSize, monthHours, runnerSizes, sandboxRuntimeCost, sandboxSizes,
   vpsMonthly, vpsRuntimeCost, vpsSizes, type Estimate,
 } from "./infrastructure-pricing";
 
 export const infraWorkloads = {
   sandboxes: { label: "Sandboxes", sizes: [entrySandboxSize, ...sandboxSizes], defaultAmount: 3000, amountLabel: "Awake minutes / month", max: 43200 },
   vps: { label: "VPS", sizes: vpsSizes, defaultAmount: monthHours, amountLabel: "Running time", max: monthHours },
-  ci: { label: "CI", sizes: runnerSizes, defaultAmount: 1000, amountLabel: "Paid minutes / month", max: 1000000 },
+  ci: { label: "CI", sizes: runnerSizes, defaultAmount: ciDefaults.jobMinutes, amountLabel: "Minutes per job", max: 1000000 },
 };
 
 export type InfraWorkload = keyof typeof infraWorkloads;
@@ -27,7 +27,7 @@ export function infraEstimate(workload: InfraWorkload, sizeId: string, amount: n
   if (workload === "ci") {
     const size = infraWorkloads.ci.sizes.find(option => option.id === sizeId);
     if (!size) return null;
-    return { total: ciRuntimeCost(size, amount), description: `a hypothetical paid CI workload (the pilot stops at 60 free minutes per job) with a ${infraSizeLabel(size)} runner and ${amount} paid minutes per month` };
+    return { total: ciRuntimeCost(size, amount), description: `a CI workload with a ${infraSizeLabel(size)} runner and ${amount} paid minutes per month (the first hour of each job is included)` };
   }
   const size = config.sizes.find(option => option.id === sizeId);
   if (!size) return null;
@@ -53,6 +53,6 @@ const sandboxMinute = sandboxRuntimeCost(entrySandboxSize, 1 / 60);
 export const infraRates = {
   sandboxes: `≈ ${usd((sandboxMinute.low + sandboxMinute.high) / 2, 5)} / awake minute`,
   vps: `≈ ${usd(vpsMonthly(vpsSizes[0]).low / (monthHours * 60), 6)} / minute`,
-  ci: "60 min free per job",
+  ci: `From ${ciRate(runnerSizes[0])} after the first hour (limited access)`,
   objects: "$0.014 / GB / month",
 };

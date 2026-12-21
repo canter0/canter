@@ -1,11 +1,11 @@
 export type CIPool = { ready: boolean; status: string; message: string; sizeIds?: string[] };
 export type CIPricingSize = { id: string; label: string; vcpus: number; memoryMiB: number; microsPerMinute: number; blacksmithMicrosPerMinute: number };
-export type CIPricing = { version: string; currency: string; freeSecondsPerRun: number; monthlyMinuteLimit: number | null; maxVcpus: number; referenceUrl: string; sizes: CIPricingSize[] };
+export type CIPricing = { version: string; currency: string; freeSecondsPerRun: number; maxExecutionSeconds?: number; monthlyMinuteLimit: number | null; maxVcpus: number; referenceUrl: string; sizes: CIPricingSize[] };
 export type CISettings = { paidOverrunEnabled: boolean; monthlySpendLimitCents: number; cacheEnabled: boolean; retainFailedMinutes: number; defaultSize: string };
 export type CIInstallation = { id: string; installationId: number; owner: string; status: string; repositoryCount: number };
-export type CIJob = { id: string; repository: string; name: string; workflowName: string; ref: string; headSha: string; githubJobId: number; githubRunId: number; githubURL: string; status: string; conclusion?: string; size: string; createdAt: string; startedAt?: string; completedAt?: string; elapsedSeconds: number; billableSeconds: number; costMicros: number; queueReason: string; runnerId?: string };
+export type CIJob = { id: string; repository: string; name: string; workflowName: string; ref: string; headSha: string; githubJobId: number; githubRunId: number; githubURL: string; status: string; conclusion?: string; size: string; createdAt: string; startedAt?: string; completedAt?: string; elapsedSeconds: number; billableSeconds: number; costMicros: number; billingPending?: boolean; queueReason: string; runnerId?: string };
 export type CIFeature = { id: string; name: string; status: string; description: string };
-export type CIOverview = { enabled: boolean; pool: CIPool; pricing: CIPricing; settings: CISettings; installations: CIInstallation[]; jobs: CIJob[]; features: CIFeature[]; starterWorkflow?: string };
+export type CIOverview = { enabled: boolean; pool: CIPool; pricing: CIPricing; settings: CISettings; installations: CIInstallation[]; jobs: CIJob[]; features: CIFeature[]; paidOverrunActive?: boolean; starterWorkflow?: string };
 export type CIStep = { name: string; number: number; status: string; conclusion?: string; startedAt?: string; completedAt?: string };
 export type CILog = { sequence: number; stream: string; text: string; createdAt: string };
 export type CIMetric = { at: string; source?: string; cpuPercent: number | null; memoryBytes: number | null; memoryLimitBytes: number | null; networkRxBytes: number | null; networkTxBytes: number | null; oomKills: number | null };

@@ -171,8 +171,11 @@ func (h *HTTPServer) serveHTTP(w http.ResponseWriter, r *http.Request) {
 	// consult the principal get the same denial.
 	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		if strings.HasPrefix(strings.TrimSpace(token), cliTokenPrefix) && !cliReadRoute(r) && !cliSessionRoute(r) {
-			writeStoreError(w, ErrForbidden)
-			return
+			_, _, sandboxRoute := cliSandboxRoute(r)
+			if !h.config.CLIAuthEnabled || !h.config.Sandboxes.Enabled || !sandboxRoute {
+				writeStoreError(w, ErrForbidden)
+				return
+			}
 		}
 	}
 	if isUnsafeMethod(r.Method) && !strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
@@ -1347,10 +1350,26 @@ func (h *HTTPServer) principal(r *http.Request) (Principal, error) {
 	if token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok {
 		token = strings.TrimSpace(token)
 		if strings.HasPrefix(token, cliTokenPrefix) {
-			if !h.config.CLIAuthEnabled || !cliReadRoute(r) {
+			if !h.config.CLIAuthEnabled {
 				return Principal{}, ErrForbidden
 			}
-			return h.service.Store.resolveCLIToken(r.Context(), token)
+			if cliReadRoute(r) {
+				return h.service.Store.resolveCLIToken(r.Context(), token)
+			}
+			workspace, sandbox, ok := cliSandboxRoute(r)
+			if !ok || !h.config.Sandboxes.Enabled {
+				return Principal{}, ErrForbidden
+			}
+			p, err := h.service.Store.resolveCLIToken(r.Context(), token)
+			if err != nil {
+				return Principal{}, err
+			}
+			grant, err := h.service.Store.cliSandboxGrant(r.Context(), h.service.Store.pool, p.Account.ID, p.CLI.ID, workspace, sandbox, "")
+			if err != nil {
+				return Principal{}, err
+			}
+			p.CLI.sandboxGrantID = grant
+			return p, nil
 		}
 		if strings.HasPrefix(token, personalAPIKeyPrefix) {
 			return h.service.Store.ResolvePersonalAPIKey(r.Context(), token)
@@ -1360,7 +1379,7 @@ func (h *HTTPServer) principal(r *http.Request) (Principal, error) {
 	return h.human(r)
 }
 
-// cliReadRoute is the complete read surface a dedicated CLI credential may
+// cliReadRoute is the default read surface a dedicated CLI credential may
 // use: identity, sandbox/CI inspection and a single VPS connection. Matching is on
 // canonical literal path segments; encoded separators or any other path
 // anomaly are rejected rather than normalized. Everything else — writes,
@@ -1393,7 +1412,7 @@ func cliReadRoute(r *http.Request) bool {
 	return false
 }
 
-// cliSessionRoute is the one non-read route a CLI credential may exercise:
+// cliSessionRoute is the one non-read route a CLI credential gets by default:
 // its own revocation, by its own bearer.
 func cliSessionRoute(r *http.Request) bool {
 	return r.Method == http.MethodDelete && r.URL.Path == "/v1/cli/session" && r.URL.EscapedPath() == r.URL.Path

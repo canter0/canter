@@ -1,0 +1,27 @@
+{
+  "version": "ci-free-hour-2026-11-v2",
+  "currency": "USD",
+  "freeSecondsPerRun": 3600,
+  "maxExecutionSeconds": 21600,
+  "monthlyMinuteLimit": null,
+  "maxVcpus": 4,
+  "referenceUrl": "https://www.blacksmith.sh/pricing",
+  "sizes": [
+    {
+      "id": "linux-x64-2",
+      "label": "canter-2vcpu-ubuntu-2404",
+      "vcpus": 2,
+      "memoryMiB": 8192,
+      "microsPerMinute": 1000,
+      "blacksmithMicrosPerMinute": 4000
+    },
+    {
+      "id": "linux-x64-4",
+      "label": "canter-4vcpu-ubuntu-2404",
+      "vcpus": 4,
+      "memoryMiB": 16384,
+      "microsPerMinute": 2000,
+      "blacksmithMicrosPerMinute": 8000
+    }
+  ]
+}

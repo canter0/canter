@@ -3,11 +3,11 @@ import {
   ComparisonFAQ, ComparisonPage, DualCostTable,
 } from "@/components/comparison-page";
 import { WorkspaceIcon } from "@/components/workspace-icon";
-import { ciComparison, runnerSizes, type Estimate } from "@/lib/infrastructure-pricing";
+import { ciComparison, ciRate, runnerSizes, type Estimate } from "@/lib/infrastructure-pricing";
 import { publicPageMetadata, siteOrigin } from "@/lib/seo";
 import styles from "@/components/comparison.module.css";
 
-export const metadata = publicPageMetadata("/compare/github-actions-runners", "GitHub Actions Runner Pricing — Canter", "Compare reference list rates for Canter managed GitHub Actions runners against GitHub-hosted and third-party runners. The pilot stops each job at 60 free minutes.");
+export const metadata = publicPageMetadata("/compare/github-actions-runners", "GitHub Actions Runner Pricing — Canter", "Compare reference list rates for Canter managed GitHub Actions runners against GitHub-hosted and third-party runners. Canter includes the first hour of each job.");
 
 function compare(index: number) {
   const size = runnerSizes[index];
@@ -25,7 +25,7 @@ const sizes = [compare(0), compare(1)];
 const faq = [
   {
     question: "How do Canter runner prices compare to GitHub-hosted runners?",
-    answer: "These are reference list rates only, not charges available in the pilot. Canter's reference rates are $0.002 per paid minute for 2 vCPUs / 8 GiB and $0.004 for 4 vCPUs / 16 GiB, versus published GitHub Actions Linux rates of $0.006 and $0.012 for comparable sizes.",
+    answer: `These are reference list rates for paid usage. Canter's rates are ${ciRate(runnerSizes[0])} for 2 vCPUs / 8 GiB and ${ciRate(runnerSizes[1])} for 4 vCPUs / 16 GiB after each job's included hour, versus published GitHub Actions Linux rates of $0.006 and $0.012 for comparable sizes. Longer jobs require paid execution in CI settings; access is limited.`,
   },
   {
     question: "When are GitHub-hosted runners a better fit?",
@@ -33,7 +33,7 @@ const faq = [
   },
   {
     question: "When is Canter a better fit?",
-    answer: "Try Canter for jobs that finish within an hour. Keep longer jobs on your current runners while paid overrun is unavailable.",
+    answer: "Try Canter for jobs that finish within an hour. Longer jobs require paid execution in CI settings; access is limited, so check settings before moving required checks.",
   },
   {
     question: "Do I have to rewrite my workflows?",
@@ -46,7 +46,7 @@ const pageJsonLd = {
   "@type": "WebPage",
   name: "GitHub Actions Runner Pricing — Canter",
   url: `${siteOrigin}/compare/github-actions-runners`,
-  description: "Compare reference list rates for Canter managed GitHub Actions runners against GitHub-hosted and third-party runners. The pilot stops each job at 60 free minutes.",
+  description: "Compare reference list rates for Canter managed GitHub Actions runners against GitHub-hosted and third-party runners. Canter includes the first hour of each job.",
   isPartOf: { "@type": "WebSite", name: "Canter", url: siteOrigin },
 };
 
@@ -55,7 +55,7 @@ export default function CompareRunnersPage() {
     <ComparisonPage
       landingPath="/compare/github-actions-runners"
       title="GitHub Actions runner pricing"
-      description="The personal-repository pilot includes 60 free minutes per job. Jobs stop at that limit. The tables compare reference rates, not charges you can incur in the pilot."
+      description="The first hour of each job is included. The tables compare paid-use reference rates; longer jobs require paid execution in CI settings and access is limited."
       jsonLd={pageJsonLd}
     >
       {sizes.map(({ size, rows }) => (
@@ -76,7 +76,7 @@ export default function CompareRunnersPage() {
         </p>
         <p className={styles.copy}>
           GitHub-hosted runners can fit better when your usage stays inside included minutes or you want no additional vendor. Try Canter for jobs that finish within an hour.
-          Keep longer jobs on your current runners while paid overrun is unavailable.
+          Longer jobs require paid execution in CI settings; check availability before moving required checks.
         </p>
         <div className={styles.ctaRow}>
           <a href="/products/start?product=ci" className={styles.primaryButton}>Set up a Canter runner</a>

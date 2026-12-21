@@ -22,7 +22,7 @@ export function PricingQuestions({ infra = false }: { infra?: boolean }) {
       <div className={styles.answers}>
         {infra ? <>
           <h3>What does the estimate cover?</h3>
-          <p>The calculator estimates one VPS, sandbox awake time, or paid CI runtime for the selected size. Plan credits, storage, transfer, and tax are separate.</p>
+          <p>The calculator estimates one VPS, sandbox awake time, or CI jobs for the selected size. The first hour of each CI job is included; longer jobs require paid execution in CI settings. Plan credits, storage, transfer, and tax are separate.</p>
           <h3>What do object storage requests cost?</h3>
           <p>Object storage charges for data stored. Reads, writes, and direct object downloads are included.</p>
           <Link className={styles.textLink} href="/#compare-costs">Compare infrastructure costs <WorkspaceIcon name="external" width={16} height={16} /></Link>

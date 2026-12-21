@@ -63,7 +63,7 @@ func TestSandboxRetainedJobHistoryEncryptionSleepAndExpiry(t *testing.T) {
 	ctx := context.Background()
 	actor := sdk.ActorRef{Kind: "human", ID: f.account.ID}
 	id := "job_retention_scope"
-	if err := f.s.recordSandboxCommand(ctx, v.ID, id, v.Generation, actor, true); err != nil {
+	if err := f.s.recordSandboxCommand(ctx, v.ID, id, v.Generation, actor, true, false); err != nil {
 		t.Fatal(err)
 	}
 	claim, err := f.s.claimSandboxHistory(ctx, v)

@@ -80,6 +80,10 @@ func (h *HTTPServer) cliAuth(w http.ResponseWriter, r *http.Request, parts []str
 		h.cliDevices(w, r)
 		return
 	}
+	if len(parts) == 3 && parts[0] == "devices" && parts[2] == "sandbox-access" {
+		h.cliSandboxAccess(w, r, parts[1])
+		return
+	}
 	if len(parts) == 2 && parts[0] == "devices" {
 		if r.Method != http.MethodDelete {
 			methodNotAllowed(w)
@@ -488,7 +492,7 @@ func (h *HTTPServer) cliDevices(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"devices": items})
+	writeJSON(w, http.StatusOK, map[string]any{"devices": items, "sandboxGrantsEnabled": h.config.Sandboxes.Enabled})
 }
 
 // cliDeviceRevoke removes one of the account's CLI credentials through the

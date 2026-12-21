@@ -48,6 +48,7 @@ type CIJob struct {
 	ElapsedSeconds  int64      `json:"elapsedSeconds"`
 	BillableSeconds int64      `json:"billableSeconds"`
 	CostMicros      int64      `json:"costMicros"`
+	BillingPending  bool       `json:"billingPending,omitempty"`
 	QueueReason     string     `json:"queueReason"`
 	RunnerID        *string    `json:"runnerId,omitempty"`
 }
@@ -122,14 +123,15 @@ type CIJobDetail struct {
 }
 
 type CIOverview struct {
-	Enabled         bool              `json:"enabled"`
-	Pool            CIPool            `json:"pool"`
-	Pricing         pricing.CICatalog `json:"pricing"`
-	Settings        CISettings        `json:"settings"`
-	Installations   []CIInstallation  `json:"installations"`
-	Jobs            []CIJob           `json:"jobs"`
-	Features        []CIFeature       `json:"features"`
-	StarterWorkflow string            `json:"starterWorkflow,omitempty"`
+	Enabled           bool              `json:"enabled"`
+	Pool              CIPool            `json:"pool"`
+	Pricing           pricing.CICatalog `json:"pricing"`
+	Settings          CISettings        `json:"settings"`
+	Installations     []CIInstallation  `json:"installations"`
+	Jobs              []CIJob           `json:"jobs"`
+	Features          []CIFeature       `json:"features"`
+	PaidOverrunActive bool              `json:"paidOverrunActive"`
+	StarterWorkflow   string            `json:"starterWorkflow,omitempty"`
 }
 
 type ciJobDocument struct {
@@ -184,6 +186,31 @@ func (s *Store) CISettings(ctx context.Context, workspaceID string) (CISettings,
 }
 
 func (s *Store) SaveCISettings(ctx context.Context, workspaceID, accountID string, st CISettings) error {
+	var authorized ciBillingAccount
+	if st.PaidOverrunEnabled {
+		if !s.ciPaidAvailable(workspaceID) {
+			return fmt.Errorf("%w: paid CI is unavailable", ErrConflict)
+		}
+		role, err := s.Membership(ctx, accountID, workspaceID)
+		if err != nil {
+			return err
+		}
+		if role != "owner" {
+			return ErrForbidden
+		}
+		if err := s.pool.QueryRow(ctx, `SELECT COALESCE(customer_id,''),COALESCE(subscription_id,''),status,period_start,period_end
+			FROM workspace_billing
+			WHERE workspace_id=$1`, workspaceID).Scan(&authorized.CustomerID, &authorized.SubscriptionID, &authorized.Status, &authorized.Start, &authorized.End); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if !authorized.activeAt(s.now()) {
+			return fmt.Errorf("%w: activate billing before enabling paid CI", ErrConflict)
+		}
+		_, ready, err := s.billing.paymentReadiness(ctx, authorized.CustomerID, authorized.SubscriptionID, s.now())
+		if err != nil || !ready {
+			return fmt.Errorf("%w: a verified payment method is required for paid CI", ErrConflict)
+		}
+	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -207,10 +234,62 @@ func (s *Store) SaveCISettings(ctx context.Context, workspaceID, accountID strin
 	if role != "owner" {
 		return ErrForbidden
 	}
+	if st.PaidOverrunEnabled {
+		var ok, consentMismatch bool
+		err = tx.QueryRow(ctx, `SELECT
+			EXISTS(
+				SELECT 1 FROM workspace_billing
+				WHERE workspace_id=$1 AND customer_id=$2 AND subscription_id=$3
+				  AND status='active' AND period_start<=$4 AND period_end>$4
+				FOR UPDATE
+			)
+			AND EXISTS(
+				SELECT 1 FROM workspace_products
+				WHERE workspace_id=$1 AND product='ci'
+			)
+			AND EXISTS(
+				SELECT 1
+				FROM ci_github_installations i
+				JOIN ci_repositories r ON r.installation_id=i.id AND r.workspace_id=i.workspace_id
+				WHERE i.workspace_id=$1 AND i.account_type='User' AND i.status='active' AND r.enabled
+			)
+			AND NOT EXISTS(
+				SELECT 1 FROM ci_settings
+				WHERE workspace_id=$1 AND paid_overrun_enabled
+				  AND (paid_customer_id IS DISTINCT FROM $2 OR paid_subscription_id IS DISTINCT FROM $3)
+			),
+			EXISTS(
+				SELECT 1 FROM ci_settings
+				WHERE workspace_id=$1 AND paid_overrun_enabled
+				  AND (paid_customer_id IS DISTINCT FROM $2 OR paid_subscription_id IS DISTINCT FROM $3)
+			)`, workspaceID, authorized.CustomerID, authorized.SubscriptionID, s.now()).Scan(&ok, &consentMismatch)
+		if err != nil {
+			return err
+		}
+		if !ok || !s.ciPaidAvailable(workspaceID) {
+			if consentMismatch {
+				return fmt.Errorf("%w: active billing and a connected personal repository are required. Turn paid overrun off and save before approving a new billing account.", ErrConflict)
+			}
+			return fmt.Errorf("%w: active billing and a connected personal repository are required", ErrConflict)
+		}
+	}
 	if err = s.checkCISpendLimit(ctx, tx, workspaceID, st.MonthlySpendLimitCents); err != nil {
 		return err
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO ci_settings(workspace_id,paid_overrun_enabled,monthly_spend_limit_cents,cache_enabled,cache_epoch,retain_failed_minutes,default_size,updated_at) VALUES($1,$2,$3,$4,CASE WHEN $4 THEN 1 ELSE 2 END,$5,$6,now()) ON CONFLICT(workspace_id) DO UPDATE SET paid_overrun_enabled=EXCLUDED.paid_overrun_enabled,monthly_spend_limit_cents=EXCLUDED.monthly_spend_limit_cents,cache_enabled=EXCLUDED.cache_enabled,cache_epoch=ci_settings.cache_epoch+CASE WHEN ci_settings.cache_enabled IS DISTINCT FROM EXCLUDED.cache_enabled THEN 1 ELSE 0 END,retain_failed_minutes=EXCLUDED.retain_failed_minutes,default_size=EXCLUDED.default_size,updated_at=now()`, workspaceID, st.PaidOverrunEnabled, st.MonthlySpendLimitCents, st.CacheEnabled, st.RetainFailedMinutes, st.DefaultSize); err != nil {
+	if _, err = tx.Exec(ctx, `INSERT INTO ci_settings(
+			workspace_id,paid_overrun_enabled,monthly_spend_limit_cents,cache_enabled,cache_epoch,
+			retain_failed_minutes,default_size,paid_customer_id,paid_subscription_id,updated_at
+		) VALUES($1,$2,$3,$4,CASE WHEN $4 THEN 1 ELSE 2 END,$5,$6,$7,$8,now())
+		ON CONFLICT(workspace_id) DO UPDATE SET
+			paid_overrun_enabled=EXCLUDED.paid_overrun_enabled,
+			monthly_spend_limit_cents=EXCLUDED.monthly_spend_limit_cents,
+			cache_enabled=EXCLUDED.cache_enabled,
+			cache_epoch=ci_settings.cache_epoch+CASE WHEN ci_settings.cache_enabled IS DISTINCT FROM EXCLUDED.cache_enabled THEN 1 ELSE 0 END,
+			retain_failed_minutes=EXCLUDED.retain_failed_minutes,
+			default_size=EXCLUDED.default_size,
+			paid_customer_id=EXCLUDED.paid_customer_id,
+			paid_subscription_id=EXCLUDED.paid_subscription_id,
+			updated_at=now()`, workspaceID, st.PaidOverrunEnabled, st.MonthlySpendLimitCents, st.CacheEnabled, st.RetainFailedMinutes, st.DefaultSize, authorized.CustomerID, authorized.SubscriptionID); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
@@ -233,13 +312,31 @@ func (s *Store) ListCIInstallations(ctx context.Context, workspaceID string) ([]
 	return out, rows.Err()
 }
 
+const ciJobRowSQL = `SELECT
+	j.id,j.document,COALESCE(r.full_name,''),j.github_repository_id,j.github_run_id,j.github_job_id,
+	j.created_at,j.status,
+	COALESCE(a.metered_billable_seconds,0),
+	COALESCE(a.metered_billable_seconds*a.rate_micros_per_minute/60,0),
+	COALESCE(a.paid_overrun_enabled AND a.execution_started_at IS NOT NULL AND a.execution_stopped_at IS NULL,false)
+FROM ci_jobs j
+LEFT JOIN ci_repositories r
+	ON r.workspace_id=j.workspace_id
+	AND r.installation_id=j.installation_id
+	AND r.github_repository_id=j.github_repository_id
+LEFT JOIN ci_runners a
+	ON a.workspace_id=j.workspace_id
+	AND a.id=j.runner_id
+	AND a.assigned_job_id=j.id`
+
 func scanCIJobRow(row pgx.Row) (ciJobRow, []CIJobStep, error) {
 	var id string
 	var raw []byte
 	var repository, status string
 	var repoID, runID, githubJobID int64
 	var createdAt time.Time
-	if err := row.Scan(&id, &raw, &repository, &repoID, &runID, &githubJobID, &createdAt, &status); err != nil {
+	var billableSeconds, costMicros int64
+	var billingPending bool
+	if err := row.Scan(&id, &raw, &repository, &repoID, &runID, &githubJobID, &createdAt, &status, &billableSeconds, &costMicros, &billingPending); err != nil {
 		return ciJobRow{}, nil, err
 	}
 	var doc ciJobDocument
@@ -258,6 +355,9 @@ func scanCIJobRow(row pgx.Row) (ciJobRow, []CIJobStep, error) {
 	if doc.Job.CreatedAt.IsZero() {
 		doc.Job.CreatedAt = createdAt
 	}
+	doc.Job.BillableSeconds = billableSeconds
+	doc.Job.CostMicros = costMicros
+	doc.Job.BillingPending = billingPending
 	if doc.Steps == nil {
 		doc.Steps = []CIJobStep{}
 	}
@@ -265,7 +365,7 @@ func scanCIJobRow(row pgx.Row) (ciJobRow, []CIJobStep, error) {
 }
 
 func (s *Store) listCIJobRows(ctx context.Context, workspaceID string, limit int) ([]ciJobRow, error) {
-	rows, err := s.pool.Query(ctx, `SELECT j.id,j.document,COALESCE(r.full_name,''),j.github_repository_id,j.github_run_id,j.github_job_id,j.created_at,j.status FROM ci_jobs j LEFT JOIN ci_repositories r ON r.workspace_id=j.workspace_id AND r.installation_id=j.installation_id AND r.github_repository_id=j.github_repository_id WHERE j.workspace_id=$1 ORDER BY j.created_at DESC,j.id DESC LIMIT $2`, workspaceID, limit)
+	rows, err := s.pool.Query(ctx, ciJobRowSQL+` WHERE j.workspace_id=$1 ORDER BY j.created_at DESC,j.id DESC LIMIT $2`, workspaceID, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -282,7 +382,7 @@ func (s *Store) listCIJobRows(ctx context.Context, workspaceID string, limit int
 }
 
 func (s *Store) CIJobRow(ctx context.Context, workspaceID, jobID string) (ciJobRow, []CIJobStep, error) {
-	row, steps, err := scanCIJobRow(s.pool.QueryRow(ctx, `SELECT j.id,j.document,COALESCE(r.full_name,''),j.github_repository_id,j.github_run_id,j.github_job_id,j.created_at,j.status FROM ci_jobs j LEFT JOIN ci_repositories r ON r.workspace_id=j.workspace_id AND r.installation_id=j.installation_id AND r.github_repository_id=j.github_repository_id WHERE j.workspace_id=$1 AND j.id=$2`, workspaceID, jobID))
+	row, steps, err := scanCIJobRow(s.pool.QueryRow(ctx, ciJobRowSQL+` WHERE j.workspace_id=$1 AND j.id=$2`, workspaceID, jobID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ciJobRow{}, nil, ErrNotFound
 	}

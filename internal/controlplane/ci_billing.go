@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const ciMaxRuntimeSeconds int64 = 6 * 3600
+const ciMaxRuntimeSeconds = pricing.CIMaxRuntimeSeconds
 
 type ciBudgetQuote struct {
 	StartedAt          time.Time
@@ -45,6 +45,14 @@ func (s *Store) ciAdmissionRateVersion(workspace string) string {
 		return pricing.CIRateVersion
 	}
 	return pricing.CIRateVersionV1
+}
+
+// SetCIPaidWorkspace is a startup-only rollout allowlist. Empty disables all
+// new paid CI authorization; the exact workspace ID is the only canary.
+func (s *Store) SetCIPaidWorkspace(id string) { s.ciPaidWorkspace = id }
+
+func (s *Store) ciPaidAvailable(workspace string) bool {
+	return workspace != "" && s.ciPaidWorkspace == workspace && s.billing.Ready() && s.ciAdmissionRateVersion(workspace) == pricing.CIRateVersion
 }
 
 func (s *Store) lockCIBilling(ctx context.Context, tx pgx.Tx, workspace, runner string) (ciBillingRunner, ciBillingAccount, error) {
@@ -142,6 +150,9 @@ func (s *Store) reserveCIBudgetTx(ctx context.Context, tx pgx.Tx, workspace, run
 		return ciBudgetQuote{}, err
 	}
 	paid := r.Paid && enabled && account.activeAt(s.now())
+	if r.CustomerID != "" || r.SubscriptionID != "" {
+		paid = paid && s.ciPaidAvailable(workspace) && r.CustomerID == account.CustomerID && r.SubscriptionID == account.SubscriptionID && r.RateVersion == s.ciAdmissionRateVersion(workspace)
+	}
 	if !paid {
 		maximumSeconds = min(maximumSeconds, pricing.CIFreeSeconds)
 	} else {

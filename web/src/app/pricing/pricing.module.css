@@ -175,3 +175,18 @@
   .resourceLabel { gap: 6px; }
   .resourceLabel svg { width: 17px; height: 17px; }
 }
+
+.ciRate {
+  margin: 8px 0 0;
+  color: var(--pricing-muted);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+
+.inputError {
+  max-width: 34ch;
+  margin: 8px 0 0;
+  color: #7d2f1e;
+  font-size: 14px;
+  line-height: 1.4;
+}

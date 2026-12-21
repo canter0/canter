@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/canter0/canter/pricing"
@@ -14,6 +15,8 @@ import (
 const (
 	resourceRateVersion       = "resources-2026-09-18-v1"
 	sandboxComputeRateVersion = "resources-sandbox-2026-11-18-v1"
+	computeCarryID            = "compute-rounding"
+	computeCarryVersion       = "compute-fractions-v1"
 )
 
 type BillingResourceSource interface {
@@ -210,8 +213,21 @@ func (s *Store) recordResourceSnapshot(ctx context.Context, workspace string, re
 	if status != "active" || customer == "" || subscription == "" || start == nil || end == nil || at.Before(*start) || !at.Before(*end) {
 		return fmt.Errorf("billing period is not active")
 	}
+	// Even an empty observation retires resources. A late snapshot must
+	// neither prune newer samples nor revive a retired baseline.
+	var stale bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM billing_collection_status
+		WHERE workspace_id=$1 AND succeeded_at >= $2)`, workspace, at).Scan(&stale); err != nil {
+		return err
+	}
+	if stale {
+		return nil
+	}
 	ids := []string{}
 	for _, r := range resources {
+		if r.ID == computeCarryID || strings.HasPrefix(r.ID, "compute/") != (r.Kind == "compute" || r.Kind == "sandbox_compute") {
+			return fmt.Errorf("invalid compute metering identity")
+		}
 		ids = append(ids, r.ID)
 		rateVersion := resourceRateVersion
 		numerator, denominator := pricing.ComputeCentsPerUnitPer720Hours, int64(pricing.HoursPerResourceMonth*3600)
@@ -271,6 +287,13 @@ func (s *Store) recordResourceSnapshot(ctx context.Context, workspace string, re
 	if pooled {
 		ids = append(ids, sandboxStorageRoundingID)
 	}
+	carry, err := poolComputeFractions(ctx, tx, workspace, customer, subscription, *start, at, ids)
+	if err != nil {
+		return err
+	}
+	if carry {
+		ids = append(ids, computeCarryID)
+	}
 	_, err = tx.Exec(ctx, `DELETE FROM billing_resource_samples WHERE workspace_id=$1 AND NOT(resource_id=ANY($2::text[])) AND observed_at<=$3`, workspace, ids, at)
 	if err != nil {
 		return err
@@ -280,4 +303,48 @@ func (s *Store) recordResourceSnapshot(ctx context.Context, workspace string, re
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// Both compute rates use the same denominator. Combine already-priced
+// fractions, never units or seconds. Keep live samples intact until a cent
+// is due or a disappearing allocation would lose part of one.
+func poolComputeFractions(ctx context.Context, tx pgx.Tx, workspace, customer, subscription string, start, at time.Time, ids []string) (bool, error) {
+	const denominator int64 = pricing.HoursPerResourceMonth * 3600
+	var cents, rest int64
+	var retiring, carried bool
+	err := tx.QueryRow(ctx, `SELECT div(balance,$6::numeric)::bigint,mod(balance,$6::numeric)::bigint,retiring,carried
+		FROM (SELECT COALESCE(sum(remainder),0) AS balance,
+		  COALESCE(bool_or(resource_id<>$4 AND NOT(resource_id=ANY($5::text[]))),false) AS retiring,
+		  COALESCE(bool_or(resource_id=$4),false) AS carried
+		  FROM billing_resource_samples WHERE workspace_id=$1 AND subscription_id=$2 AND period_start=$3
+		    AND (starts_with(resource_id,'compute/') OR resource_id=$4) AND remainder>0) balances`,
+		workspace, subscription, start, computeCarryID, ids, denominator).Scan(&cents, &rest, &retiring, &carried)
+	if err != nil {
+		return false, err
+	}
+	if !retiring && cents == 0 {
+		return carried, nil
+	}
+	if _, err = tx.Exec(ctx, `UPDATE billing_resource_samples SET remainder=0
+		WHERE workspace_id=$1 AND subscription_id=$2 AND period_start=$3
+		  AND starts_with(resource_id,'compute/') AND remainder>0`, workspace, subscription, start); err != nil {
+		return false, err
+	}
+	if cents > 0 {
+		digest := sha256.Sum256([]byte(fmt.Sprintf("%s/%s/%s/%s", workspace, computeCarryID, subscription, at.UTC().Format(time.RFC3339Nano))))
+		if _, err = tx.Exec(ctx, `INSERT INTO billing_usage_events(id,workspace_id,customer_id,subscription_id,amount_cents,resource,rate_version,occurred_at)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, fmt.Sprintf("resource_%x", digest), workspace, customer, subscription, cents, computeCarryID, computeCarryVersion, at.Add(-time.Second)); err != nil {
+			return false, err
+		}
+	}
+	// Zero balances are pruned with the retired baselines.
+	if rest == 0 {
+		return false, nil
+	}
+	_, err = tx.Exec(ctx, `INSERT INTO billing_resource_samples(workspace_id,resource_id,subscription_id,period_start,observed_at,units,remainder,rate_version)
+		VALUES($1,$2,$3,$4,$5,0,$6,$7) ON CONFLICT(workspace_id,resource_id) DO UPDATE
+		SET subscription_id=EXCLUDED.subscription_id,period_start=EXCLUDED.period_start,
+		    observed_at=EXCLUDED.observed_at,remainder=EXCLUDED.remainder,rate_version=EXCLUDED.rate_version`,
+		workspace, computeCarryID, subscription, start, at, rest, computeCarryVersion)
+	return true, err
 }

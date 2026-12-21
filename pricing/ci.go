@@ -9,6 +9,7 @@ const (
 	CIRateVersionV1            = "ci-free-hour-2026-11-v1"
 	CIRateVersion              = "ci-free-hour-2026-11-v2"
 	CIFreeSeconds        int64 = 3600
+	CIMaxRuntimeSeconds  int64 = 6 * 3600
 	CIChargeUnitsPerCent       = 600_000
 )
 
@@ -22,13 +23,14 @@ type CISize struct {
 }
 
 type CICatalog struct {
-	Version            string   `json:"version"`
-	Currency           string   `json:"currency"`
-	FreeSecondsPerRun  int64    `json:"freeSecondsPerRun"`
-	MonthlyMinuteLimit *int64   `json:"monthlyMinuteLimit"`
-	MaxVCPUs           int      `json:"maxVcpus"`
-	ReferenceURL       string   `json:"referenceUrl"`
-	Sizes              []CISize `json:"sizes"`
+	Version             string   `json:"version"`
+	Currency            string   `json:"currency"`
+	FreeSecondsPerRun   int64    `json:"freeSecondsPerRun"`
+	MaxExecutionSeconds int64    `json:"maxExecutionSeconds"`
+	MonthlyMinuteLimit  *int64   `json:"monthlyMinuteLimit"`
+	MaxVCPUs            int      `json:"maxVcpus"`
+	ReferenceURL        string   `json:"referenceUrl"`
+	Sizes               []CISize `json:"sizes"`
 }
 
 type CIUsage struct {
@@ -63,7 +65,7 @@ func CICatalogForVersion(version string) (CICatalog, bool) {
 		return CICatalog{}, false
 	}
 	return CICatalog{
-		Version: version, Currency: "USD", FreeSecondsPerRun: CIFreeSeconds,
+		Version: version, Currency: "USD", FreeSecondsPerRun: CIFreeSeconds, MaxExecutionSeconds: CIMaxRuntimeSeconds,
 		MaxVCPUs: 4, ReferenceURL: "https://www.blacksmith.sh/pricing",
 		Sizes: []CISize{
 			{ID: "linux-x64-2", Label: "canter-2vcpu-ubuntu-2404", VCPUs: 2, MemoryMiB: 8192, MicrosPerMinute: small, BlacksmithMicrosPerMinute: 4000},

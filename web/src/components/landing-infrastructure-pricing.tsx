@@ -1,8 +1,9 @@
 "use client";
 
 import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { CIEstimateBreakdown } from "./ci-estimate-breakdown";
 import {
-  ciComparison, runnerSizes, sandboxComparison, sandboxHourly, sandboxSizes,
+  ciAvailability, ciComparison, ciDefaults, ciEstimate, ciMaxMinutes, ciMoney, ciRate, runnerSizes, sandboxComparison, sandboxHourly, sandboxSizes,
   vpsComparison, vpsMonthly, vpsSizes, type ComparisonRow, type Estimate,
 } from "@/lib/infrastructure-pricing";
 import styles from "./landing-infrastructure-pricing.module.css";
@@ -31,6 +32,13 @@ function priceLabel(estimate: Estimate, digits: number) {
   const low = money(estimate.low, digits);
   const high = money(estimate.high, digits);
   return low === high ? low : `${low}–${high}`;
+}
+
+
+function comparisonPriceLabel({ low, high }: Estimate) {
+  const lowLabel = ciMoney(low);
+  const highLabel = ciMoney(high);
+  return lowLabel === highLabel ? lowLabel : `${lowLabel}–${highLabel}`;
 }
 
 function sizeOptions(sizes: ReadonlyArray<{ cpu: number; ram: number }>) {
@@ -103,7 +111,7 @@ function RateTable({ title, rateHeading, rows, selected }: {
 }
 
 function Comparison({ rows, notes }: { rows: ComparisonRow[]; notes: string[] }) {
-  const max = Math.max(...rows.map(row => row.high));
+  const max = Math.max(...rows.map(row => row.high), 0);
   return (
     <div className={styles.comparison}>
       <table className={styles.providers}>
@@ -119,9 +127,9 @@ function Comparison({ rows, notes }: { rows: ComparisonRow[]; notes: string[] })
                 {source ? <a href={source}>{name}</a> : name}
               </th>
               <td aria-hidden="true">
-                <span className={styles.bar} style={{ width: `${100 * high / max}%` }} />
+                <span className={styles.bar} style={{ width: `${max ? 100 * high / max : 0}%` }} />
               </td>
-              <td className={styles.providerCost}>{priceLabel({ low, high }, 2)}</td>
+              <td className={styles.providerCost}>{comparisonPriceLabel({ low, high })}</td>
             </tr>
           ))}
         </tbody>
@@ -133,11 +141,12 @@ function Comparison({ rows, notes }: { rows: ComparisonRow[]; notes: string[] })
   );
 }
 
-function Calculator({ controls, total, detail, rateTable, rows, notes }: {
+function Calculator({ controls, total, detail, rateTable, rows, notes, ciQuote }: {
   controls: ReactNode; total: Estimate; detail: string; rateTable: ReactNode; rows: ComparisonRow[]; notes: string[];
+  ciQuote?: NonNullable<ReturnType<typeof ciEstimate>>;
 }) {
   const digits = Number.isInteger(total.low) && Number.isInteger(total.high) ? 0 : 2;
-  const amount = priceLabel(total, digits);
+  const amount = ciQuote ? ciMoney(ciQuote.total.low) : priceLabel(total, digits);
   return (
     <div className={styles.calculator}>
       <div className={styles.configuration}>
@@ -147,6 +156,10 @@ function Calculator({ controls, total, detail, rateTable, rows, notes }: {
             <span>{amount}</span><span className={styles.period}>/ month</span>
           </p>
           <p className={styles.detail}>{detail}</p>
+          {ciQuote && <>
+            <p className={styles.detail}>{ciMoney(ciQuote.perJob)} / job · {ciRate(ciQuote.runner)} after the first hour</p>
+            <CIEstimateBreakdown quote={ciQuote} />
+          </>}
         </div>
         {rateTable}
       </div>
@@ -214,27 +227,37 @@ function VPSPricing() {
 }
 
 function CIPricing() {
-  const [minutes, setMinutes] = useState(1000);
+  const [jobMinutes, setJobMinutes] = useState<number>(ciDefaults.jobMinutes);
+  const [jobs, setJobs] = useState<number>(ciDefaults.jobs);
   const [selected, select] = useState(0);
-  const { total, rows } = ciComparison(runnerSizes[selected], minutes);
+  const runner = runnerSizes[selected];
+  const quote = ciEstimate(runner.id, jobMinutes, jobs) ?? ciEstimate(runner.id, ciDefaults.jobMinutes, 0)!;
+  const { rows } = ciComparison(runner, quote.billableMinutes, quote.executionMinutes);
 
   return (
     <Calculator
       controls={<>
-        <Slider label="Paid minutes / month" value={minutes} min={100} max={20000} step={100} onChange={setMinutes} />
+        <Slider label="Minutes per job" value={jobMinutes} min={1} max={ciMaxMinutes} step={1} onChange={setJobMinutes} />
+        <Slider label="Jobs per month" value={jobs} min={0} max={10000} step={1} onChange={setJobs} />
         <Choices label="Runner size" options={runnerOptions} value={selected} onChange={select} />
       </>}
-      total={total}
-      detail={`${number.format(minutes)} paid minutes · Reference rates only`}
+      total={quote.total}
+      detail={`${number.format(jobs)} ${jobs === 1 ? "job" : "jobs"} × ${number.format(jobMinutes)} minutes · execution excludes queue time`}
+      ciQuote={quote}
       rateTable={<RateTable
-        title="Canter Linux runners" rateHeading="Est. $/min" selected={selected}
-        rows={runnerSizes.map(shape => ({ ...shape, rate: money(shape.perMinute, 3) }))}
+        title="Canter Linux runners" rateHeading="$/min" selected={selected}
+        rows={runnerSizes.map(shape => ({ ...shape, rate: ciRate(shape) }))}
       />}
       rows={rows}
-      notes={["Each pilot job runs up to 60 minutes free. Paid overrun is unavailable. These are list-rate comparisons only."]}
+      notes={[
+        "Other providers use total execution at list rates, before plan credits. Canter includes the first hour per job.",
+        ...(quote.billableMinutes > 0 ? [ciAvailability] : []),
+        ...(quote.executionMinutes > 31 * 24 * 60 ? ["This volume requires parallel runners."] : []),
+      ]}
     />
   );
 }
+
 
 export function LandingInfrastructurePricing() {
   const [active, setActive] = useState(0);

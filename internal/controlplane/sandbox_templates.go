@@ -641,7 +641,7 @@ func (h *HTTPServer) SelectSandboxSnapshot(ctx context.Context, workspace, accou
 			return out, fmt.Errorf("%w: current save cannot be preserved", ErrConflict)
 		}
 	}
-	result, err := tx.Exec(ctx, `UPDATE sandboxes SET current_snapshot_id=$3,generation=generation+1,failure='',
+	result, err := tx.Exec(ctx, `UPDATE sandboxes SET current_snapshot_id=$3,cli_grant_id=NULL,generation=generation+1,failure='',
 		notice='This save will be restored on wake.',updated_at=now()
 		WHERE workspace_id=$1 AND id=$2 AND phase='asleep' AND generation=$4
 		 AND NOT delete_requested AND NOT sleep_requested AND pending_snapshot_id IS NULL`,

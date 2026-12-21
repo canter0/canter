@@ -150,7 +150,7 @@ function CiDashboard({ workspace, memberships, productName }: { workspace: Works
           view === "settings" ? <CiSettings base={base} overview={overview} owner={owner} connection={connection}
             overrunReady={ready("paid-overrun")} cacheReady={ready("cache")}
             onSaved={settings => {
-              setOverview(current => current ? { ...current, settings, starterWorkflow: undefined } : current);
+              setOverview(current => current ? { ...current, settings, starterWorkflow: undefined, paidOverrunActive: settings.paidOverrunEnabled ? undefined : false } : current);
               void load();
             }} /> :
           !connected ? <CiSetup connection={connection} freeSeconds={overview.pricing.freeSecondsPerRun} /> :
@@ -169,7 +169,7 @@ function CiDashboard({ workspace, memberships, productName }: { workspace: Works
                 <p>Set <code>runs-on</code> in your GitHub Actions workflow to use a Canter runner after the pool is ready.</p>}
               <Link className={ci.back} href="/app/ci?view=runners">View runner labels</Link>
             </div>}
-          </> : <CiJobList jobs={overview.jobs} query={jobFilter} onSearch={setJobFilter} status={status} repository={repository} onFilter={setUrl}
+          </> : <CiJobList jobs={overview.jobs} currency={overview.pricing.currency} query={jobFilter} onSearch={setJobFilter} status={status} repository={repository} onFilter={setUrl}
             hrefForJob={job => href({ job, workspace: workspace.id, line: null, view: null })} />}
       </>}
     </section>

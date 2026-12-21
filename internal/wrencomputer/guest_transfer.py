@@ -241,6 +241,8 @@ base_operation = operation
 
 
 def operation(name, data):
+    if name == "start" and data and data.get("sandbox") and data.get("preferInitialOutput") is True:
+        return with_initial_output(data.get("id"), start_job(data))
     if name == "probe":
         result = base_operation(name, data)
         result["transferProtocol"] = int(SANDBOX_MARKER.exists())

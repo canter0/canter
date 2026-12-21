@@ -19,13 +19,16 @@ var guestHelper []byte
 //go:embed guest_transfer.py
 var guestTransfer []byte
 
+//go:embed guest_initial_output.py
+var guestInitialOutput []byte
+
 func sandboxGuestHelper() []byte {
 	entry := []byte("\nif __name__ == \"__main__\":")
 	body, tail, ok := bytes.Cut(guestHelper, entry)
 	if !ok {
 		panic("guest helper entry point is missing")
 	}
-	return bytes.Join([][]byte{body, []byte("\n"), guestTransfer, entry, tail}, nil)
+	return bytes.Join([][]byte{body, []byte("\n"), guestInitialOutput, []byte("\n"), guestTransfer, entry, tail}, nil)
 }
 
 //go:embed canter-apt

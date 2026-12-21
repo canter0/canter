@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/canter0/canter/pricing"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -57,12 +58,41 @@ func ciAdmissionProofMatches(req ciAdmissionRequest, scope ciRunnerJobScope, pro
 		!proof.StartedAt.After(now.Add(time.Minute))
 }
 
+// Verify current payment outside the workspace lock. Both identifiers must
+// still match inside admission. A provider outage never authorizes spending.
+func (s *Store) ciVerifiedPayment(ctx context.Context, workspace, runner string) (string, string) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	var customer, subscription string
+	err := s.pool.QueryRow(ctx, `SELECT r.billing_customer_id,r.billing_subscription_id
+		FROM ci_runners r JOIN ci_settings c USING(workspace_id)
+		JOIN workspace_billing b USING(workspace_id)
+		WHERE r.workspace_id=$1 AND r.id=$2 AND r.execution_started_at IS NULL
+		  AND r.paid_overrun_enabled AND c.paid_overrun_enabled AND r.rate_version=$3
+		  AND r.billing_customer_id<>'' AND r.billing_subscription_id<>''
+		  AND r.billing_customer_id=c.paid_customer_id AND r.billing_subscription_id=c.paid_subscription_id
+		  AND b.customer_id=r.billing_customer_id AND b.subscription_id=r.billing_subscription_id
+		  AND b.status='active' AND b.period_start<=$4 AND b.period_end>$4`,
+		workspace, runner, pricing.CIRateVersion, s.now()).Scan(&customer, &subscription)
+	if err != nil {
+		return "", ""
+	}
+	if _, ready, err := s.billing.paymentReadiness(ctx, customer, subscription, s.now()); err != nil || !ready {
+		return "", ""
+	}
+	return customer, subscription
+}
+
 // admitCIRunnerJob accepts only server-produced source proof, never a proof
 // supplied by a guest/API body. A nil proof is a read-only recovery attempt.
 // Every allow is returned after the assignment, budget and decision commit.
 func (s *Store) admitCIRunnerJob(ctx context.Context, workspace, runner string, req ciAdmissionRequest, proof *ciRunnerJobProof, maximumSeconds int64) (ciAdmissionReceipt, error) {
 	if workspace == "" || runner == "" || !req.valid() || maximumSeconds < 1 || maximumSeconds > ciMaxRuntimeSeconds {
 		return ciAdmissionReceipt{}, ErrConflict
+	}
+	var verifiedCustomer, verifiedSubscription string
+	if proof != nil && maximumSeconds > pricing.CIFreeSeconds && s.ciPaidAvailable(workspace) {
+		verifiedCustomer, verifiedSubscription = s.ciVerifiedPayment(ctx, workspace, runner)
 	}
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -132,6 +162,34 @@ func (s *Store) admitCIRunnerJob(ctx context.Context, workspace, runner string, 
 	}
 	if !ciAdmissionProofMatches(req, scope, chosen, s.now()) {
 		return ciAdmissionReceipt{}, ErrConflict
+	}
+	if !recovering && maximumSeconds > pricing.CIFreeSeconds {
+		allowed := false
+		if verifiedCustomer != "" && verifiedSubscription != "" && s.ciPaidAvailable(workspace) {
+			err = tx.QueryRow(ctx, `SELECT EXISTS (
+				SELECT 1
+				FROM ci_runners r
+				JOIN ci_settings c USING(workspace_id)
+				JOIN ci_github_installations i ON i.workspace_id=r.workspace_id AND i.id=r.installation_id
+				WHERE r.workspace_id=$1
+				  AND r.id=$2
+				  AND i.account_type='User'
+				  AND c.paid_overrun_enabled
+				  AND r.paid_overrun_enabled
+				  AND r.billing_customer_id<>''
+				  AND r.billing_customer_id=c.paid_customer_id
+				  AND r.billing_subscription_id<>''
+				  AND r.billing_subscription_id=c.paid_subscription_id
+				  AND r.rate_version=$3
+				  AND r.billing_customer_id=$4 AND r.billing_subscription_id=$5
+			)`, workspace, runner, pricing.CIRateVersion, verifiedCustomer, verifiedSubscription).Scan(&allowed)
+			if err != nil {
+				return ciAdmissionReceipt{}, err
+			}
+		}
+		if !allowed {
+			maximumSeconds = pricing.CIFreeSeconds
+		}
 	}
 	job, err := s.ciAdoptionJobTx(ctx, tx, workspace, installation, runner, scope.SizeID, chosen, recovering)
 	if err != nil {

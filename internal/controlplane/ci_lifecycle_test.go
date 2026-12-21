@@ -438,7 +438,7 @@ func TestCILifecycleReconcileCompletionStop(t *testing.T) {
 		t.Fatalf("stop/settlement not verified: %+v", st)
 	}
 	units, cents, reserved := ciFinancialTotals(t, s, workspace)
-	if units != 2000 || cents != 0 || reserved != 0 {
+	if units != 1000 || cents != 0 || reserved != 0 {
 		t.Fatalf("settlement totals units=%d cents=%d reserved=%d", units, cents, reserved)
 	}
 	// The settled runtime starts at the source-proved clock, not a VM clock.
@@ -891,7 +891,7 @@ func TestCILifecycleSettlementDeferredThenRecovered(t *testing.T) {
 		t.Fatalf("settlement did not complete: %+v", st)
 	}
 	units, cents, reserved := ciFinancialTotals(t, s, workspace)
-	if units != 2000 || cents != 0 || reserved != 0 {
+	if units != 1000 || cents != 0 || reserved != 0 {
 		t.Fatalf("recovered settlement units=%d cents=%d reserved=%d", units, cents, reserved)
 	}
 	// With the clock settled the workspace may close and the lifecycle row
