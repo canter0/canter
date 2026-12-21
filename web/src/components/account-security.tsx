@@ -13,7 +13,7 @@ import { useDialog } from "./use-dialog";
 import { MotionPresence } from "./motion-presence";
 
 type Passkey = { id: string; name: string; createdAt: string; lastUsedAt: string | null };
-type CLIDevice = { id: string; label: string; prefix?: string; createdAt: string; lastUsedAt: string | null; expiresAt: string; revokedAt: string | null };
+type CLIDevice = { id: string; label: string; prefix?: string; createdAt: string; lastUsedAt: string | null; expiresAt: string; revokedAt: string | null; sandboxAccess?: boolean };
 type Security = {
   providers: string[];
   totp: boolean;
@@ -30,6 +30,7 @@ type ActionDialog =
   | { kind: "password" | "add-passkey" | "setup" | "replace-codes" }
   | { kind: "rename"; passkey: Passkey }
   | { kind: "remove"; title: string; description: string; route: string }
+  | { kind: "sandbox-access"; device: CLIDevice }
   | { kind: "codes"; codes: string[] };
 
 export function AccountSecurity() {
@@ -42,6 +43,7 @@ export function AccountSecurity() {
   const [showReauth, setShowReauth] = useState(false);
   const [setup, setSetup] = useState<{ secret: string; qr: string } | null>(null);
   const [cliDevices, setCLIDevices] = useState<CLIDevice[] | null>(null);
+  const [sandboxGrantsEnabled, setSandboxGrantsEnabled] = useState(false);
   const [showOtherBrowsers, setShowOtherBrowsers] = useState(false);
   const otherBrowserList = useId();
   const activeSessionsHeading = useRef<HTMLHeadingElement>(null);
@@ -92,9 +94,10 @@ export function AccountSecurity() {
     let active = true;
     // The browser-only device list doubles as the capability probe: a 404
     // means this deployment does not offer CLI sign-in and the section hides.
-    canterFetch<{ devices?: CLIDevice[] }>("/cli/devices").then(result => {
+    canterFetch<{ devices?: CLIDevice[]; sandboxGrantsEnabled?: boolean }>("/cli/devices").then(result => {
       if (!active) return;
       const now = Date.now();
+      setSandboxGrantsEnabled(result.sandboxGrantsEnabled === true);
       setCLIDevices((result.devices ?? []).filter(device => !device.revokedAt && new Date(device.expiresAt).getTime() > now));
     }).catch(() => { if (active) setCLIDevices(null); });
     return () => { active = false; };
@@ -118,7 +121,8 @@ export function AccountSecurity() {
         await action();
       } catch (cause) {
         if (canReauthenticate && cause instanceof CanterAPIError && cause.status === 428) {
-          pendingChange.current = action;
+          // A device grant always returns to explicit confirmation after reauth.
+          pendingChange.current = dialog?.kind === "sandbox-access" ? null : action;
           setShowReauth(true);
         } else {
           setError(cause instanceof Error ? cause.message : "Could not update account security.");
@@ -146,6 +150,7 @@ export function AccountSecurity() {
     setSetup(null);
     setShowReauth(false);
     pendingChange.current = null;
+    if (next.kind === "sandbox-access") return;
     void run(async () => {
       // Check when the action begins, since an idle page may have stale auth state.
       const current = await reload();
@@ -186,11 +191,22 @@ export function AccountSecurity() {
       setMessage(all ? "Other browsers signed out." : "Session signed out.");
     }, false);
   }
+  async function patchSandboxAccess(device: CLIDevice) {
+    const result = await canterFetch<{ sandboxAccess?: boolean }>(`/cli/devices/${encodeURIComponent(device.id)}/sandbox-access`, {
+      method: "PATCH",
+      body: JSON.stringify({ enabled: !device.sandboxAccess }),
+    });
+    const enabled = result.sandboxAccess;
+    if (enabled !== !device.sandboxAccess) throw new Error("Could not verify sandbox access. Reload to check this device.");
+    setCLIDevices(list => (list ?? []).map(item => item.id === device.id ? { ...item, sandboxAccess: enabled } : item));
+    saved(enabled ? "Free sandbox access allowed for this CLI device." : "Sandbox access removed from this CLI device.");
+  }
   const title = showReauth ? "Confirm your identity"
     : dialog?.kind === "password" ? data?.hasPassword ? "Change password" : "Add a password"
     : dialog?.kind === "add-passkey" ? "Add a passkey"
     : dialog?.kind === "rename" ? "Rename passkey"
     : dialog?.kind === "remove" ? dialog.title
+    : dialog?.kind === "sandbox-access" ? dialog.device.sandboxAccess ? "Remove sandbox access?" : "Allow free sandboxes?"
     : dialog?.kind === "replace-codes" ? "Replace recovery codes?"
     : dialog?.kind === "codes" ? "Save your recovery codes"
     : "Set up multi-factor authentication";
@@ -256,11 +272,14 @@ export function AccountSecurity() {
             const added = new Date(device.createdAt).toLocaleDateString();
             const seen = device.lastUsedAt ? `Last used ${new Date(device.lastUsedAt).toLocaleString()}` : "Never used";
             return <SettingRow key={device.id} title={device.label} description={`${device.prefix ? `${device.prefix}… · ` : ""}Added ${added} · ${seen}`}>
-              <button disabled={busy} className={styles.button} aria-label={`Sign out CLI device ${device.label}, added ${added}`} onClick={() => void run(async () => {
-                await canterFetch(`/cli/devices/${encodeURIComponent(device.id)}`, { method: "DELETE" });
-                setCLIDevices(list => (list ?? []).filter(item => item.id !== device.id));
-                setMessage("CLI device signed out.");
-              })}>Sign out</button>
+              <div className={security.cliDeviceActions}>
+                {sandboxGrantsEnabled || device.sandboxAccess ? <button disabled={busy} className={styles.button} aria-label={`${device.sandboxAccess ? "Remove sandbox access from" : "Allow free sandboxes on"} CLI device ${device.label}, added ${added}`} onClick={() => openDialog({ kind: "sandbox-access", device })}>{device.sandboxAccess ? "Remove sandbox access" : "Allow free sandboxes"}</button> : null}
+                <button disabled={busy} className={styles.button} aria-label={`Sign out CLI device ${device.label}, added ${added}`} onClick={() => void run(async () => {
+                  await canterFetch(`/cli/devices/${encodeURIComponent(device.id)}`, { method: "DELETE" });
+                  setCLIDevices(list => (list ?? []).filter(item => item.id !== device.id));
+                  setMessage("CLI device signed out.");
+                })}>Sign out</button>
+              </div>
             </SettingRow>;
           }) : <p className={security.availability}>No CLI devices are connected to this account.</p>}
         </div>
@@ -328,6 +347,15 @@ export function AccountSecurity() {
               if (dialog.kind === "remove") { await mutate(dialog.route, {}, "DELETE"); saved("Sign-in method removed."); }
               else { const result = await mutate("recovery-codes"); setDialog({ kind: "codes", codes: result.recoveryCodes ?? [] }); setMessage("New recovery codes created. Your old codes no longer work."); }
             })}>{busy ? "Saving…" : dialog.kind === "remove" ? "Remove" : "Replace codes"}</button></div>
+          </> : null}
+          {dialog.kind === "sandbox-access" ? <>
+            <p className={security.deviceIdentity}>{dialog.device.label} · {dialog.device.prefix ? `${dialog.device.prefix}… · ` : ""}Added {new Date(dialog.device.createdAt).toLocaleString()}</p>
+            <p className={security.description}>This device can create free Linux sandboxes in your personal workspace, run commands, read output, sleep, wake and permanently delete the sandboxes it creates. It can’t use paid sizes or existing sandboxes.</p>
+            {dialog.device.sandboxAccess ? <p className={security.description}>Queued commands won’t start. Running jobs and files remain in your workspace. A new approval won’t restore access to these sandboxes.</p> : null}
+            <div className={security.confirmActions}>
+              <button disabled={busy} className={styles.button} data-initial-focus onClick={closeDialog}>Cancel</button>
+              <button disabled={busy} className={styles.primary} onClick={() => void run(() => patchSandboxAccess(dialog.device))}>{busy ? "Saving…" : dialog.device.sandboxAccess ? "Remove access" : "Allow free sandboxes"}</button>
+            </div>
           </> : null}
           {dialog.kind === "codes" ? <>
             <p className={security.description}>Each code can replace an authenticator code once. Save them somewhere private. Canter cannot show these codes again.</p>

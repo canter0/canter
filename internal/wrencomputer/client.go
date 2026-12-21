@@ -117,7 +117,8 @@ type JobRequest struct {
 	Env            map[string]string `json:"env,omitempty"`
 	// Sandbox selects the sandbox job protocol (32MiB logs, 86400s max). It is
 	// set only by the control plane, never accepted from untrusted input.
-	Sandbox bool `json:"sandbox,omitempty"`
+	Sandbox             bool `json:"sandbox,omitempty"`
+	PreferInitialOutput bool `json:"preferInitialOutput,omitempty"`
 }
 type JobLogChunk struct {
 	JobID        string `json:"jobId"`
@@ -159,14 +160,16 @@ type ResourceMetrics struct {
 	} `json:"disk"`
 }
 type Job struct {
-	ID              string `json:"id"`
-	Status          string `json:"status"`
-	ExitCode        *int   `json:"exitCode,omitempty"`
-	Output          string `json:"output"`
-	OutputTruncated bool   `json:"outputTruncated"`
-	CreatedAt       string `json:"createdAt"`
-	UpdatedAt       string `json:"updatedAt"`
-	Error           string `json:"error,omitempty"`
+	ID string `json:"id"`
+	// An optional result must never invalidate an otherwise usable launch receipt.
+	InitialOutput   json.RawMessage `json:"initialOutput,omitempty"`
+	Status          string          `json:"status"`
+	ExitCode        *int            `json:"exitCode,omitempty"`
+	Output          string          `json:"output"`
+	OutputTruncated bool            `json:"outputTruncated"`
+	CreatedAt       string          `json:"createdAt"`
+	UpdatedAt       string          `json:"updatedAt"`
+	Error           string          `json:"error,omitempty"`
 }
 type FileChunk struct {
 	Path       string `json:"path"`

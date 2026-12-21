@@ -143,15 +143,20 @@ func billingTestGateway(t *testing.T) (*BillingGateway, *billingFixture) {
 				data = append(data, map[string]any{"id": "sub_test", "customer": "cus_test", "status": status, "latest_invoice": map[string]string{"status": invoiceStatus}, "items": map[string]any{"data": []any{map[string]any{"quantity": 1, "price": map[string]string{"id": "price_pro"}, "current_period_start": f.periodStart, "current_period_end": f.periodEnd}, map[string]any{"price": map[string]string{"id": "price_overage"}, "current_period_start": f.periodStart, "current_period_end": f.periodEnd}}}})
 			}
 			respond(map[string]any{"data": data})
-		case r.URL.Path == "/v1/subscriptions/sub_test":
+		case r.URL.Path == "/v1/subscriptions/sub_test" || r.URL.Path == "/v1/subscriptions/sub_changed" || r.URL.Path == "/v1/subscriptions/sub_ci":
 			invoiceStatus := "open"
 			if f.paid {
 				invoiceStatus = "paid"
 			}
-			respond(map[string]any{"id": "sub_test", "customer": "cus_test", "status": "active", "collection_method": "charge_automatically",
+			subscriptionID := strings.TrimPrefix(r.URL.Path, "/v1/subscriptions/")
+			customer := "cus_test"
+			if subscriptionID == "sub_ci" {
+				customer = "cus_ci"
+			}
+			respond(map[string]any{"id": subscriptionID, "customer": customer, "status": "active", "collection_method": "charge_automatically",
 				"latest_invoice":         map[string]string{"status": invoiceStatus},
 				"items":                  map[string]any{"data": []any{map[string]any{"quantity": 1, "price": map[string]string{"id": "price_pro"}}, map[string]any{"price": map[string]string{"id": "price_overage"}}}},
-				"default_payment_method": map[string]any{"id": "pm_test", "customer": "cus_test", "type": "card", "card": map[string]any{"brand": "visa", "last4": "4242", "exp_year": 2099, "exp_month": 12}}})
+				"default_payment_method": map[string]any{"id": "pm_test", "customer": customer, "type": "card", "card": map[string]any{"brand": "visa", "last4": "4242", "exp_year": 2099, "exp_month": 12}}})
 		case r.URL.Path == "/v1/checkout/sessions" && r.Method == http.MethodGet:
 			data := []stripeCheckoutSession{}
 			session := f.checkoutSession

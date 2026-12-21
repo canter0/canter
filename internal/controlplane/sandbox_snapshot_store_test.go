@@ -905,12 +905,19 @@ func TestSandboxSnapshotSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Select A — previous B retained, A becomes current, generation+1.
+	if _, err := f.s.pool.Exec(ctx, `UPDATE sandboxes SET cli_grant_id='csg_fixture' WHERE id=$1`, v.ID); err != nil {
+		t.Fatal(err)
+	}
 	out, err := f.h.SelectSandboxSnapshot(ctx, v.WorkspaceID, f.account.ID, v.ID, sdk.ActorRef{Kind: "human", ID: f.account.ID}, SandboxSnapshotSelection{SnapshotID: snapA.ID, ExpectedGeneration: v.Generation})
 	if err != nil {
 		t.Fatalf("select: %v", err)
 	}
 	if out.CurrentSnapshotID != snapA.ID || out.Generation != v.Generation+1 || out.Phase != "asleep" {
 		t.Fatalf("select result snap=%s gen=%d phase=%s", out.CurrentSnapshotID, out.Generation, out.Phase)
+	}
+	var unbound bool
+	if err := f.s.pool.QueryRow(ctx, `SELECT cli_grant_id IS NULL FROM sandboxes WHERE id=$1`, v.ID).Scan(&unbound); err != nil || !unbound {
+		t.Fatalf("owner-selected snapshot retained device authority: %v", err)
 	}
 	var retainedB bool
 	if err := f.s.pool.QueryRow(ctx, `SELECT retained FROM sandbox_snapshots WHERE id=$1`, snapB.ID).Scan(&retainedB); err != nil || !retainedB {

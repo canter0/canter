@@ -145,12 +145,36 @@ func (s *Store) claimCIManagedRunner(ctx context.Context, profile ciManagedRunne
 	if _, err = profile.machineFor(spec); err != nil {
 		return empty, err
 	}
-	var paid bool
-	if err = tx.QueryRow(ctx, `SELECT COALESCE((SELECT paid_overrun_enabled FROM ci_settings WHERE workspace_id=$1),false)`, workspace).Scan(&paid); err != nil {
-		return empty, err
+	var customer, subscription string
+	if s.ciPaidAvailable(workspace) {
+		err = tx.QueryRow(ctx, `SELECT c.paid_customer_id,c.paid_subscription_id
+			FROM ci_settings c
+			JOIN workspace_billing b
+				ON b.workspace_id=c.workspace_id
+				AND b.customer_id=c.paid_customer_id
+				AND b.subscription_id=c.paid_subscription_id
+			JOIN ci_github_installations i
+				ON i.workspace_id=c.workspace_id
+				AND i.id=$2
+			WHERE c.workspace_id=$1
+			  AND c.paid_overrun_enabled
+			  AND c.paid_customer_id<>''
+			  AND c.paid_subscription_id<>''
+			  AND b.status='active'
+			  AND b.period_start<=$3
+			  AND b.period_end>$3
+			  AND i.account_type='User'`, workspace, installation, now).Scan(&customer, &subscription)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return empty, err
+		}
 	}
-	_, err = tx.Exec(ctx, `INSERT INTO ci_runners(id,workspace_id,installation_id,size_id,trigger_job_id,phase,document,rate_version,rate_micros_per_minute,paid_overrun_enabled,created_at,updated_at) VALUES($1,$2,$3,$4,$5,'queued','{}'::jsonb,$6,$7,$8,$9,$9)`,
-		runner, workspace, installation, size.ID, job, rateVersion, size.MicrosPerMinute, paid, now)
+	paid := customer != "" && subscription != ""
+	_, err = tx.Exec(ctx, `INSERT INTO ci_runners(
+		id,workspace_id,installation_id,size_id,trigger_job_id,phase,document,
+		rate_version,rate_micros_per_minute,paid_overrun_enabled,
+		billing_customer_id,billing_subscription_id,created_at,updated_at
+	) VALUES($1,$2,$3,$4,$5,'queued','{}'::jsonb,$6,$7,$8,$10,$11,$9,$9)`,
+		runner, workspace, installation, size.ID, job, rateVersion, size.MicrosPerMinute, paid, now, customer, subscription)
 	if err != nil {
 		return empty, err
 	}

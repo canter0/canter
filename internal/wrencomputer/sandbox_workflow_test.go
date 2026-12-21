@@ -38,6 +38,65 @@ func sandboxHelperUser(t *testing.T, userFiles bool) (*Client, string) {
 	return client, workspace
 }
 
+func TestGuestSandboxInitialOutput(t *testing.T) {
+	client, workspace := sandboxHelper(t)
+	ctx := context.Background()
+	start := func(r JobRequest) Job {
+		t.Helper()
+		j, err := client.StartJob(ctx, r)
+		if err != nil || j.ID != r.ID {
+			t.Fatalf("start: %+v %v", j, err)
+		}
+		return j
+	}
+	req := JobRequest{ID: "job_short_001", Sandbox: true, PreferInitialOutput: true,
+		Command: `printf x >> count; printf 'ok'; printf 'err' >&2; exit 7`}
+	job := start(req)
+	if job.Status == "starting" || job.Status == "running" {
+		// Under load the worker may miss the optional wait window. Inspect
+		// the same durable ID again rather than depending on scheduler speed.
+		waitJob(t, client, req.ID)
+		job = start(req)
+	}
+	var pair []JobLogChunk
+	if job.Status != "failed" || job.ExitCode == nil || *job.ExitCode != 7 ||
+		json.Unmarshal(job.InitialOutput, &pair) != nil || len(pair) != 2 {
+		t.Fatalf("missing result: %+v", job)
+	}
+	for i, stream := range []string{"stdout", "stderr"} {
+		c := pair[i]
+		log, err := client.JobLogs(ctx, req.ID, stream, 0, 4096)
+		if err != nil || c.JobID != req.ID || c.Status != "failed" || c.ExitCode == nil || *c.ExitCode != 7 ||
+			!c.EOF || c.LogTruncated || c.Stream != stream || c.Offset != 0 || c.NextOffset != int64(len(c.Data)) ||
+			string(c.Data) != []string{"ok", "err"}[i] || !bytes.Equal(log.Data, c.Data) {
+			t.Fatalf("%s: %+v durable=%+v err=%v", stream, c, log, err)
+		}
+	}
+	req.PreferInitialOutput = false
+	if len(start(req).InitialOutput) != 0 {
+		t.Fatal("unsolicited inline output")
+	}
+	if count, err := os.ReadFile(filepath.Join(workspace, "count")); err != nil || string(count) != "x" {
+		t.Fatalf("expected one launch: %q %v", count, err)
+	}
+	req = JobRequest{ID: "job_slow_001", Command: "sleep 10", Sandbox: true, PreferInitialOutput: true, TimeoutSeconds: 15}
+	if j := start(req); len(j.InitialOutput) != 0 || (j.Status != "starting" && j.Status != "running") {
+		t.Fatalf("did not return the running handle: %+v", j)
+	}
+	if _, err := client.StopJob(ctx, req.ID); err != nil {
+		t.Fatal(err)
+	}
+	req.ID, req.Command = "job_big_001", `printf '%016385d' 0 >&2`
+	start(req)
+	waitJob(t, client, req.ID)
+	if len(start(req).InitialOutput) != 0 {
+		t.Fatal("partial result exposed for oversized stderr")
+	}
+	if log, err := client.JobLogs(ctx, req.ID, "stderr", 0, 65536); err != nil || !log.EOF || len(log.Data) != 16385 {
+		t.Fatalf("durable stderr: %d bytes, %v", len(log.Data), err)
+	}
+}
+
 func TestGuestSandboxJobEnvCwd(t *testing.T) {
 	client, workspace := sandboxHelper(t)
 	ctx := context.Background()

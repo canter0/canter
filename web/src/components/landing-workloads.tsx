@@ -33,7 +33,7 @@ const workloads = [
     id: "workload-ci",
     label: "CI",
     title: "Build with GitHub Actions.",
-    description: "Get 60 minutes free per job on Canter runners.",
+    description: "Get the first hour of every job included on Canter runners.",
     preview: (
       <div className={styles.ci} role="group" aria-label="Example GitHub Actions run">
         <BuildPipeline />

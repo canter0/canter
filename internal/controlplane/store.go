@@ -37,6 +37,7 @@ type Store struct {
 	wrensDisabled          atomic.Bool
 	ciRateV2Enabled        atomic.Bool
 	ciLogReaderEnabled     atomic.Bool
+	ciPaidWorkspace        string
 	sandboxTariffEnabled   atomic.Bool
 	featureCanaryWorkspace string
 	billing                *BillingGateway
@@ -197,6 +198,9 @@ var migrationPlan = [...]schemaMigration{
 	{"106_sandbox_boot_retry", "apply 106_sandbox_boot_retry", claimFirst},
 	{"107_sandbox_unlimited_hours", "apply 107_sandbox_unlimited_hours", claimFirst},
 	{"108_sandbox_command_queue", "apply 108_sandbox_command_queue", claimFirst},
+	{"109_ci_paid_consent", "apply 109_ci_paid_consent", claimFirst},
+	{"110_sandbox_execution", "apply 110_sandbox_execution", claimFirst},
+	{"111_sandbox_job_workflow", "apply 111_sandbox_job_workflow", claimFirst},
 }
 
 func (s *Store) Migrate(ctx context.Context) error {

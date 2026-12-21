@@ -1,10 +1,12 @@
+import rates from "./ci-rates.json" with { type: "json" };
+
 export const monthHours = 720;
 // Mirrors the two sandbox tariffs and the VPS rate in pricing/resource.go.
 const vpsUnitMonth = 3;
 const sandboxUnitMonth = 2.5;
 
 type Size = { id: string; cpu: number; ram: number };
-type RunnerSize = Size & { perMinute: number };
+type RunnerSize = Size & { perMinute: number; microsPerMinute: number };
 type ProviderRate = { name: string; source: string; hourly: number; cap?: number };
 
 export type Estimate = { low: number; high: number };
@@ -17,11 +19,19 @@ function size(cpu: number, ram: number): Size {
 export const entrySandboxSize = size(1, 2);
 export const sandboxSizes = [size(2, 4), size(2, 8), size(4, 16)];
 export const vpsSizes = [size(1, 1), size(2, 2), size(2, 4), size(4, 8)];
-// Default runner rates in pricing/ci.go (v1 unless v2 is enabled).
-export const runnerSizes: RunnerSize[] = [
-  { ...size(2, 8), perMinute: 0.002 },
-  { ...size(4, 16), perMinute: 0.004 },
-];
+export const runnerSizes: RunnerSize[] = rates.sizes.map(runner => ({
+  ...size(runner.vcpus, runner.memoryMiB / 1024),
+  microsPerMinute: runner.microsPerMinute,
+  perMinute: runner.microsPerMinute / 1_000_000,
+}));
+export const ciIncludedMinutes = rates.freeSecondsPerRun / 60;
+export const ciMaxMinutes = rates.maxExecutionSeconds / 60;
+export const ciMaxJobs = 1_000_000;
+export const ciDefaults = { jobMinutes: 80, jobs: 1000 } as const;
+const formatCIUSD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 3 });
+export const ciMoney = (value: number) => formatCIUSD.format(value);
+export const ciRate = (runner: RunnerSize) => `${ciMoney(runner.perMinute)}/min`;
+export const ciAvailability = "Paid execution is limited access. Check CI settings before scheduling longer jobs.";
 
 function fixed(amount: number): Estimate {
   return { low: amount, high: amount };
@@ -57,14 +67,39 @@ export function vpsRuntimeCost(shape: Size, hours: number) {
 }
 
 export function ciRuntimeCost(shape: RunnerSize, paidMinutes: number) {
-  return fixed(shape.perMinute * paidMinutes);
+  return fixed((shape.microsPerMinute * paidMinutes) / 1_000_000);
 }
 
-export const ciPilotMinutes = 60;
-export function ciPilotEstimate(sizeId: string, minutes: number) {
-  const size = runnerSizes.find(option => option.id === sizeId);
-  if (!size || !Number.isSafeInteger(minutes) || minutes < 1 || minutes > ciPilotMinutes) return null;
-  return { total: fixed(0), description: `a ${minutes}-minute GitHub Actions job on a ${size.cpu} vCPU, ${size.ram} GiB Canter runner in the free pilot` };
+export function ciEstimate(sizeId: string, jobMinutes: number, jobs: number) {
+  const runner = runnerSizes.find(option => option.id === sizeId);
+  if (!runner || !Number.isSafeInteger(jobMinutes) || jobMinutes < 1 || jobMinutes > ciMaxMinutes ||
+    !Number.isSafeInteger(jobs) || jobs < 0 || jobs > ciMaxJobs) return null;
+  const included = Math.min(jobMinutes, ciIncludedMinutes);
+  const perJobMicros = (jobMinutes - included) * runner.microsPerMinute;
+  const perJob = perJobMicros / 1_000_000;
+  const executionMinutes = jobMinutes * jobs;
+  const includedMinutes = included * jobs;
+  const billableMinutes = executionMinutes - includedMinutes;
+  const total = fixed((perJobMicros * jobs) / 1_000_000);
+  return {
+    runner, jobs, jobMinutes, perJob, executionMinutes, includedMinutes, billableMinutes, total,
+    description: `${jobs} GitHub Actions jobs per month, each running ${jobMinutes} minutes on a ${runner.cpu} vCPU, ${runner.ram} GiB Canter runner (${executionMinutes} execution minutes, ${includedMinutes} included, ${billableMinutes} billable at ${ciRate(runner)}, ${ciMoney(total.low)}/month before tax and credits; check paid execution availability and capacity)`,
+  };
+}
+
+function exactDigits(values: string[]) {
+  return values.length === 1 && /^\d+$/.test(values[0]) ? Number(values[0]) : null;
+}
+
+export function ciEstimateFromParams(params: URLSearchParams) {
+  if (params.has("amount")) return null;
+  if (!params.has("jobMinutes")) return null;
+  const jobMinutes = exactDigits(params.getAll("jobMinutes"));
+  const jobs = params.has("jobs") ? exactDigits(params.getAll("jobs")) : 1;
+  const sizeValues = params.getAll("size");
+  const sizeId = sizeValues.length ? sizeValues.length === 1 ? sizeValues[0] : "" : runnerSizes[0].id;
+  if (jobMinutes == null || jobs == null || !sizeId) return null;
+  return ciEstimate(sizeId, jobMinutes, jobs);
 }
 
 export function sandboxComparison(shape: Size, sessions: number, hoursPerSession: number, cpuBusy: number, peak: number) {
@@ -145,9 +180,9 @@ const runnerRates = [
   { name: "Namespace", source: "https://namespace.so/pricing", small: 0.006, large: 0.012 },
 ];
 
-export function ciComparison(shape: RunnerSize, paidMinutes: number) {
+export function ciComparison(shape: RunnerSize, paidMinutes: number, otherMinutes = paidMinutes) {
   const total = ciRuntimeCost(shape, paidMinutes);
   const rate = shape.cpu === 2 ? "small" : "large";
-  const rows = runnerRates.map(provider => quote(provider.name, provider.source, paidMinutes * provider[rate]));
+  const rows = runnerRates.map(provider => quote(provider.name, provider.source, otherMinutes * provider[rate]));
   return { total, rows: [{ name: "Canter", ...total }, ...byCost(rows)] };
 }

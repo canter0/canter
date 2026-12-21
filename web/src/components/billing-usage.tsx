@@ -104,8 +104,8 @@ function Resources({ usage }: { usage: BillingUsage }) {
           const { resource, cents } = item;
           const share = usage.recordedCents ? cents / usage.recordedCents : 0;
           const delta = item.recentCents - item.previousCents;
-          const Icon = resource === "ci" ? Workflow : resource.startsWith("compute/") ? Server : resource.startsWith("storage/") ? Database : Box;
-          const label = resource === "ci" ? "CI" : resource === "sandbox-storage/rounding" ? "Sandbox storage" : resource;
+          const Icon = resource === "ci" ? Workflow : resource === "compute-rounding" || resource.startsWith("compute/") ? Server : resource.startsWith("storage/") ? Database : Box;
+          const label = resource === "ci" ? "CI" : resource === "compute-rounding" ? "Combined compute fractions" : resource === "sandbox-storage/rounding" ? "Sandbox storage" : resource;
           return <tr key={resource}>
             <th scope="row"><span className={styles.resourceName} title={resource}><Icon size={16} aria-hidden="true" />{label}</span></th>
             <td className={styles.share}><div><i aria-hidden="true"><span style={{ width: `${share * 100}%` }} /></i>{Math.round(share * 100)}%</div></td>

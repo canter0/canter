@@ -3,7 +3,7 @@ import { Ban, BookMarked, Check, ChevronRight, CircleDashed, LockKeyhole, Circle
 import { CanterSelect } from "@/components/canter-select";
 import { MotionNav } from "@/components/motion-nav";
 import { relativeTime } from "@/lib/canter-api";
-import { ciStateText, filterCIFJobs, formatDurationSeconds, type CIJob } from "@/lib/ci";
+import { ciStateText, filterCIFJobs, formatDurationSeconds, formatMoneyMicros, type CIJob } from "@/lib/ci";
 import styles from "@/components/workspace.module.css";
 import ci from "./ci.module.css";
 
@@ -79,8 +79,8 @@ export function CiNavigation({ view = "jobs", jobs = [], repository = "", onNavi
   </MotionNav>;
 }
 
-export function CiJobList({ jobs, query, onSearch, repository, status, onFilter, hrefForJob }: {
-  jobs: CIJob[]; query: string; onSearch: (query: string) => void; repository: string; status: string;
+export function CiJobList({ jobs, currency, query, onSearch, repository, status, onFilter, hrefForJob }: {
+  jobs: CIJob[]; currency: string; query: string; onSearch: (query: string) => void; repository: string; status: string;
   onFilter: (fields: { repository?: string; status?: string }) => void;
   hrefForJob: (id: string) => string;
 }) {
@@ -114,6 +114,8 @@ export function CiJobList({ jobs, query, onSearch, repository, status, onFilter,
             <span className={ci.jobTitle}>
               <strong className={ci.truncate} title={job.name}>{job.name || job.workflowName || "Untitled job"}</strong>
               {job.name && job.workflowName && job.workflowName !== job.name && <span className={ci.truncate} title={job.workflowName}>{job.workflowName}</span>}
+              {job.billingPending ? <span>Usage pending settlement</span> : job.billableSeconds > 0 ?
+                <span>{formatDurationSeconds(job.billableSeconds)} billable · {formatMoneyMicros(job.costMicros, currency)}</span> : null}
             </span>
             <span className={`${ci.repository} ${ci.truncate}`} title={job.repository}>{job.repository}</span>
             <span className={ci.branch} title={`${job.ref} · ${job.headSha}`}>

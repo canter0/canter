@@ -96,11 +96,11 @@ export const publicProducts = {
     icon: "pipeline",
     hero: {
       title: "Run GitHub Actions on Canter.",
-      description: "Each job gets 60 minutes free on a Canter Linux runner. Try one job in a personal GitHub repository.",
+      description: "The first hour of each job is included on a Canter Linux runner. Try one job in a personal GitHub repository.",
     },
     sections: [
       { title: "Keep your existing checks.", description: "Try a manual workflow first. Check the tools your job needs before switching its runs-on label." },
-      { title: "Connect a personal repository.", description: "When the pool is ready, copy the starter workflow from Runners. Jobs stop at 60 minutes. There is no paid overrun in the pilot." },
+      { title: "Connect a personal repository.", description: "When the pool is ready, copy the starter workflow from Runners. Longer jobs need paid execution in CI settings; access is limited." },
     ],
     prompt: "Help me try one free GitHub Actions job in a personal test repository. Check runner availability and show the manual starter workflow before making any changes.",
   },

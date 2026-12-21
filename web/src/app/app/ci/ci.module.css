@@ -282,7 +282,7 @@
   .filters .search { grid-column: 1 / -1; width: 100%; }
   .filters > span { max-width: none; }
   .filters > span > button[aria-haspopup="menu"], .filters .search { min-height: 38px; }
-  .columns, .jobTitle > span { display: none; }
+  .columns, .jobTitle > span.truncate { display: none; }
   .jobList { border-top: 1px solid var(--rule); }
   .jobRow { grid-template-columns: 17px minmax(0, 1fr) auto; gap: 3px 10px; padding: 14px 0; }
   .jobRow > .statusIcon, .jobTitle { grid-row: 1; }

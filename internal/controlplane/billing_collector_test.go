@@ -321,6 +321,91 @@ func TestResourceMeteringFractionalIdempotencyAndLifecycle(t *testing.T) {
 	}
 }
 
+func TestComputeFractionsAcrossLifetimes(t *testing.T) {
+	s := integrationStore(t)
+	ctx := context.Background()
+	_, w, _ := workspaceSession(t, s, "fractional-meter@example.com")
+	start := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	if _, err := s.pool.Exec(ctx, `INSERT INTO workspace_billing(workspace_id,customer_id,subscription_id,status,period_start,period_end)
+		VALUES($1,'cus_meter','sub_meter','active',$2,$3)`, w.ID, start, start.AddDate(0, 1, 0)); err != nil {
+		t.Fatal(err)
+	}
+	at := func(seconds int) time.Time { return start.Add(time.Duration(seconds) * time.Second) }
+	record := func(seconds int, resources ...sdk.BillingResource) {
+		t.Helper()
+		if err := s.recordResourceSnapshot(ctx, w.ID, resources, at(seconds)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	assertTotals := func(wantCents, wantRemainder int64) {
+		t.Helper()
+		var cents, remainder int64
+		err := s.pool.QueryRow(ctx, `SELECT
+			(SELECT COALESCE(sum(amount_cents),0) FROM billing_usage_events WHERE workspace_id=$1),
+			(SELECT COALESCE(sum(remainder),0) FROM billing_resource_samples WHERE workspace_id=$1
+				AND (starts_with(resource_id,'compute/') OR resource_id=$2))`, w.ID, computeCarryID).Scan(&cents, &remainder)
+		if err != nil || cents != wantCents || remainder != wantRemainder {
+			t.Fatalf("cents/remainder = %d/%d, want %d/%d: %v", cents, remainder, wantCents, wantRemainder, err)
+		}
+	}
+	a := sdk.BillingResource{ID: "compute/a", Kind: "compute", Units: 24}
+	b := sdk.BillingResource{ID: "compute/b", Kind: "sandbox_compute", Units: 24}
+	record(0, a)
+	record(180, a) // 24 * 180 * 300 = half a cent.
+	record(181)
+	record(180, a) // A late sample cannot resurrect a.
+	assertTotals(0, 1296000)
+	record(182, b)
+	record(483, b) // 301 seconds: do not backfill the gap.
+	assertTotals(0, 1296000)
+	record(699, b) // 24 * 216 * 250 = half a cent at the sandbox rate.
+	record(699)    // A duplicate timestamp may not prune the live baseline.
+	assertTotals(1, 0)
+	record(915, b)
+	record(916)
+	assertTotals(1, 1296000)
+	var carryOnly, attributed bool
+	if err := s.pool.QueryRow(ctx, `SELECT
+		(SELECT count(*)=1 AND bool_and(resource_id=$2 AND units=0) FROM billing_resource_samples WHERE workspace_id=$1),
+		(SELECT count(*)=1 AND bool_and(resource=$2 AND rate_version=$3 AND subscription_id='sub_meter')
+			FROM billing_usage_events WHERE workspace_id=$1)`, w.ID, computeCarryID, computeCarryVersion).Scan(&carryOnly, &attributed); err != nil || !carryOnly || !attributed {
+		t.Fatalf("carry only=%t attributed=%t err=%v", carryOnly, attributed, err)
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE workspace_billing SET subscription_id='sub_next' WHERE workspace_id=$1`, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	record(917)
+	assertTotals(1, 0)
+	record(918, a)
+	record(1098, a)
+	record(1099)
+	assertTotals(1, 1296000)
+	if _, err := s.pool.Exec(ctx, `UPDATE workspace_billing SET period_start=$2 WHERE workspace_id=$1`, w.ID, at(1100)); err != nil {
+		t.Fatal(err)
+	}
+	record(1100)
+	assertTotals(1, 0)
+	c := sdk.BillingResource{ID: "compute/c", Kind: "compute", Units: 24}
+	record(1101, a, c)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := s.recordResourceSnapshot(ctx, w.ID, []sdk.BillingResource{a, c}, at(1281)); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	assertTotals(2, 0)
+	storage := sdk.BillingResource{ID: "storage/isolated/", Kind: "storage", Units: 1000000000000}
+	record(1282, storage)
+	record(1283, storage)
+	record(1284)
+	assertTotals(2, 0)
+}
+
 func TestResourceStorageRateAndOutbox(t *testing.T) {
 	s := integrationStore(t)
 	ctx := context.Background()

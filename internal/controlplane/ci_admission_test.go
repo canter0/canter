@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/canter0/canter/pricing"
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
@@ -44,11 +45,37 @@ func ciAdmissionJobProof(req ciAdmissionRequest, jobID int64, startedAt time.Tim
 	}
 }
 
+func ciBindPaidAdmissionFixture(t *testing.T, s *Store, workspace, runner string) {
+	t.Helper()
+	gateway, _ := billingTestGateway(t)
+	s.ConfigureBilling(gateway)
+	s.SetCIRateV2Enabled(true)
+	s.SetCIPaidWorkspace(workspace)
+	size, ok := pricing.FindCIContract(pricing.CIRateVersion, "linux-x64-2")
+	if !ok {
+		t.Fatal("missing v2 linux-x64-2 rate")
+	}
+	ctx := context.Background()
+	for _, statement := range []struct {
+		sql  string
+		args []any
+	}{
+		{`UPDATE ci_github_installations SET account_type='User' WHERE workspace_id=$1`, []any{workspace}},
+		{`UPDATE ci_settings SET paid_customer_id='cus_ci',paid_subscription_id='sub_ci' WHERE workspace_id=$1`, []any{workspace}},
+		{`UPDATE ci_runners SET billing_customer_id='cus_ci',billing_subscription_id='sub_ci',rate_version=$3,rate_micros_per_minute=$4 WHERE workspace_id=$1 AND id=$2`, []any{workspace, runner, pricing.CIRateVersion, size.MicrosPerMinute}},
+	} {
+		if _, err := s.pool.Exec(ctx, statement.sql, statement.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 // ciAdmissionJobFixture returns a registered runner whose store clock sits
 // just after the source-proof start so budget deadlines stay in the future.
 func ciAdmissionJobFixture(t *testing.T) (*Store, string, string, time.Time, ciAdmissionRequest, ciRunnerJobProof) {
 	t.Helper()
 	s, workspace, runner, start, _ := ciAdmissionRegistered(t)
+	ciBindPaidAdmissionFixture(t, s, workspace, runner)
 	s.now = func() time.Time { return start.Add(10 * time.Second) }
 	req := ciAdmissionJobRequest()
 	proof := ciAdmissionJobProof(req, 1001, start.Add(5*time.Second))
@@ -537,6 +564,7 @@ func ciAdmissionSourceJobJSON(id int64, startedAt time.Time, mutate func(map[str
 func ciAdmissionSourceSetup(t *testing.T, jobJSON string) (*ciSourceFixture, *Store, string, string, time.Time, ciAdmissionRequest) {
 	t.Helper()
 	s, workspace, runner, start, _ := ciAdmissionRegistered(t)
+	ciBindPaidAdmissionFixture(t, s, workspace, runner)
 	s.now = func() time.Time { return start.Add(10 * time.Second) }
 	req := ciAdmissionJobRequest()
 	page := `{"total_count":1,"jobs":[` + jobJSON + `]}`

@@ -99,6 +99,7 @@ type SandboxCreateInput struct {
 	TemplateVersion    int                 `json:"templateVersion,omitempty"`
 	Desktop            bool                `json:"desktop,omitempty"`
 	Environment        *SandboxEnvironment `json:"environment,omitempty"`
+	cliGrantID         string
 }
 
 var sandboxLabelKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.:/-]{0,62}$`)
@@ -242,15 +243,16 @@ type Sandbox struct {
 	Setup              SandboxSetup                 `json:"setup"`
 	observedPhase      string
 	bootRetryPending   bool
+	workflowGeneration int
 }
 
-const sandboxColumns = `id,workspace_id,name,size,tier,phase,plan,generation,ssh_public_key,ssh_key_version,ssh_key_ciphertext,COALESCE(host(address),''),COALESCE(host_fingerprint,''),monthly_cents,COALESCE(failure,''),delete_requested,sleep_requested,created_by_kind,COALESCE(created_by_id,''),COALESCE(created_by_name,''),last_used_at,awake_since,COALESCE(notice,''),sleep_forced_at,checkpoint_object_ref,checkpoint_key_version,checkpoint_nonce,checkpoint_manifest,created_at,updated_at,next_attempt_at,COALESCE(labels::text,'{}'),idle_timeout_seconds,COALESCE(current_snapshot_id,''),COALESCE(pending_snapshot_id,''),desktop,COALESCE(environment::text,'{}'),COALESCE(setup::text,'{}'),boot_retry_pending`
+const sandboxColumns = `id,workspace_id,name,size,tier,phase,plan,generation,ssh_public_key,ssh_key_version,ssh_key_ciphertext,COALESCE(host(address),''),COALESCE(host_fingerprint,''),monthly_cents,COALESCE(failure,''),delete_requested,sleep_requested,created_by_kind,COALESCE(created_by_id,''),COALESCE(created_by_name,''),last_used_at,awake_since,COALESCE(notice,''),sleep_forced_at,checkpoint_object_ref,checkpoint_key_version,checkpoint_nonce,checkpoint_manifest,created_at,updated_at,next_attempt_at,COALESCE(labels::text,'{}'),idle_timeout_seconds,COALESCE(current_snapshot_id,''),COALESCE(pending_snapshot_id,''),desktop,COALESCE(environment::text,'{}'),COALESCE(setup::text,'{}'),boot_retry_pending,COALESCE(workflow_generation,0)`
 
 func (s *Store) scanSandbox(row pgx.Row) (Sandbox, error) {
 	var v Sandbox
 	var plan, object, labels, environmentJSON, setupJSON []byte
 	var next *time.Time
-	err := row.Scan(&v.ID, &v.WorkspaceID, &v.Name, &v.Size, &v.Tier, &v.Phase, &plan, &v.Generation, &v.SSHPublicKey, &v.KeyVersion, &v.KeyCiphertext, &v.Address, &v.HostFingerprint, &v.MonthlyCents, &v.Failure, &v.DeleteRequested, &v.SleepRequested, &v.CreatedByKind, &v.CreatedByID, &v.CreatedByName, &v.LastUsedAt, &v.AwakeSince, &v.Notice, &v.SleepForcedAt, &object, &v.CheckpointKey, &v.CheckpointNonce, &v.CheckpointManifest, &v.CreatedAt, &v.UpdatedAt, &next, &labels, &v.IdleTimeoutSeconds, &v.CurrentSnapshotID, &v.PendingSnapshotID, &v.Desktop, &environmentJSON, &setupJSON, &v.bootRetryPending)
+	err := row.Scan(&v.ID, &v.WorkspaceID, &v.Name, &v.Size, &v.Tier, &v.Phase, &plan, &v.Generation, &v.SSHPublicKey, &v.KeyVersion, &v.KeyCiphertext, &v.Address, &v.HostFingerprint, &v.MonthlyCents, &v.Failure, &v.DeleteRequested, &v.SleepRequested, &v.CreatedByKind, &v.CreatedByID, &v.CreatedByName, &v.LastUsedAt, &v.AwakeSince, &v.Notice, &v.SleepForcedAt, &object, &v.CheckpointKey, &v.CheckpointNonce, &v.CheckpointManifest, &v.CreatedAt, &v.UpdatedAt, &next, &labels, &v.IdleTimeoutSeconds, &v.CurrentSnapshotID, &v.PendingSnapshotID, &v.Desktop, &environmentJSON, &setupJSON, &v.bootRetryPending, &v.workflowGeneration)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return v, ErrNotFound
 	}
@@ -441,6 +443,11 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 			}
 		}
 	}
+	if input.cliGrantID != "" {
+		if input.Size != "free-1x1" || input.IdempotencyKey == "" || input.SnapshotID != "" || input.TemplateID != "" || input.TemplateVersion != 0 || input.Desktop || input.IdleTimeoutSeconds != nil || input.Environment != nil {
+			return Sandbox{}, ErrForbidden
+		}
+	}
 	engine, ok := h.service.Engine.(VPSEngine)
 	if !ok {
 		return Sandbox{}, fmt.Errorf("Sandboxes aren't available on this server yet.")
@@ -464,6 +471,11 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 	}
 	if account != "" {
 		if err = requireWorkspaceWriter(ctx, tx, workspace, account, true); err != nil {
+			return Sandbox{}, err
+		}
+	}
+	if input.cliGrantID != "" {
+		if _, err = h.service.Store.cliSandboxGrant(ctx, tx, account, "", workspace, "", input.cliGrantID); err != nil {
 			return Sandbox{}, err
 		}
 	}
@@ -503,6 +515,15 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 			existing, serr := h.service.Store.sandbox(ctx, tx, workspace, priorSandbox)
 			if serr != nil {
 				return Sandbox{}, serr
+			}
+			if input.cliGrantID != "" {
+				var bound bool
+				if serr = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sandboxes WHERE workspace_id=$1 AND id=$2 AND cli_grant_id=$3)`, workspace, priorSandbox, input.cliGrantID).Scan(&bound); serr != nil {
+					return Sandbox{}, serr
+				}
+				if !bound {
+					return Sandbox{}, ErrForbidden
+				}
 			}
 			tx.Rollback(ctx)
 			return existing, nil
@@ -656,6 +677,11 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 	if _, err = tx.Exec(ctx, `INSERT INTO sandboxes(id,workspace_id,name,size,tier,phase,plan,ssh_public_key,ssh_key_version,ssh_key_ciphertext,monthly_cents,created_by_kind,created_by_id,created_by_name,awake_since,created_at,updated_at,next_attempt_at,labels,idle_timeout_seconds,current_snapshot_id,desktop,environment,setup) VALUES($1,$2,$3,$4,$5,$17,$6,$7,$8,$9,$10,$11,$12,$13,CASE WHEN $5='paid' THEN $14::timestamptz END,$14,$14,$14,$15,$16,NULLIF($18,''),$19,$20,$21)`, id, workspace, name, input.Size, tier, raw, publicKey, version, sealed, monthly, kind, creatorID, creatorName, now, labelsJSON, idle, initialPhase, sourceID, input.Desktop, environmentJSON, setupJSON); err != nil {
 		return Sandbox{}, err
 	}
+	if input.cliGrantID != "" {
+		if _, err = tx.Exec(ctx, `UPDATE sandboxes SET cli_grant_id=$2 WHERE id=$1`, id, input.cliGrantID); err != nil {
+			return Sandbox{}, err
+		}
+	}
 	if input.IdempotencyKey != "" {
 		keyHash := fmt.Sprintf("%x", sha256.Sum256([]byte(input.IdempotencyKey)))
 		if _, err = tx.Exec(ctx, `INSERT INTO sandbox_create_requests(workspace_id,key_hash,request_hash,sandbox_id) VALUES($1,$2,$3,$4)`, workspace, keyHash, sandboxRequestHash(input, idle), id); err != nil {
@@ -680,16 +706,59 @@ func (h *HTTPServer) CreateSandbox(ctx context.Context, workspace, account strin
 
 // RequestSandboxSleep marks a ready sandbox for checkpointed shutdown.
 func (h *HTTPServer) RequestSandboxSleep(ctx context.Context, workspace, id string, actor sdk.ActorRef) error {
-	result, err := h.service.Store.pool.Exec(ctx, `UPDATE sandboxes SET phase=CASE WHEN phase='save_failed' THEN 'sleeping' ELSE phase END,sleep_requested=true,failure=CASE WHEN phase IN ('waking','queued','provisioning') THEN '' ELSE failure END,updated_at=now(),next_attempt_at=now() WHERE workspace_id=$1 AND id=$2 AND phase IN ('ready','provisioning','waking','queued','save_failed')`, workspace, id)
+	return h.markSandbox(ctx, Sandbox{WorkspaceID: workspace, ID: id}, Principal{Actor: actor}, false)
+}
+
+// RequestSandboxDelete marks a sandbox for verified teardown.
+func (h *HTTPServer) RequestSandboxDelete(ctx context.Context, workspace, id string, actor sdk.ActorRef) error {
+	return h.markSandbox(ctx, Sandbox{WorkspaceID: workspace, ID: id}, Principal{Actor: actor}, true)
+}
+
+func (h *HTTPServer) markSandbox(ctx context.Context, v Sandbox, p Principal, deleting bool) error {
+	s := h.service.Store
+	exec := s.pool.Exec
+	var tx pgx.Tx
+	if p.CLI != nil {
+		var err error
+		tx, err = s.pool.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback(ctx)
+		// The owner may have selected a different save since authentication.
+		current, err := s.sandboxForUpdate(ctx, tx, v.WorkspaceID, v.ID)
+		if err != nil {
+			return err
+		}
+		if current.Generation != v.Generation || p.CLI.sandboxGrantID == "" {
+			return ErrForbidden
+		}
+		if _, err = s.cliSandboxGrant(ctx, tx, p.Actor.ID, "", v.WorkspaceID, v.ID, p.CLI.sandboxGrantID); err != nil {
+			return err
+		}
+		exec = tx.Exec
+	}
+	action := "sandbox.slept"
+	query := `UPDATE sandboxes SET phase=CASE WHEN phase='save_failed' THEN 'sleeping' ELSE phase END,sleep_requested=true,failure=CASE WHEN phase IN ('waking','queued','provisioning') THEN '' ELSE failure END,updated_at=now(),next_attempt_at=now() WHERE workspace_id=$1 AND id=$2 AND phase IN ('ready','provisioning','waking','queued','save_failed')`
+	if deleting {
+		action = "sandbox.deleted"
+		query = `UPDATE sandboxes SET phase='deleting',delete_requested=true,updated_at=now(),next_attempt_at=now() WHERE workspace_id=$1 AND id=$2 AND phase<>'deleted'`
+	}
+	result, err := exec(ctx, query, v.WorkspaceID, v.ID)
 	if err != nil {
 		return err
 	}
 	if result.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	if tx != nil {
+		if err = tx.Commit(ctx); err != nil {
+			return err
+		}
+	}
 	signalSandboxWorker(h.sandboxWake)
 	signalSandboxWorker(h.sandboxCommandsWake)
-	_ = h.service.Store.Audit(ctx, workspace, actor, "sandbox.slept", id, map[string]any{})
+	_ = s.Audit(ctx, v.WorkspaceID, p.Actor, action, v.ID, map[string]any{})
 	return nil
 }
 
@@ -698,6 +767,10 @@ func (h *HTTPServer) RequestSandboxSleep(ctx context.Context, workspace, id stri
 // state for a destroyed VM cannot be recreated, and it re-applies the free
 // hour and billing policy under the workspace lock.
 func (h *HTTPServer) RequestSandboxWake(ctx context.Context, workspace, id, account string, actor sdk.ActorRef) error {
+	return h.requestSandboxWake(ctx, workspace, id, account, actor, "", 0)
+}
+
+func (h *HTTPServer) requestSandboxWake(ctx context.Context, workspace, id, account string, actor sdk.ActorRef, grant string, expectedGeneration int) error {
 	cfg := h.config.Sandboxes
 	engine, ok := h.service.Engine.(VPSEngine)
 	if !ok || h.config.Secrets == nil {
@@ -721,6 +794,14 @@ func (h *HTTPServer) RequestSandboxWake(ctx context.Context, workspace, id, acco
 	v, err := h.service.Store.sandboxForUpdate(ctx, tx, workspace, id)
 	if err != nil {
 		return err
+	}
+	if grant != "" {
+		if v.Generation != expectedGeneration {
+			return ErrConflict
+		}
+		if _, err := h.service.Store.cliSandboxGrant(ctx, tx, account, "", workspace, id, grant); err != nil {
+			return err
+		}
 	}
 	if v.DeleteRequested {
 		return ErrNotFound
@@ -846,34 +927,17 @@ func (s *Store) sandboxForUpdate(ctx context.Context, tx pgx.Tx, workspace, id s
 	return s.scanSandbox(tx.QueryRow(ctx, `SELECT `+sandboxColumns+` FROM sandboxes WHERE workspace_id=$1 AND id=$2 FOR UPDATE`, workspace, id))
 }
 
-// RequestSandboxDelete marks a sandbox for verified teardown.
-func (h *HTTPServer) RequestSandboxDelete(ctx context.Context, workspace, id string, actor sdk.ActorRef) error {
-	result, err := h.service.Store.pool.Exec(ctx, `UPDATE sandboxes SET phase='deleting',delete_requested=true,updated_at=now(),next_attempt_at=now() WHERE workspace_id=$1 AND id=$2 AND phase<>'deleted'`, workspace, id)
-	if err != nil {
-		return err
-	}
-	if result.RowsAffected() == 0 {
-		return ErrNotFound
-	}
-	signalSandboxWorker(h.sandboxWake)
-	signalSandboxWorker(h.sandboxCommandsWake)
-	_ = h.service.Store.Audit(ctx, workspace, actor, "sandbox.deleted", id, map[string]any{})
-	return nil
-}
-
-// sandboxAgentClient is the guest-agent surface sandboxes use; *wrencomputer.Client
-// satisfies it and tests substitute scripted fakes through HTTPServer.sandboxDial.
 func (s *Store) recordSandboxJob(ctx context.Context, sandboxID, jobID string) error {
-	return s.recordSandboxCommand(ctx, sandboxID, jobID, 0, sdk.ActorRef{}, false)
+	return s.recordSandboxCommand(ctx, sandboxID, jobID, 0, sdk.ActorRef{}, false, false)
 }
 
-func (s *Store) recordSandboxCommand(ctx context.Context, sandboxID, jobID string, generation int, actor sdk.ActorRef, collect bool) error {
-	result, err := s.pool.Exec(ctx, `INSERT INTO sandbox_jobs(sandbox_id,job_id,started_at,workspace_id,generation,actor_kind,actor_id,history_output_state)
+func (s *Store) recordSandboxCommand(ctx context.Context, sandboxID, jobID string, generation int, actor sdk.ActorRef, collect, workflow bool) error {
+	result, err := s.pool.Exec(ctx, `INSERT INTO sandbox_jobs(sandbox_id,job_id,started_at,workspace_id,generation,actor_kind,actor_id,history_output_state,workflow_negotiated)
 SELECT id,$2,$3,workspace_id,generation,$5,$6,CASE WHEN $7 AND
   COALESCE((SELECT retain_output FROM sandbox_job_history_settings h WHERE h.workspace_id=sandboxes.workspace_id),true)
-  THEN 'collecting' ELSE 'not_collected' END FROM sandboxes
+  THEN 'collecting' ELSE 'not_collected' END,$8 FROM sandboxes
 WHERE id=$1 AND ($4=0 OR generation=$4) AND phase='ready' AND NOT sleep_requested AND NOT delete_requested
-ON CONFLICT DO NOTHING`, sandboxID, jobID, s.now(), generation, actor.Kind, actor.ID, collect)
+ON CONFLICT DO NOTHING`, sandboxID, jobID, s.now(), generation, actor.Kind, actor.ID, collect, workflow)
 	if err != nil {
 		return err
 	}
@@ -1099,6 +1163,7 @@ func (d *SandboxDispatcher) save(ctx context.Context, v *Sandbox) error {
 	err := d.Server.service.Store.pool.QueryRow(ctx, `UPDATE sandboxes SET phase=$2,address=NULLIF($3,'')::inet,host_fingerprint=NULLIF($4,''),ssh_key_ciphertext=$5,failure=$6,
 		sleep_requested=CASE WHEN $2 IN ('asleep','deleted') THEN $7 ELSE sleep_requested OR $7 END,
 		awake_since=$8,last_used_at=GREATEST(last_used_at,$9),sleep_forced_at=$10,notice=$11,boot_retry_pending=$16 AND $2='provisioning',
+		workflow_generation=CASE WHEN $2='ready' AND $17 THEN generation END,
 		next_attempt_at=CASE WHEN $2 NOT IN ('asleep','deleted') AND (sleep_requested OR $7)
 		 THEN LEAST($12,now()+interval '3 seconds') ELSE $12 END,updated_at=now(),
 		current_snapshot_id=CASE WHEN $2='deleted' THEN NULL ELSE current_snapshot_id END,
@@ -1111,7 +1176,8 @@ func (d *SandboxDispatcher) save(ctx context.Context, v *Sandbox) error {
 		 AND (NOT delete_requested OR $2 IN ('deleting','deleted'))
 		RETURNING sleep_requested`,
 		v.ID, v.Phase, v.Address, v.HostFingerprint, v.KeyCiphertext, v.Failure, v.SleepRequested,
-		v.AwakeSince, v.LastUsedAt, v.SleepForcedAt, v.Notice, next, v.WorkspaceID, v.Generation, v.observedPhase, v.bootRetryPending).Scan(&v.SleepRequested)
+		v.AwakeSince, v.LastUsedAt, v.SleepForcedAt, v.Notice, next, v.WorkspaceID, v.Generation, v.observedPhase, v.bootRetryPending,
+		v.workflowGeneration > 0 && v.workflowGeneration == v.Generation).Scan(&v.SleepRequested)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrConflict
 	}
@@ -1377,6 +1443,12 @@ func (d *SandboxDispatcher) Reconcile(ctx context.Context, workspace, id string)
 		v.Notice = reinstallSandboxPackages(ctx, client)
 	} else {
 		v.Notice = ""
+	}
+	// Only a fresh boot probes the same restricted helper used for commands.
+	// A restore probes a private client; negotiate on first use as before.
+	v.workflowGeneration = 0
+	if !restoring && capabilities.WorkflowProtocol >= 1 {
+		v.workflowGeneration = v.Generation
 	}
 	v.Phase = "ready"
 	v.Failure = ""

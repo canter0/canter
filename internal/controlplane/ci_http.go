@@ -115,7 +115,39 @@ func (h *HTTPServer) ciOverviewView(ctx context.Context, p Principal, workspaceI
 		logsAvailable = s.state == "running" && s.handle != nil && s.handle.config.Managed.logsAvailable()
 		s.mu.Unlock()
 	}
+	personalReady := slices.ContainsFunc(installations, func(i CIInstallation) bool {
+		return i.personal && i.Status == "active" && i.RepositoryCount > 0
+	})
+	paidAvailable := enabled && configured && personalReady && h.service.Store.ciPaidAvailable(workspaceID)
+	paidActive := false
+	if settings.PaidOverrunEnabled && paidAvailable {
+		if err := h.service.Store.pool.QueryRow(ctx, `SELECT COALESCE((
+			SELECT c.paid_customer_id<>'' AND c.paid_subscription_id<>''
+			  AND EXISTS(
+				SELECT 1 FROM workspace_billing b
+				WHERE b.workspace_id=c.workspace_id
+				  AND b.customer_id=c.paid_customer_id
+				  AND b.subscription_id=c.paid_subscription_id
+				  AND b.status='active'
+				  AND b.period_start<=$2
+				  AND b.period_end>$2
+			  )
+			FROM ci_settings c
+			WHERE c.workspace_id=$1
+		),false)`, workspaceID, h.service.Store.now()).Scan(&paidActive); err != nil {
+			return CIOverview{}, err
+		}
+	}
 	for i := range features {
+		if features[i].ID == "paid-overrun" {
+			features[i].Description = "Owners can enable longer jobs with active billing, a verified payment method and a monthly cap. Each job includes its first hour."
+			if paidAvailable {
+				features[i].Status = "available"
+			}
+			if settings.PaidOverrunEnabled && !paidActive {
+				features[i].Description = "Paid overrun is paused because the saved billing approval no longer matches active billing. Turn paid overrun off and save before approving a new billing account."
+			}
+		}
 		if features[i].ID == "runner-pool" {
 			if pool.Ready {
 				features[i].Status = "available"
@@ -137,13 +169,14 @@ func (h *HTTPServer) ciOverviewView(ctx context.Context, p Principal, workspaceI
 	}
 	catalog, _ := pricing.CICatalogForVersion(h.service.Store.ciAdmissionRateVersion(workspaceID))
 	view := CIOverview{
-		Enabled:       enabled,
-		Pool:          pool,
-		Pricing:       catalog,
-		Settings:      settings,
-		Installations: installations,
-		Jobs:          jobs,
-		Features:      features,
+		Enabled:           enabled,
+		Pool:              pool,
+		Pricing:           catalog,
+		Settings:          settings,
+		Installations:     installations,
+		Jobs:              jobs,
+		Features:          features,
+		PaidOverrunActive: paidActive,
 	}
 	if configured {
 		view.StarterWorkflow = ciStarterWorkflow(view)
@@ -314,10 +347,13 @@ func (h *HTTPServer) ciSettingsPatch(w http.ResponseWriter, r *http.Request, p P
 		writeStoreError(w, ErrForbidden)
 		return
 	}
-	var settings CISettings
+	var input struct {
+		CISettings
+		AcceptedRateVersion string `json:"acceptedRateVersion"`
+	}
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&settings); err != nil {
+	if err := decoder.Decode(&input); err != nil {
 		writeError(w, http.StatusBadRequest, errors.New("invalid CI settings body"))
 		return
 	}
@@ -326,6 +362,7 @@ func (h *HTTPServer) ciSettingsPatch(w http.ResponseWriter, r *http.Request, p P
 		writeError(w, http.StatusBadRequest, errors.New("invalid CI settings body"))
 		return
 	}
+	settings := input.CISettings
 	if settings.MonthlySpendLimitCents < 1 || settings.MonthlySpendLimitCents > 100000 {
 		writeError(w, http.StatusBadRequest, errors.New("monthlySpendLimitCents must be a whole number of cents between 1 and 100000"))
 		return
@@ -340,8 +377,8 @@ func (h *HTTPServer) ciSettingsPatch(w http.ResponseWriter, r *http.Request, p P
 		return
 	}
 	settings.DefaultSize = size.ID
-	if settings.PaidOverrunEnabled {
-		writeError(w, http.StatusConflict, errors.New("Paid overrun is unavailable. Each job stops at its free execution limit."))
+	if settings.PaidOverrunEnabled && (input.AcceptedRateVersion != pricing.CIRateVersion || p.APIKey != nil || p.CLI != nil || p.Actor.SessionID == "" || !h.ciConfigured()) {
+		writeError(w, http.StatusConflict, errors.New("A workspace owner must confirm current runner prices in CI settings."))
 		return
 	}
 	if settings.RetainFailedMinutes != 0 {
@@ -352,7 +389,7 @@ func (h *HTTPServer) ciSettingsPatch(w http.ResponseWriter, r *http.Request, p P
 		writeStoreError(w, err)
 		return
 	}
-	_ = h.service.Store.Audit(r.Context(), workspaceID, p.Actor, "ci.settings.updated", workspaceID, map[string]any{"defaultSize": settings.DefaultSize, "cacheEnabled": settings.CacheEnabled})
+	_ = h.service.Store.Audit(r.Context(), workspaceID, p.Actor, "ci.settings.updated", workspaceID, map[string]any{"paidOverrunEnabled": settings.PaidOverrunEnabled, "monthlySpendLimitCents": settings.MonthlySpendLimitCents, "rateVersion": h.service.Store.ciAdmissionRateVersion(workspaceID), "defaultSize": settings.DefaultSize, "cacheEnabled": settings.CacheEnabled})
 	writeJSON(w, http.StatusOK, map[string]any{"settings": settings})
 }
 

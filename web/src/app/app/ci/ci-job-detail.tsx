@@ -167,7 +167,7 @@ export function CiJobDetail({
         {job.startedAt ? <div><dt>Started</dt><dd>{relativeTime(job.startedAt)}</dd></div> : null}
         {job.completedAt ? <div><dt>Completed</dt><dd>{relativeTime(job.completedAt)}</dd></div> : null}
       </dl>
-      <p className={ci.jobMeta}>{formatDurationSeconds(job.elapsedSeconds)} elapsed · {formatDurationSeconds(job.billableSeconds)} billable · {formatMoneyMicros(job.costMicros, currency)}</p>
+      <p className={ci.jobMeta}>{formatDurationSeconds(job.elapsedSeconds)} elapsed · {job.billingPending ? "Usage pending settlement" : `${formatDurationSeconds(job.billableSeconds)} billable · ${formatMoneyMicros(job.costMicros, currency)}`}</p>
       {pinnedRate && pinnedRate.microsPerMinute ? <p className={ci.logNotice}>Job overrun rate {formatRatePerMinute(pinnedRate.microsPerMinute, currency)}</p> : null}
     </details>
     <details className={ci.disclosure}><summary>Runner lifecycle</summary>

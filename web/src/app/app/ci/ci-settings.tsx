@@ -29,7 +29,6 @@ export function CiRunners({ overview, loadError = "" }: { overview: CIOverview; 
     {!stale && pool.ready && <CIStarter overview={overview} />}
     <section className={ci.section}>
       <h2>Runner labels</h2>
-      <p><strong>Each job runs up to {freePeriodText(pricing.freeSecondsPerRun)} free.</strong> Queue time does not count.</p>
       <p>Use an available label as <code>runs-on</code> in your GitHub Actions workflow.</p>
       {pricing.sizes.map(size => {
         const inPool = !pool.sizeIds || pool.sizeIds.includes(size.id);
@@ -61,7 +60,7 @@ export function CIStarter({ overview }: { overview: CIOverview }) {
   if (!overview.enabled || !overview.pool.ready || !workflow) return null;
   return <div className={ci.starter}>
     <h2>Try one job</h2>
-    <p>Each job gets {freePeriodText(overview.pricing.freeSecondsPerRun)} free. This test runs for at most five minutes.</p>
+    <p>This test runs for at most five minutes.</p>
     <p>With write access, save this as <code>.github/workflows/try-canter.yml</code> on the default branch of a connected personal test repository.</p>
     <div className={ci.starterBar}><span>Manual run</span><CopyValue key={workflow} label="Copy starter workflow" value={workflow} disabled={false} action="Copy workflow" /></div>
     <pre tabIndex={0} aria-label="Starter workflow"><code>{workflow}</code></pre>
@@ -110,7 +109,7 @@ export function CiSettings({ overview, owner, connection, ...props }: SettingsPr
       </div>)}
       {connection}
     </section>
-    {owner && overview.enabled && installations.length > 0 && <SettingsForm {...props} settings={settings} pricing={pricing} />}
+    {owner && (settings.paidOverrunEnabled || (overview.enabled && installations.length > 0)) && <SettingsForm {...props} overview={overview} settings={settings} pricing={pricing} />}
     {!owner && <section className={ci.section}>
       <h2>Workflow defaults</h2>
       <p>Only workspace owners can change CI settings.</p>
@@ -129,14 +128,16 @@ function Toggle({ name, checked, disabled, onChange }: { name: string; checked: 
   </button>;
 }
 
-function SettingsForm({ base, settings, pricing, overrunReady, cacheReady, onSaved }: SettingsProps & { settings: CIOverview["settings"]; pricing: CIOverview["pricing"] }) {
+function SettingsForm({ base, overview, settings, pricing, overrunReady, cacheReady, onSaved }: SettingsProps & { overview: CIOverview; settings: CIOverview["settings"]; pricing: CIOverview["pricing"] }) {
   const sizes = pricing.sizes;
   const { signal: requestSignal } = useRequestScope();
   const [draft, setDraft] = useState<{ paidOverrunEnabled?: boolean; spendCap?: string; cacheEnabled?: boolean; defaultSize?: string }>({});
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
   const [saved, setSaved] = useState(false);
+  const paused = settings.paidOverrunEnabled && overview.paidOverrunActive === false;
   const paidOverrunEnabled = draft.paidOverrunEnabled ?? settings.paidOverrunEnabled;
+  const paidUnavailable = paidOverrunEnabled && (!overrunReady || paused);
   const spendCap = draft.spendCap ?? spendCapText(settings.monthlySpendLimitCents);
   const cacheEnabled = draft.cacheEnabled ?? settings.cacheEnabled;
   const retainFailedMinutes = String(settings.retainFailedMinutes);
@@ -146,6 +147,10 @@ function SettingsForm({ base, settings, pricing, overrunReady, cacheReady, onSav
     event.preventDefault();
     const signal = requestSignal();
     if (pending || signal.aborted) return;
+    if (paidUnavailable) {
+      setError(paused ? "Paid execution is paused. Turn it off and save before approving a new billing account." : "Paid execution is unavailable. Turn it off before saving CI settings.");
+      return;
+    }
     const capCents = parseSpendCapCents(spendCap);
     if (capCents == null) { setError("Spend cap must be a dollar amount from $0.01 to $1000.00."); return; }
     const retain = parseCount(retainFailedMinutes);
@@ -154,7 +159,10 @@ function SettingsForm({ base, settings, pricing, overrunReady, cacheReady, onSav
     setError("");
     setSaved(false);
     try {
-      const body = JSON.stringify({ paidOverrunEnabled, monthlySpendLimitCents: capCents, cacheEnabled, retainFailedMinutes: retain, defaultSize });
+      const body = JSON.stringify({
+        paidOverrunEnabled, monthlySpendLimitCents: capCents, cacheEnabled, retainFailedMinutes: retain, defaultSize,
+        ...(paidOverrunEnabled ? { acceptedRateVersion: pricing.version } : {}),
+      });
       const result = await canterFetch<{ settings: CIOverview["settings"] }>(`${base}/settings`, { method: "PATCH", body, signal });
       if (signal.aborted) return;
       onSaved(result.settings);
@@ -184,9 +192,14 @@ function SettingsForm({ base, settings, pricing, overrunReady, cacheReady, onSav
     <section className={ci.section}>
       <h2>Billing</h2>
       <p>Each job includes {freePeriodText(pricing.freeSecondsPerRun)} free. {monthlyQuotaText(pricing.monthlyMinuteLimit)}</p>
+      {overrunReady && <>
+        <p>{sizes.map(size => `${sizeSummary(size)} at ${formatRatePerMinute(size.microsPerMinute, pricing.currency)}`).join(" · ")}. Jobs can run at most {pricing.maxExecutionSeconds ? Math.floor(pricing.maxExecutionSeconds / 3600) : 6} hours.</p>
+        <p>Paid execution requires a verified payment method. Each job reserves its maximum cost against the monthly UTC cap when it starts. Lowering the cap or disabling paid execution does not stop jobs already admitted.</p>
+      </>}
+      {paused && <p role="alert" className={styles.error}>Paid execution is paused. Turn it off and save before approving a new billing account.</p>}
       <div className={settingsStyles.card}>
-        <SettingRow title="Paid overrun" description={overrunReady ? "Bill seconds beyond each job’s free period." : "Paid overrun is unavailable. Each job stops at the free execution limit."}>
-          <Toggle name="Paid overrun" checked={paidOverrunEnabled} disabled={pending || !overrunReady}
+        <SettingRow title="Paid overrun" description={overrunReady ? "Bill seconds beyond each job’s free period." : paused ? "Paid execution is paused." : "Paid overrun is unavailable. Each job stops at the free execution limit."}>
+          <Toggle name="Paid overrun" checked={paidOverrunEnabled} disabled={pending || (!overrunReady && !paidOverrunEnabled) || (paused && draft.paidOverrunEnabled === false)}
             onChange={() => { setDraft(current => ({ ...current, paidOverrunEnabled: !paidOverrunEnabled })); setSaved(false); }} />
         </SettingRow>
         <SettingRow title="Monthly spend cap (USD)" description={!overrunReady ? "This cap does not enable charges." : undefined}>
@@ -196,7 +209,7 @@ function SettingsForm({ base, settings, pricing, overrunReady, cacheReady, onSav
       </div>
     </section>
     <div className={ci.detailActions}>
-      <button type="submit" className={styles.primaryButton} disabled={pending || !Object.keys(draft).length}>{pending ? "Saving…" : "Save settings"}</button>
+      <button type="submit" className={styles.primaryButton} disabled={pending || !Object.keys(draft).length || paidUnavailable}>{pending ? "Saving…" : "Save settings"}</button>
       {saved && <span role="status">Saved</span>}
       {error && <p role="alert" className={styles.error}>{error}</p>}
     </div>

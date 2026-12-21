@@ -15,6 +15,7 @@ import (
 
 	"github.com/canter0/canter/internal/wrencomputer"
 	"github.com/canter0/canter/sdk"
+	"github.com/jackc/pgx/v5"
 )
 
 // Sandbox workflow contract: async jobs with cwd/env, resumable logs, chunked
@@ -29,8 +30,9 @@ type SandboxExecInput struct {
 	// SecretRefs intentionally has no omitempty: nil marshals null and
 	// inherits the sandbox recipe; a nonnil empty map marshals {} and clears
 	// saved references for repair after a grant is disabled.
-	SecretRefs     map[string]string `json:"secretRefs"`
-	TimeoutSeconds int               `json:"timeoutSeconds,omitempty"`
+	SecretRefs          map[string]string `json:"secretRefs"`
+	TimeoutSeconds      int               `json:"timeoutSeconds,omitempty"`
+	preferInitialOutput bool
 }
 
 var sandboxEnvKey = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
@@ -125,7 +127,7 @@ func (h *HTTPServer) sandboxJobStart(ctx context.Context, v Sandbox, input Sandb
 }
 
 func (h *HTTPServer) startSandboxJob(ctx context.Context, v Sandbox, input SandboxExecInput, actor sdk.ActorRef, defaultTimeout int, requireWorkflow bool) (wrencomputer.Job, error) {
-	return h.launchSandboxJob(ctx, v, input, actor, defaultTimeout, requireWorkflow, "")
+	return h.launchSandboxJob(ctx, v, input, actor, defaultTimeout, requireWorkflow, nil)
 }
 
 func validateSandboxCommand(input SandboxExecInput, defaultTimeout int) (int, string, error) {
@@ -149,7 +151,7 @@ func validateSandboxCommand(input SandboxExecInput, defaultTimeout int) (int, st
 	return timeout, directory, nil
 }
 
-func (h *HTTPServer) launchSandboxJob(ctx context.Context, v Sandbox, input SandboxExecInput, actor sdk.ActorRef, defaultTimeout int, requireWorkflow bool, jobID string) (wrencomputer.Job, error) {
+func (h *HTTPServer) launchSandboxJob(ctx context.Context, v Sandbox, input SandboxExecInput, actor sdk.ActorRef, defaultTimeout int, requireWorkflow bool, queued *queuedSandboxCommand) (wrencomputer.Job, error) {
 	if err := sandboxMutationAllowed(v); err != nil {
 		return wrencomputer.Job{}, err
 	}
@@ -171,27 +173,39 @@ func (h *HTTPServer) launchSandboxJob(ctx context.Context, v Sandbox, input Sand
 		return wrencomputer.Job{}, err
 	}
 	defer client.Close()
-	capabilities, err := client.Probe(ctx)
-	if err != nil {
-		return wrencomputer.Job{}, err
+	workflow := v.workflowGeneration > 0 && v.workflowGeneration == v.Generation
+	if !workflow {
+		capabilities, err := client.Probe(ctx)
+		if err != nil {
+			return wrencomputer.Job{}, err
+		}
+		workflow = capabilities.WorkflowProtocol >= 1
 	}
-	workflow := capabilities.WorkflowProtocol >= 1
 	if !workflow && (requireWorkflow || len(env) > 0 || strings.TrimSpace(input.Directory) != "" || timeout > 600) {
 		return wrencomputer.Job{}, errSandboxWorkflowUpgrade
 	}
-	if jobID == "" {
+	var jobID string
+	if queued != nil {
+		// A guest probe can block long enough for a device to be revoked.
+		// Check again before recording a launch, without locking across I/O.
+		if err := h.service.Store.authorizeQueuedSandboxCommand(ctx, *queued); err != nil {
+			return wrencomputer.Job{}, ErrForbidden
+		}
+		jobID = queued.id
+	} else {
 		jobID, err = newID("job_")
 		if err != nil {
 			return wrencomputer.Job{}, err
 		}
 	}
-	if err := h.service.Store.recordSandboxCommand(ctx, v.ID, jobID, v.Generation, actor, workflow && h.sandboxHistoryEnabled(v.WorkspaceID)); err != nil {
+	if err := h.service.Store.recordSandboxCommand(ctx, v.ID, jobID, v.Generation, actor, workflow && h.sandboxHistoryEnabled(v.WorkspaceID), workflow); err != nil {
 		return wrencomputer.Job{}, err
 	}
 	defer h.sandboxActivity(ctx, v.ID)()
 	job, err := client.StartJob(ctx, wrencomputer.JobRequest{
 		ID: jobID, Command: input.Command, Directory: directory,
 		TimeoutSeconds: timeout, Env: env, Sandbox: workflow,
+		PreferInitialOutput: input.preferInitialOutput && queued == nil && requireWorkflow && workflow,
 	})
 	if err != nil {
 		var remote *wrencomputer.Error
@@ -241,8 +255,48 @@ func workflowJobView(job wrencomputer.Job) map[string]any {
 	return out
 }
 
+// Only expose complete, matching stdout and stderr. Invalid optional data
+// falls back to the original job handle, never a second launch.
+func sandboxInitialOutput(job wrencomputer.Job) []wrencomputer.JobLogChunk {
+	if job.ExitCode == nil || (job.Status != "completed" && job.Status != "failed") ||
+		(job.Status == "completed") != (*job.ExitCode == 0) || job.OutputTruncated ||
+		len(job.InitialOutput) == 0 || len(job.InitialOutput) > 48<<10 {
+		return nil
+	}
+	var chunks []struct {
+		wrencomputer.JobLogChunk
+		Offset       *int64 `json:"offset"`
+		NextOffset   *int64 `json:"nextOffset"`
+		LogTruncated *bool  `json:"logTruncated"`
+	}
+	if json.Unmarshal(job.InitialOutput, &chunks) != nil || len(chunks) != 2 {
+		return nil
+	}
+	pair := make([]wrencomputer.JobLogChunk, 2)
+	for i, stream := range []string{"stdout", "stderr"} {
+		raw := chunks[i]
+		if raw.Offset == nil || raw.NextOffset == nil || raw.LogTruncated == nil || *raw.LogTruncated {
+			return nil
+		}
+		c := raw.JobLogChunk
+		c.Offset, c.NextOffset = *raw.Offset, *raw.NextOffset
+		if c.Data == nil || !c.EOF || c.Status != job.Status || c.ExitCode == nil || *c.ExitCode != *job.ExitCode ||
+			validateSandboxLogChunk(c, job.ID, stream, 0, 16<<10) != nil {
+			return nil
+		}
+		pair[i] = c
+	}
+	return pair
+}
+
 // sandboxWorkflows serves /sandboxes/{id}/{jobs,metrics,uploads,files} routes.
 func (h *HTTPServer) sandboxWorkflows(w http.ResponseWriter, r *http.Request, v Sandbox, p Principal, write bool, parts []string) {
+	if p.CLI != nil && len(parts) >= 3 && parts[1] == "jobs" {
+		if err := h.service.Store.cliSandboxJobAllowed(r.Context(), v.ID, parts[2], p.CLI.sandboxGrantID); err != nil {
+			writeStoreError(w, err)
+			return
+		}
+	}
 	switch {
 	// POST /sandboxes/{id}/jobs — async start, 202 + job view.
 	case len(parts) == 2 && parts[1] == "jobs" && r.Method == http.MethodPost:
@@ -254,14 +308,50 @@ func (h *HTTPServer) sandboxWorkflows(w http.ResponseWriter, r *http.Request, v 
 			writeStoreError(w, fmt.Errorf("%w: sandbox is suspending; wait for it to finish", ErrConflict))
 			return
 		}
-		var input SandboxExecInput
+		var input struct {
+			SandboxExecInput
+			IdempotencyKey json.RawMessage `json:"idempotencyKey,omitempty"`
+		}
 		if !decodeLimit(w, r, &input, 96<<10) {
 			return
 		}
-		job, err := h.submitSandboxCommand(r.Context(), v, input, p, true)
+		var key string
+		if input.IdempotencyKey != nil && (json.Unmarshal(input.IdempotencyKey, &key) != nil || !validSandboxJobKey(key)) {
+			writeStoreError(w, fmt.Errorf("%w: invalid job idempotency key", ErrConflict))
+			return
+		}
+		headers := r.Header.Values("Idempotency-Key")
+		if len(headers) > 1 {
+			writeStoreError(w, fmt.Errorf("%w: duplicate Idempotency-Key headers", ErrConflict))
+			return
+		}
+		if len(headers) == 1 {
+			if !validSandboxJobKey(headers[0]) || (key != "" && key != headers[0]) {
+				writeStoreError(w, fmt.Errorf("%w: invalid or inconsistent Idempotency-Key header", ErrConflict))
+				return
+			}
+			key = headers[0]
+		}
+		if p.CLI != nil && (key == "" || p.CLI.sandboxGrantID == "") {
+			writeStoreError(w, ErrForbidden)
+			return
+		}
+		prefer := r.Header.Values("Prefer")
+		input.preferInitialOutput = len(prefer) == 1 && strings.EqualFold(strings.TrimSpace(prefer[0]), "return=representation") &&
+			key == "" && p.CLI == nil && !sandboxStarting(v) && len(input.SecretRefs) == 0 &&
+			(input.SecretRefs != nil || v.Environment == nil || len(v.Environment.SecretRefs) == 0)
+		job, err := h.submitSandboxCommandKeyed(r.Context(), v, input.SandboxExecInput, p, true, key)
 		if err != nil {
 			writeStoreError(w, err)
 			return
+		}
+		if _, ok := job["initialOutput"]; ok {
+			if err := h.checkSandboxRead(r, v); err != nil {
+				delete(job, "initialOutput")
+			} else {
+				w.Header().Set("Preference-Applied", "return=representation")
+				w.Header().Set("Cache-Control", "private, no-store")
+			}
 		}
 		writeJSON(w, http.StatusAccepted, job)
 
@@ -322,6 +412,26 @@ func (h *HTTPServer) sandboxWorkflows(w http.ResponseWriter, r *http.Request, v 
 	}
 }
 
+// Only trust capability negotiation for the guest generation where the job
+// was launched. Legacy records still probe before reading a log.
+func (s *Store) sandboxLogWorkflow(ctx context.Context, v Sandbox, jobID string) (bool, error) {
+	var negotiated bool
+	err := s.pool.QueryRow(ctx, `SELECT workflow_negotiated AND generation IS NOT NULL
+		FROM sandbox_jobs WHERE sandbox_id=$1 AND job_id=$2 AND (generation IS NULL OR generation=$3)`,
+		v.ID, jobID, v.Generation).Scan(&negotiated)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, ErrNotFound
+	}
+	return negotiated, err
+}
+
+func (h *HTTPServer) sandboxLogClient(ctx context.Context, v Sandbox, negotiated bool) (sandboxAgentClient, error) {
+	if negotiated {
+		return h.sandboxClient(ctx, v)
+	}
+	return h.sandboxWorkflowClient(ctx, v)
+}
+
 func (h *HTTPServer) sandboxJobLogs(w http.ResponseWriter, r *http.Request, v Sandbox, jobID string) {
 	stream := r.URL.Query().Get("stream")
 	if stream == "" {
@@ -356,20 +466,17 @@ func (h *HTTPServer) sandboxJobLogs(w http.ResponseWriter, r *http.Request, v Sa
 		writeJSON(w, http.StatusOK, wrencomputer.JobLogChunk{JobID: jobID, Stream: stream, Offset: offset, NextOffset: offset, Status: job.Status, EOF: true})
 		return
 	}
-	if !h.service.Store.sandboxJobKnown(r.Context(), v.ID, jobID) {
-		writeStoreError(w, ErrNotFound)
+	negotiated, err := h.service.Store.sandboxLogWorkflow(r.Context(), v, jobID)
+	if err != nil {
+		writeStoreError(w, err)
 		return
 	}
-	client, err := h.sandboxClient(r.Context(), v)
+	client, err := h.sandboxLogClient(r.Context(), v, negotiated)
 	if err != nil {
 		writeStoreError(w, err)
 		return
 	}
 	defer client.Close()
-	if err := requireSandboxWorkflow(r.Context(), client); err != nil {
-		writeStoreError(w, err)
-		return
-	}
 	chunk, err := client.JobLogs(r.Context(), jobID, stream, offset, limit)
 	if err != nil {
 		writeStoreError(w, err)
@@ -428,35 +535,34 @@ func (h *HTTPServer) stopSandboxJob(ctx context.Context, v Sandbox, jobID string
 	return job, nil
 }
 
-// sandboxReadStreamContext validates the initial request, then monitors every
-// second: fresh principal + membership + current sandbox phase/generation.
+func (h *HTTPServer) checkSandboxRead(r *http.Request, v Sandbox) error {
+	bounded, stop := context.WithTimeout(r.Context(), time.Second)
+	defer stop()
+	request := r.WithContext(bounded)
+	fresh, err := h.principal(request)
+	if err != nil {
+		return err
+	}
+	if err = h.allowWorkspace(request, fresh, v.WorkspaceID, false); err != nil {
+		return err
+	}
+	current, err := h.service.Store.Sandbox(bounded, v.WorkspaceID, v.ID)
+	if err != nil {
+		return err
+	}
+	ready := current.Phase == "ready" && !current.SleepRequested
+	failed := current.Phase == "save_failed" && current.Address != ""
+	if (!ready && !failed) || current.DeleteRequested ||
+		current.Generation != v.Generation || current.Address != v.Address || current.HostFingerprint != v.HostFingerprint {
+		return fmt.Errorf("%w: this sandbox is no longer available", ErrConflict)
+	}
+	return nil
+}
+
 // A revoked session or changed sandbox cancels the guest RPC itself, not just
 // the response after it returns.
 func (h *HTTPServer) sandboxReadStreamContext(r *http.Request, v Sandbox) (context.Context, context.CancelFunc, error) {
-	check := func(ctx context.Context) error {
-		bounded, stop := context.WithTimeout(ctx, time.Second)
-		defer stop()
-		request := r.WithContext(bounded)
-		fresh, err := h.principal(request)
-		if err != nil {
-			return err
-		}
-		if err = h.allowWorkspace(request, fresh, v.WorkspaceID, false); err != nil {
-			return err
-		}
-		current, err := h.service.Store.Sandbox(bounded, v.WorkspaceID, v.ID)
-		if err != nil {
-			return err
-		}
-		ready := current.Phase == "ready" && !current.SleepRequested
-		failed := current.Phase == "save_failed" && current.Address != ""
-		if (!ready && !failed) || current.DeleteRequested ||
-			current.Generation != v.Generation || current.Address != v.Address || current.HostFingerprint != v.HostFingerprint {
-			return fmt.Errorf("%w: this sandbox is no longer available", ErrConflict)
-		}
-		return nil
-	}
-	if err := check(r.Context()); err != nil {
+	if err := h.checkSandboxRead(r, v); err != nil {
 		return nil, nil, err
 	}
 	ctx, cancel := context.WithCancel(r.Context())
@@ -468,7 +574,7 @@ func (h *HTTPServer) sandboxReadStreamContext(r *http.Request, v Sandbox) (conte
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if check(ctx) != nil {
+				if h.checkSandboxRead(r.WithContext(ctx), v) != nil {
 					cancel()
 					return
 				}
@@ -541,8 +647,9 @@ func (h *HTTPServer) sandboxJobEvents(w http.ResponseWriter, r *http.Request, v 
 		}
 		return
 	}
-	if !h.service.Store.sandboxJobKnown(r.Context(), v.ID, jobID) {
-		writeStoreError(w, ErrNotFound)
+	negotiated, err := h.service.Store.sandboxLogWorkflow(r.Context(), v, jobID)
+	if err != nil {
+		writeStoreError(w, err)
 		return
 	}
 	authCtx, stopAuth, err := h.sandboxReadStreamContext(r, v)
@@ -553,16 +660,12 @@ func (h *HTTPServer) sandboxJobEvents(w http.ResponseWriter, r *http.Request, v 
 	defer stopAuth()
 	ctx, cancel := context.WithTimeout(authCtx, 25*time.Second)
 	defer cancel()
-	client, err := h.sandboxClient(ctx, v)
+	client, err := h.sandboxLogClient(ctx, v, negotiated)
 	if err != nil {
 		writeStoreError(w, err)
 		return
 	}
 	defer client.Close()
-	if err := requireSandboxWorkflow(ctx, client); err != nil {
-		writeStoreError(w, err)
-		return
-	}
 	first, err := client.JobLogs(ctx, jobID, stream, offset, 65536)
 	if err == nil {
 		err = validateSandboxLogChunk(first, jobID, stream, offset, 65536)

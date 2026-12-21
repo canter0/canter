@@ -399,7 +399,7 @@ func TestCICacheMetadataPoolConfigAndEpoch(t *testing.T) {
 		t.Fatalf("reenable epoch = %d, want 3", epoch2)
 	}
 	again := settings
-	again.PaidOverrunEnabled = !settings.PaidOverrunEnabled
+	again.MonthlySpendLimitCents++
 	if err := s2.SaveCISettings(ctx, conversation.WorkspaceID, conversation.AccountID, again); err != nil {
 		t.Fatal(err)
 	}

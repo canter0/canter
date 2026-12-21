@@ -109,6 +109,7 @@ func newCIAdmissionHTTPFixture(t *testing.T, daemonSizeID string) *ciAdmissionHT
 	if err := s.registerCIRunnerAdmission(ctx, workspace, runner, nonce, scope); err != nil {
 		t.Fatalf("registerCIRunnerAdmission: %v", err)
 	}
+	ciBindPaidAdmissionFixture(t, s, workspace, runner)
 
 	sourceCalls := new(int32)
 	startedAt := now.Add(-30 * time.Second)

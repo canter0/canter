@@ -17,8 +17,9 @@ import (
 )
 
 // Dedicated human CLI credentials. They are issued only through the browser
-// device approval flow, never refreshed, and resolve to scoped read routes
-// plus self-revocation. They are not browser cookies, personal API keys,
+// device approval flow, never refreshed, and default to scoped reads and
+// self-revocation. Free sandbox control requires a separate device grant.
+// They are not browser cookies, personal API keys,
 // agent tokens, or SSH credentials.
 const (
 	cliTokenPrefix        = "canter_cli_"
@@ -67,13 +68,15 @@ type cliDeviceRequest struct {
 }
 
 type CLIToken struct {
-	ID         string     `json:"id"`
-	Label      string     `json:"label"`
-	Prefix     string     `json:"prefix"`
-	CreatedAt  time.Time  `json:"createdAt"`
-	ExpiresAt  time.Time  `json:"expiresAt"`
-	LastUsedAt *time.Time `json:"lastUsedAt,omitempty"`
-	RevokedAt  *time.Time `json:"revokedAt,omitempty"`
+	ID             string     `json:"id"`
+	Label          string     `json:"label"`
+	Prefix         string     `json:"prefix"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	ExpiresAt      time.Time  `json:"expiresAt"`
+	LastUsedAt     *time.Time `json:"lastUsedAt,omitempty"`
+	RevokedAt      *time.Time `json:"revokedAt,omitempty"`
+	SandboxAccess  bool       `json:"sandboxAccess"`
+	sandboxGrantID string
 }
 
 func newCLIUserCode() (string, error) {
@@ -502,7 +505,7 @@ func (s *Store) cancelCLIDevice(ctx context.Context, d cliDeviceRequest) error {
 // ListCLITokens returns the account's active CLI credentials first, then the
 // most recent revoked/expired history, for the account-security device list.
 func (s *Store) ListCLITokens(ctx context.Context, account string) ([]CLIToken, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id,label,prefix,created_at,expires_at,last_used_at,revoked_at FROM cli_tokens WHERE account_id=$1 ORDER BY (revoked_at IS NULL AND expires_at>$2) DESC,created_at DESC,id LIMIT $3`, account, s.now(), cliTokenListLimit)
+	rows, err := s.pool.Query(ctx, `SELECT id,label,prefix,created_at,expires_at,last_used_at,revoked_at,sandbox_grant_id IS NOT NULL FROM cli_tokens WHERE account_id=$1 ORDER BY (revoked_at IS NULL AND expires_at>$2) DESC,created_at DESC,id LIMIT $3`, account, s.now(), cliTokenListLimit)
 	if err != nil {
 		return nil, err
 	}
@@ -510,7 +513,7 @@ func (s *Store) ListCLITokens(ctx context.Context, account string) ([]CLIToken, 
 	items := []CLIToken{}
 	for rows.Next() {
 		var k CLIToken
-		if err = rows.Scan(&k.ID, &k.Label, &k.Prefix, &k.CreatedAt, &k.ExpiresAt, &k.LastUsedAt, &k.RevokedAt); err != nil {
+		if err = rows.Scan(&k.ID, &k.Label, &k.Prefix, &k.CreatedAt, &k.ExpiresAt, &k.LastUsedAt, &k.RevokedAt, &k.SandboxAccess); err != nil {
 			return nil, err
 		}
 		items = append(items, k)

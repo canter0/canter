@@ -1,7 +1,9 @@
 package controlplane
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,16 +25,40 @@ type queuedSandboxCommand struct {
 	apiKey                 string
 	workflow               bool
 	key                    string
+	cliGrant               string
 	sealed                 []byte
 	expired                bool
 }
 
 func (q queuedSandboxCommand) binding() []byte {
-	return secretBinding(q.workspace, q.id, fmt.Sprintf("sandbox-queue:%s:%d:%s:%s:%s:%s:%t", q.sandbox, q.generation, q.actor.Kind, q.actor.ID, q.actor.SessionID, q.apiKey, q.workflow))
+	binding := fmt.Sprintf("sandbox-queue:%s:%d:%s:%s:%s:%s:%t", q.sandbox, q.generation, q.actor.Kind, q.actor.ID, q.actor.SessionID, q.apiKey, q.workflow)
+	if q.cliGrant != "" {
+		binding += "\x00cli:" + q.cliGrant
+	}
+	return secretBinding(q.workspace, q.id, binding)
+}
+
+func validSandboxJobKey(key string) bool {
+	if len(key) < 8 || len(key) > 128 {
+		return false
+	}
+	for _, c := range key {
+		if c < 0x21 || c > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 func (h *HTTPServer) submitSandboxCommand(ctx context.Context, v Sandbox, input SandboxExecInput, p Principal, workflow bool) (map[string]any, error) {
-	if !sandboxStarting(v) {
+	return h.submitSandboxCommandKeyed(ctx, v, input, p, workflow, "")
+}
+
+func (h *HTTPServer) submitSandboxCommandKeyed(ctx context.Context, v Sandbox, input SandboxExecInput, p Principal, workflow bool, key string) (map[string]any, error) {
+	if p.CLI != nil && (key == "" || !workflow || p.CLI.sandboxGrantID == "" || len(input.Env) > 0) {
+		return nil, ErrForbidden
+	}
+	if key == "" && !sandboxStarting(v) {
 		if !workflow {
 			return h.sandboxExec(ctx, v, input, p.Actor)
 		}
@@ -40,7 +66,21 @@ func (h *HTTPServer) submitSandboxCommand(ctx context.Context, v Sandbox, input 
 		if err != nil {
 			return nil, err
 		}
-		return workflowJobView(job), nil
+		view := workflowJobView(job)
+		if input.preferInitialOutput {
+			if pair := sandboxInitialOutput(job); pair != nil {
+				view["initialOutput"] = pair
+			}
+		}
+		return view, nil
+	}
+	if key != "" {
+		if !validSandboxJobKey(key) {
+			return nil, fmt.Errorf("%w: idempotencyKey must be 8-128 visible ASCII characters", ErrConflict)
+		}
+		if len(input.SecretRefs) > 0 || (input.SecretRefs == nil && v.Environment != nil && len(v.Environment.SecretRefs) > 0) {
+			return nil, fmt.Errorf("%w: keyed sandbox jobs cannot use secret references", ErrConflict)
+		}
 	}
 	if _, _, err := validateSandboxCommand(input, 600); err != nil {
 		return nil, err
@@ -49,21 +89,28 @@ func (h *HTTPServer) submitSandboxCommand(ctx context.Context, v Sandbox, input 
 	if p.APIKey != nil {
 		q.apiKey = p.APIKey.ID
 	}
-	if q.actor.ID == "" || (q.actor.SessionID == "" && q.apiKey == "") {
+	if p.CLI != nil {
+		q.cliGrant = p.CLI.sandboxGrantID
+	}
+	if !q.validAuthority() {
 		return nil, ErrForbidden
 	}
 	var err error
 	if q.id, err = newID("job_"); err != nil {
 		return nil, err
 	}
-	plain, err := json.Marshal(input)
-	if err != nil {
-		return nil, err
-	}
-	defer clear(plain)
-	q.key, q.sealed, err = h.config.Secrets.seal(plain, q.binding())
-	if err != nil {
-		return nil, err
+	var keyHash, requestHash [32]byte
+	if key != "" {
+		keyHash = sha256.Sum256([]byte(key))
+		payload, err := json.Marshal([]any{key, q.actor.Kind, q.actor.ID, q.cliGrant, q.workflow, q.generation, input})
+		if err != nil {
+			return nil, err
+		}
+		requestHash = sha256.Sum256(payload)
+		clear(payload)
+		// Hash the original request before pinning an empty secret set. A
+		// delayed keyed command may never inherit a later secret grant.
+		input.SecretRefs = map[string]string{}
 	}
 	s := h.service.Store
 	tx, err := s.pool.Begin(ctx)
@@ -75,7 +122,29 @@ func (h *HTTPServer) submitSandboxCommand(ctx context.Context, v Sandbox, input 
 	if err != nil {
 		return nil, err
 	}
-	if live.Generation != q.generation || (!sandboxStarting(live) && sandboxMutationAllowed(live) != nil) || live.Setup.Status == "failed" {
+	if q.cliGrant != "" {
+		if _, err := s.cliSandboxGrant(ctx, tx, q.actor.ID, "", q.workspace, q.sandbox, q.cliGrant); err != nil {
+			return nil, err
+		}
+	}
+	if key != "" {
+		var priorHash []byte
+		var priorJob string
+		var priorGeneration int
+		err = tx.QueryRow(ctx, `SELECT request_hash,job_id,generation FROM sandbox_job_requests WHERE sandbox_id=$1 AND key_hash=$2`, q.sandbox, keyHash[:]).Scan(&priorHash, &priorJob, &priorGeneration)
+		switch {
+		case err == nil:
+			if !bytes.Equal(priorHash, requestHash[:]) || priorGeneration != live.Generation {
+				return nil, fmt.Errorf("%w: idempotency key was already used with a different job", ErrConflict)
+			}
+			out := sandboxJobView(wrencomputer.Job{ID: priorJob, Status: "queued"})
+			out["replayed"] = true
+			return out, nil
+		case !errors.Is(err, pgx.ErrNoRows):
+			return nil, err
+		}
+	}
+	if live.Generation != q.generation || (!sandboxStarting(live) && sandboxMutationAllowed(live) != nil) || live.Setup.Status == "failed" || live.DeleteRequested || live.SleepRequested {
 		return nil, fmt.Errorf("%w: sandbox changed before the command could queue", ErrConflict)
 	}
 	var full bool
@@ -85,8 +154,22 @@ func (h *HTTPServer) submitSandboxCommand(ctx context.Context, v Sandbox, input 
 	if full {
 		return nil, fmt.Errorf("%w: the sandbox command queue is full", ErrCapacity)
 	}
-	if _, err = tx.Exec(ctx, `INSERT INTO sandbox_command_queue (job_id,sandbox_id,generation,actor_kind,actor_id,session_id,api_key_id,workflow,key_id,payload)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, q.id, q.sandbox, q.generation, q.actor.Kind, q.actor.ID, q.actor.SessionID, q.apiKey, workflow, q.key, q.sealed); err != nil {
+	plain, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(plain)
+	q.key, q.sealed, err = h.config.Secrets.seal(plain, q.binding())
+	if err != nil {
+		return nil, err
+	}
+	if key != "" {
+		if _, err = tx.Exec(ctx, `INSERT INTO sandbox_job_requests(sandbox_id,key_hash,request_hash,generation,job_id,cli_grant_id) VALUES($1,$2,$3,$4,$5,$6)`, q.sandbox, keyHash[:], requestHash[:], q.generation, q.id, q.cliGrant); err != nil {
+			return nil, err
+		}
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO sandbox_command_queue (job_id,sandbox_id,generation,actor_kind,actor_id,session_id,api_key_id,workflow,key_id,payload,cli_grant_id)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, q.id, q.sandbox, q.generation, q.actor.Kind, q.actor.ID, q.actor.SessionID, q.apiKey, workflow, q.key, q.sealed, q.cliGrant); err != nil {
 		return nil, err
 	}
 	if err = tx.Commit(ctx); err != nil {
@@ -125,7 +208,24 @@ func (s *Store) stopQueuedSandboxJob(ctx context.Context, v Sandbox, id string, 
 	return job, found, err
 }
 
+func (q queuedSandboxCommand) validAuthority() bool {
+	if q.actor.ID == "" {
+		return false
+	}
+	if q.cliGrant != "" {
+		return q.workflow && q.actor.Kind == "human" && q.actor.SessionID == "" && q.apiKey == ""
+	}
+	return (q.actor.SessionID != "") != (q.apiKey != "")
+}
+
 func (s *Store) authorizeQueuedSandboxCommand(ctx context.Context, q queuedSandboxCommand) error {
+	if !q.validAuthority() {
+		return ErrForbidden
+	}
+	if q.cliGrant != "" {
+		_, err := s.cliSandboxGrant(ctx, s.pool, q.actor.ID, "", q.workspace, q.sandbox, q.cliGrant)
+		return err
+	}
 	var allowed bool
 	var err error
 	switch q.actor.Kind {
@@ -168,8 +268,8 @@ func (s *Store) claimSandboxCommand(ctx context.Context) (queuedSandboxCommand, 
 			AND (older.created_at,older.job_id)<(q.created_at,q.job_id))
 		ORDER BY q.created_at,q.job_id LIMIT 1 FOR UPDATE OF q SKIP LOCKED
 	) UPDATE sandbox_command_queue q SET state='dispatching',updated_at=now(),payload=NULL FROM head WHERE head.job_id=q.job_id
-	RETURNING q.job_id,head.workspace_id,q.sandbox_id,q.generation,q.actor_kind,q.actor_id,q.session_id,q.api_key_id,q.workflow,q.key_id,head.payload,
-	q.created_at <= now()-interval '15 minutes'`).Scan(&q.id, &q.workspace, &q.sandbox, &q.generation, &q.actor.Kind, &q.actor.ID, &q.actor.SessionID, &q.apiKey, &q.workflow, &q.key, &q.sealed, &q.expired)
+	RETURNING q.job_id,head.workspace_id,q.sandbox_id,q.generation,q.actor_kind,q.actor_id,q.session_id,q.api_key_id,q.workflow,q.key_id,q.cli_grant_id,head.payload,
+	q.created_at <= now()-interval '15 minutes'`).Scan(&q.id, &q.workspace, &q.sandbox, &q.generation, &q.actor.Kind, &q.actor.ID, &q.actor.SessionID, &q.apiKey, &q.workflow, &q.key, &q.cliGrant, &q.sealed, &q.expired)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return q, false, nil
 	}
@@ -208,6 +308,9 @@ func (h *HTTPServer) launchQueuedSandboxCommand(ctx context.Context, q queuedSan
 	if v.Phase != "ready" || v.Setup.Status == "failed" || sandboxSetupPending(v.Setup) {
 		return "failed", "The sandbox did not finish starting."
 	}
+	if q.cliGrant != "" && !h.config.CLIAuthEnabled {
+		return "cancelled", "Command access is no longer available."
+	}
 	if err = s.authorizeQueuedSandboxCommand(ctx, q); err != nil {
 		return "cancelled", "Command access is no longer available."
 	}
@@ -224,8 +327,11 @@ func (h *HTTPServer) launchQueuedSandboxCommand(ctx context.Context, q queuedSan
 	if q.workflow {
 		timeout = 3600
 	}
-	job, err := h.launchSandboxJob(ctx, v, input, q.actor, timeout, q.workflow, q.id)
+	job, err := h.launchSandboxJob(ctx, v, input, q.actor, timeout, q.workflow, &q)
 	if err != nil {
+		if errors.Is(err, ErrForbidden) {
+			return "cancelled", "Command access is no longer available."
+		}
 		if job.ID == q.id && job.Status == "unknown" {
 			return "", ""
 		} // recorded, inspect the existing guest job

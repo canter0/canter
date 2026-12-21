@@ -1,0 +1,28 @@
+.breakdown {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  margin: 12px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.breakdown div {
+  min-width: 0;
+}
+
+.breakdown dt {
+  color: var(--pricing-muted, #525e4e);
+  font-size: 12px;
+  line-height: 1.3;
+}
+
+.breakdown dd {
+  margin: 2px 0 0;
+  color: inherit;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 420px) {
+  .breakdown { grid-template-columns: minmax(0, 1fr); }
+}

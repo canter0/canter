@@ -25,7 +25,7 @@ const questions = [
   },
   {
     question: "Do I have to rewrite my GitHub Actions workflows?",
-    answer: "No. Try a manual job in a connected personal repository first. Each Canter job gets 60 minutes of execution free and stops at that limit. Keep required checks on your current runners until the trial works.",
+    answer: "No. Try a manual job in a connected personal repository first. The first hour of each Canter job is included. Longer jobs require paid execution in CI settings; access is limited.",
     href: "/ci",
     link: "Explore CI runners",
   },
