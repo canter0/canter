@@ -1,32 +1,27 @@
 ---
 title: Setup
-description: Connect GitHub, copy the runner label, point a job at it.
+description: Connect a personal repository and run a manual Linux check.
 ---
 
 ## 1. Connect GitHub
 
 In a CI-enabled Canter workspace, a workspace owner connects a personal GitHub installation for the repositories they want to test. Use a test repository first. Organization installations are not part of the current pilot.
 
-## 2. Copy the runner label
+## 2. Copy the starter
 
-The CI workspace lists pool status and the labels for each available runner size.
+Open **CI → Runners**. Wait until the pool is ready and the default runner size is available. Choose **Copy workflow** under **Try one job**. If it is missing, check the repository connection and default size in **CI settings**.
 
-## 3. Point jobs at the label
+With write access, add the copied workflow as `.github/workflows/try-canter.yml` on the repository's default branch. The workflow runs only when requested. It does not check out your code or request repository permissions for the job token.
 
-```yaml
-jobs:
-  test:
-    runs-on: canter-2vcpu-ubuntu-2404
-    timeout-minutes: 5
-    steps:
-      - run: uname -s
-```
+## 3. Run the check
 
-Move jobs selectively — there is no all-or-nothing migration. Jobs you don't touch keep running on GitHub-hosted runners.
+In GitHub, open **Actions → Try Canter → Run workflow**. The starter runs `uname -s` with a five-minute timeout. Look for `Linux` in the job log.
 
-## 4. Watch jobs run
+## 4. Check the result
 
-Recent jobs appear in the CI workspace with results, each linking back to the job in GitHub. Or inspect from the terminal:
+Open **Recent jobs** in Canter or follow the link to GitHub. Each job gets up to 60 free execution minutes, excluding queue time. Paid overrun is unavailable.
+
+Or inspect from the terminal:
 
 ```sh
 canter ci status --workspace WORKSPACE --env-file .canter/agent.env

@@ -1,30 +1,23 @@
 ---
 title: Runner sizes & billing
-description: Per-paid-minute billing, honest comparisons, and when to stay on GitHub-hosted runners.
+description: Linux runner sizes, the free execution limit, and when to keep using your current runners.
 ---
 
 ## Sizes
 
-| Runner | vCPUs | RAM | Per paid minute |
+| Runner | vCPUs | RAM | Label |
 | --- | --- | --- | --- |
-| Standard | 2 | 8 GiB | $0.002 |
-| Large | 4 | 16 GiB | $0.004 |
+| Standard | 2 | 8 GiB | `canter-2vcpu-ubuntu-2404` |
+| Large | 4 | 16 GiB | `canter-4vcpu-ubuntu-2404` |
 
-## Billing semantics
+Check **CI → Runners** for current availability. If the pool is not ready, new jobs cannot start. An available label does not reserve capacity.
 
-Canter meters job execution after the first hour of each run, not queue time or idle capacity. At the default rate, 20,000 paid minutes on the standard runner costs **$40**; the same paid minutes cost $120 at GitHub's published Linux rate and $80 at Blacksmith/WarpBuild's.
+## Free execution
 
-## The honest comparison
+Each admitted job gets 60 minutes of execution. Queue time and idle capacity do not count. The allowance resets for every job, including separate jobs in one workflow. There is no monthly minute quota. Runner availability and workspace limits still apply.
 
-| Provider | 2 vCPU-class, per minute | 4 vCPU-class, per minute |
-| --- | --- | --- |
-| Canter | $0.002 | $0.004 |
-| Sengi / Ubicloud | $0.001–$0.0012 | $0.002–$0.0025 |
-| Blacksmith / WarpBuild | $0.004 | $0.008 |
-| GitHub Actions / Depot / Namespace | $0.006 | $0.012 |
+Jobs stop at the free limit. A monthly spend cap does not enable paid overrun. The [runner comparison](/compare/github-actions-runners) shows reference rates, not charges you can incur in this pilot.
 
-Full source-linked table: [CI runner comparison](/compare/github-actions-runners).
+## Before switching
 
-## When to stay on GitHub-hosted runners
-
-Be honest with yourself before migrating: GitHub plans **include monthly minutes**. If your usage fits inside them, moving saves nothing and adds a vendor. Canter pays off when paid minutes are the bottleneck — heavy matrices, long suites, monorepos — or when you want your CI operated by the same agent boundary as your [sandboxes](/docs/sandboxes) and [VPS apps](/docs/vps).
+Keep longer jobs and required checks on your current runners until you have verified the tools and timing in a [test repository](/docs/ci/setup). If your GitHub plan already covers a job, moving it may not save you money.

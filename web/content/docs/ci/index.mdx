@@ -3,21 +3,18 @@ title: CI Runners
 description: Managed GitHub Actions runners in a personal-repository pilot.
 ---
 
-Canter CI is available in a personal-repository pilot. Keep your existing GitHub Actions workflows and change the runner label only for the jobs you want to try on Canter.
+Canter CI is a pilot for personal GitHub repositories. Each job gets **60 free minutes of execution** on a Linux runner. Queue time does not count. Jobs stop at the limit; paid overrun is unavailable.
 
-| Runner | vCPUs | RAM | Per paid minute | GitHub-hosted equivalent |
-| --- | --- | --- | --- | --- |
-| Standard | 2 | 8 GiB | $0.002 | $0.006 |
-| Large | 4 | 16 GiB | $0.004 | $0.012 |
+Try a [manual job](/docs/ci/setup) in a test repository before moving any required checks. A workspace owner connects GitHub. You need write access to the repository to add and run the workflow.
 
-## The shape of it
+## Get started
 
-- **[Setup](/docs/ci/setup)** — a workspace owner connects GitHub for a personal test repository; labels appear in the CI workspace.
+- **[Setup](/docs/ci/setup)** — Connect a test repository and try a manual check.
 - **[Runners](/docs/ci/runners)** — sizes, labels, billing semantics, and honest trade-offs.
 
 ## Programmatic access
 
-Inspect pool status and jobs without opening a browser:
+Inspect pool status and jobs without opening a browser. When a starter is available, the overview includes it as `starterWorkflow`. Inspection does not start a job.
 
 ```sh
 canter ci status  --workspace WORKSPACE --env-file .canter/agent.env
