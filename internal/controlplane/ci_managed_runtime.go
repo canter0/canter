@@ -408,6 +408,11 @@ func (r *CIManagedRuntime) Pool(ctx context.Context) CIPool {
 	if err != nil {
 		return CIPool{Ready: false, Status: "unavailable", Message: "CI infrastructure readiness could not be verified."}
 	}
+	if pool.Ready && r.scheduler != nil && r.scheduler.provisioner != nil {
+		for _, machine := range r.scheduler.provisioner.profile.Machines {
+			pool.SizeIDs = append(pool.SizeIDs, machine.SizeID)
+		}
+	}
 	return pool
 }
 

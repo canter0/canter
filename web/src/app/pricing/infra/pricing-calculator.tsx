@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { WorkspaceIcon } from "@/components/workspace-icon";
+import { ciPilotEstimate, ciPilotMinutes } from "@/lib/infrastructure-pricing";
 import { infraEstimate, infraEstimateLabel, infraSizeLabel, infraWorkloads, isInfraWorkload, vpsRuntimeOptions, type InfraWorkload } from "@/lib/pricing-estimate";
 import styles from "../pricing.module.css";
 
@@ -10,14 +11,15 @@ export function PricingCalculator() {
   const config = infraWorkloads[workload];
   const [size, setSize] = useState(infraWorkloads.vps.sizes[0].id);
   const [amount, setAmount] = useState(String(infraWorkloads.vps.defaultAmount));
-  const estimate = infraEstimate(workload, size, Number(amount));
+  const pilot = workload === "ci";
+  const estimate = pilot ? ciPilotEstimate(size, Number(amount)) : infraEstimate(workload, size, Number(amount));
 
   function changeWorkload(value: string) {
     if (!isInfraWorkload(value)) return;
     const next = infraWorkloads[value];
     setWorkload(value);
     setSize(next.sizes[0].id);
-    setAmount(String(next.defaultAmount));
+    setAmount(String(value === "ci" ? 10 : next.defaultAmount));
   }
 
   return (
@@ -38,13 +40,13 @@ export function PricingCalculator() {
             </select>
           </label>
           <label>
-            <span>{config.amountLabel}</span>
+            <span>{pilot ? "Minutes per job" : config.amountLabel}</span>
             {workload === "vps" ? (
               <select name="amount" value={amount} onChange={event => setAmount(event.target.value)}>
                 {vpsRuntimeOptions.map(hours => <option key={hours} value={hours}>{hours} hours</option>)}
               </select>
             ) : (
-              <input name="amount" type="number" inputMode="numeric" value={amount} min={1} max={config.max} step={1} onChange={event => setAmount(event.target.value)} required />
+              <input name={pilot ? "jobMinutes" : "amount"} type="number" inputMode="numeric" value={amount} min={1} max={pilot ? ciPilotMinutes : config.max} step={1} onChange={event => setAmount(event.target.value)} required />
             )}
           </label>
         </div>
@@ -52,7 +54,7 @@ export function PricingCalculator() {
           <div role="status">
             <p>Estimated compute</p>
             <div className={styles.estimate}>
-              {estimate ? <>{infraEstimateLabel(estimate.total)} <span>/ month</span></> : "—"}
+              {estimate ? <>{infraEstimateLabel(estimate.total)} <span>{pilot ? "/ job" : "/ month"}</span></> : "—"}
             </div>
           </div>
           <button type="submit" className={styles.primaryButton} disabled={!estimate}>
@@ -63,6 +65,7 @@ export function PricingCalculator() {
       <p className={styles.note}>
         Compute estimate in USD, before tax.
         {workload === "sandboxes" ? " Sandbox rates vary by configuration and tariff." : null}
+        {pilot ? " Each job gets 60 free minutes of execution. Queue time does not count. Longer jobs stop at the limit." : null}
       </p>
     </section>
   );

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -106,7 +107,8 @@ func (h *HTTPServer) ciOverviewView(ctx context.Context, p Principal, workspaceI
 	} else if h.config.CI.Managed != nil {
 		pool = h.config.CI.Managed.Pool(ctx)
 	}
-	features := ciFeatureList(h.ciConfigured(), cacheReady)
+	configured := h.ciConfigured()
+	features := ciFeatureList(configured, cacheReady)
 	logsAvailable := h.config.CI.Managed != nil && h.config.CI.Managed.logsAvailable()
 	if s := h.config.CI.ManagedService; s != nil {
 		s.mu.Lock()
@@ -134,7 +136,7 @@ func (h *HTTPServer) ciOverviewView(ctx context.Context, p Principal, workspaceI
 		}
 	}
 	catalog, _ := pricing.CICatalogForVersion(h.service.Store.ciAdmissionRateVersion(workspaceID))
-	return CIOverview{
+	view := CIOverview{
 		Enabled:       enabled,
 		Pool:          pool,
 		Pricing:       catalog,
@@ -142,7 +144,34 @@ func (h *HTTPServer) ciOverviewView(ctx context.Context, p Principal, workspaceI
 		Installations: installations,
 		Jobs:          jobs,
 		Features:      features,
-	}, nil
+	}
+	if configured {
+		view.StarterWorkflow = ciStarterWorkflow(view)
+	}
+	return view, nil
+}
+
+func ciStarterWorkflow(view CIOverview) string {
+	if !view.Enabled || !view.Pool.Ready || view.Pricing.FreeSecondsPerRun < 300 || view.Settings.PaidOverrunEnabled {
+		return ""
+	}
+	if !slices.ContainsFunc(view.Installations, func(i CIInstallation) bool { return i.personal && i.Status == "active" && i.RepositoryCount > 0 }) {
+		return ""
+	}
+	size, ok := pricing.FindCIContract(view.Pricing.Version, view.Settings.DefaultSize)
+	if !ok || !slices.Contains(view.Pool.SizeIDs, size.ID) {
+		return ""
+	}
+	return fmt.Sprintf(`name: Try Canter
+on: workflow_dispatch
+permissions: {}
+jobs:
+  try-canter:
+    runs-on: %s
+    timeout-minutes: 5
+    steps:
+      - run: uname -s
+`, size.Label)
 }
 
 var errCIRepoUnavailable = errors.New("repository access could not be verified")
@@ -312,7 +341,7 @@ func (h *HTTPServer) ciSettingsPatch(w http.ResponseWriter, r *http.Request, p P
 	}
 	settings.DefaultSize = size.ID
 	if settings.PaidOverrunEnabled {
-		writeError(w, http.StatusConflict, errors.New("Paid overrun is not yet available; metering and runner runtime are not activated."))
+		writeError(w, http.StatusConflict, errors.New("Paid overrun is unavailable. Each job stops at its free execution limit."))
 		return
 	}
 	if settings.RetainFailedMinutes != 0 {

@@ -60,6 +60,13 @@ export function ciRuntimeCost(shape: RunnerSize, paidMinutes: number) {
   return fixed(shape.perMinute * paidMinutes);
 }
 
+export const ciPilotMinutes = 60;
+export function ciPilotEstimate(sizeId: string, minutes: number) {
+  const size = runnerSizes.find(option => option.id === sizeId);
+  if (!size || !Number.isSafeInteger(minutes) || minutes < 1 || minutes > ciPilotMinutes) return null;
+  return { total: fixed(0), description: `a ${minutes}-minute GitHub Actions job on a ${size.cpu} vCPU, ${size.ram} GiB Canter runner in the free pilot` };
+}
+
 export function sandboxComparison(shape: Size, sessions: number, hoursPerSession: number, cpuBusy: number, peak: number) {
   const hours = sessions * hoursPerSession;
   const { cpu, ram } = shape;

@@ -25,8 +25,8 @@ const questions = [
   },
   {
     question: "Do I have to rewrite my GitHub Actions workflows?",
-    answer: "You can keep your workflow and point the jobs you want to move at a Canter runner. Check that the runner has the tools and environment those steps expect.",
-    href: "/#workload-ci",
+    answer: "No. Try a manual job in a connected personal repository first. Each Canter job gets 60 minutes of execution free and stops at that limit. Keep required checks on your current runners until the trial works.",
+    href: "/ci",
     link: "Explore CI runners",
   },
 ];

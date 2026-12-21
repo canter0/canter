@@ -1,13 +1,13 @@
 import Link from "next/link";
 import {
-  ComparisonFAQ, ComparisonPage, DualCostTable, priceLabel,
+  ComparisonFAQ, ComparisonPage, DualCostTable,
 } from "@/components/comparison-page";
 import { WorkspaceIcon } from "@/components/workspace-icon";
 import { ciComparison, runnerSizes, type Estimate } from "@/lib/infrastructure-pricing";
 import { publicPageMetadata, siteOrigin } from "@/lib/seo";
 import styles from "@/components/comparison.module.css";
 
-export const metadata = publicPageMetadata("/compare/github-actions-runners", "GitHub Actions Runner Pricing — Canter", "Compare Canter managed GitHub Actions runners against GitHub-hosted and third-party runners at 5,000 and 20,000 paid minutes per month.");
+export const metadata = publicPageMetadata("/compare/github-actions-runners", "GitHub Actions Runner Pricing — Canter", "Compare reference list rates for Canter managed GitHub Actions runners against GitHub-hosted and third-party runners. The pilot stops each job at 60 free minutes.");
 
 function compare(index: number) {
   const size = runnerSizes[index];
@@ -25,7 +25,7 @@ const sizes = [compare(0), compare(1)];
 const faq = [
   {
     question: "How do Canter runner prices compare to GitHub-hosted runners?",
-    answer: "Canter's default rates are $0.002 per paid minute for 2 vCPUs / 8 GiB and $0.004 for 4 vCPUs / 16 GiB, versus published GitHub Actions Linux rates of $0.006 and $0.012 for comparable sizes. At 20,000 paid minutes that is $40 or $80 on Canter versus $120 or $240 on GitHub Actions.",
+    answer: "These are reference list rates only, not charges available in the pilot. Canter's reference rates are $0.002 per paid minute for 2 vCPUs / 8 GiB and $0.004 for 4 vCPUs / 16 GiB, versus published GitHub Actions Linux rates of $0.006 and $0.012 for comparable sizes.",
   },
   {
     question: "When are GitHub-hosted runners a better fit?",
@@ -33,7 +33,7 @@ const faq = [
   },
   {
     question: "When is Canter a better fit?",
-    answer: "Canter can fit better when paid minutes are the bottleneck: you keep your workflow files and point chosen jobs at a Canter runner label.",
+    answer: "Try Canter for jobs that finish within an hour. Keep longer jobs on your current runners while paid overrun is unavailable.",
   },
   {
     question: "Do I have to rewrite my workflows?",
@@ -46,7 +46,7 @@ const pageJsonLd = {
   "@type": "WebPage",
   name: "GitHub Actions Runner Pricing — Canter",
   url: `${siteOrigin}/compare/github-actions-runners`,
-  description: "Compare Canter managed GitHub Actions runners against GitHub-hosted and third-party runners at 5,000 and 20,000 paid minutes per month.",
+  description: "Compare reference list rates for Canter managed GitHub Actions runners against GitHub-hosted and third-party runners. The pilot stops each job at 60 free minutes.",
   isPartOf: { "@type": "WebSite", name: "Canter", url: siteOrigin },
 };
 
@@ -55,7 +55,7 @@ export default function CompareRunnersPage() {
     <ComparisonPage
       landingPath="/compare/github-actions-runners"
       title="GitHub Actions runner pricing"
-      description={`Canter managed Linux runners: ${priceLabel({ low: runnerSizes[0].perMinute, high: runnerSizes[0].perMinute }, 3)} per paid minute at 2 vCPUs · 8 GiB and ${priceLabel({ low: runnerSizes[1].perMinute, high: runnerSizes[1].perMinute }, 3)} at 4 vCPUs · 16 GiB.`}
+      description="The personal-repository pilot includes 60 free minutes per job. Jobs stop at that limit. The tables compare reference rates, not charges you can incur in the pilot."
       jsonLd={pageJsonLd}
     >
       {sizes.map(({ size, rows }) => (
@@ -75,8 +75,8 @@ export default function CompareRunnersPage() {
           the estimate above applies the published per-minute rates to paid usage. Plan fees, storage, and concurrency limits are separate.
         </p>
         <p className={styles.copy}>
-          GitHub-hosted runners can fit better when your usage stays inside included minutes or you want no additional vendor. Canter can fit better when
-          paid minutes dominate: keep your workflows and point chosen jobs at a Canter runner label.
+          GitHub-hosted runners can fit better when your usage stays inside included minutes or you want no additional vendor. Try Canter for jobs that finish within an hour.
+          Keep longer jobs on your current runners while paid overrun is unavailable.
         </p>
         <div className={styles.ctaRow}>
           <a href="/products/start?product=ci" className={styles.primaryButton}>Set up a Canter runner</a>

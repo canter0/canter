@@ -19,7 +19,7 @@ const tours = {
   ],
   CI: [
     { title: "Your workflow, on Canter", text: "Connect a GitHub repository and choose which jobs run on Canter. Follow each run from the first command to the final check." },
-    { title: "Try a single job", text: "Copy a label from Runners into the job’s runs-on field. Push your change, then open Recent jobs to see its logs." },
+    { title: "Try a single job", text: "Copy the manual workflow from Runners into a connected test repository. Start it from GitHub Actions and follow it in Recent jobs." },
   ],
 };
 
@@ -36,7 +36,7 @@ function pricingSlide(pricing?: CIPricing) {
   const free = pricing.freeSecondsPerRun;
   return {
     title: free === 3600 ? "A free hour for every job" : free ? `${freePeriodText(free)} free per job` : "Runner usage",
-    text: free ? `Free time resets with every job. ${monthlyQuotaText(pricing.monthlyMinuteLimit)} ${free === 3600 ? "A 45-minute build and a separate 38-minute test both run free." : "Paid overrun is optional."}` :
+    text: free ? `Free time resets with every job. ${monthlyQuotaText(pricing.monthlyMinuteLimit)} ${free === 3600 ? "A 45-minute build and a separate 38-minute test both run free. " : ""}Jobs stop at the free limit.` :
       "Check Runners for the current usage rates and limits.",
   };
 }

@@ -12,7 +12,7 @@ import { ArrowLeft, Check, GitBranch, Server, TriangleAlert } from "lucide-react
 import { ProviderIcon } from "@/components/provider-icon";
 import { CiJobList, CiNavigation } from "./ci-jobs";
 import { CiJobDetail } from "./ci-job-detail";
-import { CiRunners, CiSettings, CopyLabel } from "./ci-settings";
+import { CIStarter, CiRunners, CiSettings } from "./ci-settings";
 import { CanterAPIError, canterFetch, type Workspace } from "@/lib/canter-api";
 import { existingCIPath, freePeriodText, safeGitHubURL, type CIExistingInstallation, type CIJob, type CIOverview } from "@/lib/ci";
 import styles from "@/components/workspace.module.css";
@@ -123,18 +123,17 @@ function CiDashboard({ workspace, memberships, productName }: { workspace: Works
   const connected = overview?.enabled && !!overview.installations.length;
   const ready = (id: string) => overview?.features.some(feature => feature.id === id && feature.status === "available") === true;
   const githubReady = ready("github-app");
-  const defaultRunner = overview?.pricing.sizes.find(size => size.id === overview.settings.defaultSize || size.label === overview.settings.defaultSize);
   const connection = owner ? <>
     {existing && !connected ? <div role="status" className={ci.installChoice}>
       <p>Connect {existing.install.selection === "all" ? "all repositories" : "selected repositories"} from @{existing.install.owner} to {workspace.name}?</p>
       <button className={styles.primaryButton} onClick={() => window.location.assign(existing.path)}>Connect installation</button>
       <button className={styles.secondaryButton} onClick={() => window.location.assign(existing.github)}>Manage on GitHub</button>
     </div> : <button className={connected ? styles.secondaryButton : styles.primaryButton} disabled={connecting || !githubReady} onClick={() => void connectGitHub()}>
-      <ProviderIcon provider="github" />{connecting ? "Connecting…" : connected ? "Connect another organization" : "Connect GitHub"}
+      <ProviderIcon provider="github" />{connecting ? "Connecting…" : connected ? "Manage GitHub connection" : "Connect GitHub"}
     </button>}
     {!githubReady && <p role="status">GitHub connections aren’t available yet.</p>}
     {connectError && <p role="alert" className={styles.error}>{connectError}</p>}
-  </> : !connected && <p>Ask an organization owner to connect GitHub.</p>;
+  </> : !connected && <p>Ask a workspace owner to connect GitHub.</p>;
 
   return <AppShell active="CI" pageTitle={productName} sidebarContent={close => <>
     <CiNavigation onNavigate={close} view={view} repository={repository} jobs={connected ? overview.jobs : []} />
@@ -147,10 +146,13 @@ function CiDashboard({ workspace, memberships, productName }: { workspace: Works
           <TriangleAlert size={16} />Jobs can’t start until the runner pool is ready. Keep required checks on your current runners.
           <Link href="/app/ci?view=runners">View runners</Link>
         </div>}
-        {view === "runners" ? <CiRunners overview={overview} /> :
+        {view === "runners" ? <CiRunners overview={overview} loadError={loadError} /> :
           view === "settings" ? <CiSettings base={base} overview={overview} owner={owner} connection={connection}
             overrunReady={ready("paid-overrun")} cacheReady={ready("cache")}
-            onSaved={settings => setOverview(current => current ? { ...current, settings } : current)} /> :
+            onSaved={settings => {
+              setOverview(current => current ? { ...current, settings, starterWorkflow: undefined } : current);
+              void load();
+            }} /> :
           !connected ? <CiSetup connection={connection} freeSeconds={overview.pricing.freeSecondsPerRun} /> :
           selected ? <>
             <Link className={ci.back} href={href({ job: null, workspace: null, line: null, view: null })}><ArrowLeft size={15} />Recent jobs</Link>
@@ -159,15 +161,14 @@ function CiDashboard({ workspace, memberships, productName }: { workspace: Works
               canCancel={ready("job-cancel")} onJobUpdate={applyJob} />
           </> : !overview.jobs.length ? <>
             <h1>Recent jobs</h1>
-            <div className={ci.empty}>
+            {!loadError && overview.pool.ready && overview.starterWorkflow ? <CIStarter overview={overview} /> : <div className={ci.empty}>
               <Server size={24} />
               <h2>No jobs yet</h2>
-              <p>Set <code>runs-on</code> in your GitHub Actions workflow to use a Canter runner.</p>
-              {defaultRunner && overview.pool.ready && <div className={ci.example}>
-                <code>runs-on: {defaultRunner.label}</code><CopyLabel label={defaultRunner.label} disabled={false} />
-              </div>}
+              {loadError ? <p>Refresh CI to check runner availability.</p> : overview.pool.ready ?
+                <p>Check that a personal repository is connected and the default runner is available.</p> :
+                <p>Set <code>runs-on</code> in your GitHub Actions workflow to use a Canter runner after the pool is ready.</p>}
               <Link className={ci.back} href="/app/ci?view=runners">View runner labels</Link>
-            </div>
+            </div>}
           </> : <CiJobList jobs={overview.jobs} query={jobFilter} onSearch={setJobFilter} status={status} repository={repository} onFilter={setUrl}
             hrefForJob={job => href({ job, workspace: workspace.id, line: null, view: null })} />}
       </>}
@@ -181,7 +182,7 @@ function CiSetup({ connection, freeSeconds }: { connection: ReactNode; freeSecon
       <span><GitBranch size={20} /></span><span><Server size={22} /></span><span><Check size={20} /></span>
     </div>
     <h1>Run GitHub Actions on Canter</h1>
-    <p>Connect a repository to run your workflows here.{freeSeconds > 0 && <> Each job includes {freePeriodText(freeSeconds)} free.</>}</p>
+    <p>Connect a personal repository to run your workflows here.{freeSeconds > 0 && <> Each job includes {freePeriodText(freeSeconds)} free.</>}</p>
     {connection}
   </div>;
 }

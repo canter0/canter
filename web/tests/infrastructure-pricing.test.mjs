@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  ciComparison, runnerSizes, sandboxComparison, sandboxRuntimeCost, sandboxSizes,
+  ciComparison, ciPilotEstimate, ciPilotMinutes, runnerSizes, sandboxComparison, sandboxRuntimeCost, sandboxSizes,
 } from '../src/lib/infrastructure-pricing.ts';
 
 const usd = amount => amount.toFixed(2);
@@ -42,4 +42,21 @@ test('CI runner rates and comparison rows', () => {
   const largeByName = Object.fromEntries(large.rows.map(row => [row.name, row]));
   assert.equal(largeByName.Canter.low, 80);
   assert.equal(largeByName['GitHub Actions'].low, 240);
+});
+
+test('CI pilot estimate is free for either runner size at one and sixty minutes', () => {
+  for (const size of runnerSizes) {
+    for (const minutes of [1, ciPilotMinutes]) {
+      const estimate = ciPilotEstimate(size.id, minutes);
+      assert.equal(estimate.total.low, 0);
+      assert.equal(estimate.total.high, 0);
+      assert.match(estimate.description, new RegExp(`^a ${minutes}-minute GitHub Actions job`));
+      assert.match(estimate.description, new RegExp(`${size.cpu} vCPU, ${size.ram} GiB Canter runner`));
+    }
+  }
+});
+
+test('CI pilot estimate rejects invalid durations and runner sizes', () => {
+  for (const minutes of [Number.NaN, 0, 61, 1.5]) assert.equal(ciPilotEstimate('2x8', minutes), null);
+  assert.equal(ciPilotEstimate('unknown', 10), null);
 });

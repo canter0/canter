@@ -751,7 +751,7 @@ func TestCIManagedRuntimePool(t *testing.T) {
 		rt.running.Store(true)
 		defer rt.running.Store(false)
 		pool := poolStatus(rt, fx.ctx)
-		if pool.Ready || pool.Status != "unfunded" {
+		if pool.Ready || pool.Status != "unfunded" || len(pool.SizeIDs) != 0 {
 			t.Fatalf("pool: %+v", pool)
 		}
 	})
@@ -803,6 +803,9 @@ func TestCIManagedRuntimePool(t *testing.T) {
 		pool := poolStatus(rt, fx.ctx)
 		if !pool.Ready || pool.Status != "ready" {
 			t.Fatalf("pool: %+v", pool)
+		}
+		if got, want := strings.Join(pool.SizeIDs, ","), "linux-x64-2,linux-x64-4"; got != want {
+			t.Fatalf("pool size IDs: %q want %q", got, want)
 		}
 	})
 

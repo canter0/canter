@@ -898,7 +898,7 @@ func (h *HTTPServer) ciBuildJobDocument(fullName string, job *ciWorkflowJobPaylo
 	case blockedReason != "":
 		queueReason = blockedReason
 	case status == "queued":
-		queueReason = "The CI runner backend has not been activated."
+		queueReason = "Waiting for a matching runner. Queue time does not count toward the free limit."
 	case status == "running":
 		queueReason = "Reported by GitHub but not running on a Canter-managed runner; it is not billed."
 	}

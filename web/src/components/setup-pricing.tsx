@@ -13,14 +13,14 @@ export function estimate({ type, units }: Example) {
   const rows: ComparisonRow[] = ci
     ? ciComparison(runnerSizes[0], count).rows.filter(row => ["Canter", "Blacksmith", "GitHub Actions"].includes(row.name))
     : sandboxComparison(entrySandboxSize, 1, count, 100, 1).rows.filter(row => ["Canter", "Daytona"].includes(row.name));
-  const amount = count.toLocaleString("en-US") + (ci ? " minutes" : count === 1 ? " hour" : " hours");
+  const amount = count.toLocaleString("en-US") + (ci ? " paid minutes" : count === 1 ? " hour" : " hours");
   const prices = rows.map(row => ({
     ...row,
     value: money.format(row.low) + (row.high > row.low ? "–" + money.format(row.high) : ""),
   }));
   return {
     amount,
-    summary: (ci ? "CI" : "Sandbox") + " · " + amount + " · " + prices[0].value + " estimated",
+    summary: (ci ? "CI reference" : "Sandbox") + " · " + amount + " · " + prices[0].value + " estimated",
     shape: ci ? "2 vCPU Linux runner" : "1 vCPU, 2 GiB of RAM",
     rows: prices,
   };
@@ -48,7 +48,7 @@ export function PricingControls({ example, update }: { example: Example; update:
         </div>
       </div>
       <p className={styles.estimate} aria-live="polite">
-        On Canter, {amount} of {example.type === "ci" ? "CI" : "sandbox time"} would cost <strong>{rows[0].value}</strong> before credits.
+        {example.type === "ci" ? <>Reference rate: <strong>{rows[0].value}</strong> for {amount}. Pilot jobs stop at 60 free minutes.</> : <>On Canter, {amount} of sandbox time would cost <strong>{rows[0].value}</strong> before credits.</>}
       </p>
       <details className={styles.sources}>
         <summary>Rates and sources</summary>
@@ -66,7 +66,7 @@ export function PricingPreview({ example }: { example: Example }) {
   // A fixed scale per workload lets the bars respond to the selected runtime.
   const ceiling = Math.max(...rows.map(row => row.high)) * 50 / example.units;
   return <div className={styles.chart}>
-    <p>{example.type === "ci" ? "CI" : "Sandbox"} · {amount}<small>Estimated USD before credits</small></p>
+    <p>{example.type === "ci" ? "CI reference" : "Sandbox"} · {amount}<small>Estimated USD before credits</small></p>
     {rows.map(row => <div key={row.name}>
       <span>{row.name}</span><strong>{row.value}</strong>
       <i style={{ transform: `scaleX(${row.high / ceiling})` }} />
