@@ -79,7 +79,7 @@ if [ "$1" = "env" ] && [ "$2" = "GOMOD" ]; then printf '%s\\n' "${join(dir, 'go.
   assert.equal(result.code, 0, result.stderr);
   const log = readFileSync(goLog, 'utf8');
   assert.match(log, /GOTOOLCHAIN=local GOWORK=off env GOMOD/);
-  assert.match(log, /GOTOOLCHAIN=local GOWORK=off get github\.com\/canter0\/canter-sdk-go@v0\.2\.0/);
+  assert.match(log, /GOTOOLCHAIN=local GOWORK=off get github\.com\/canter0\/canter-sdk-go@v0\.3\.0/);
   assert.match(result.stdout, /example\.com\/app/);
 });
 
