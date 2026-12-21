@@ -96,13 +96,13 @@ export const publicProducts = {
     icon: "pipeline",
     hero: {
       title: "Run GitHub Actions on Canter.",
-      description: "Use Canter-managed runners for your workflow jobs.",
+      description: "Each job gets 60 minutes free on a Canter Linux runner. Try one job in a personal GitHub repository.",
     },
     sections: [
-      { title: "Choose a runner for your job.", description: "Copy the runner label from the CI workspace and use it in your workflow." },
-      { title: "Connect GitHub and run a workflow.", description: "An organisation owner connects GitHub so jobs can run on Canter." },
+      { title: "Keep your existing checks.", description: "Try a manual workflow first. Check the tools your job needs before switching its runs-on label." },
+      { title: "Connect a personal repository.", description: "When the pool is ready, copy the starter workflow from Runners. Jobs stop at 60 minutes. There is no paid overrun in the pilot." },
     ],
-    prompt: "Help me set up a Canter runner for GitHub Actions. Ask which repository and workflow I want to use, then help me choose a runner and update the workflow.",
+    prompt: "Help me try one free GitHub Actions job in a personal test repository. Check runner availability and show the manual starter workflow before making any changes.",
   },
   "ci-workspace": {
     path: "/ci/workspace",

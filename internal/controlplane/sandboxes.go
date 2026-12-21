@@ -687,6 +687,8 @@ func (h *HTTPServer) RequestSandboxSleep(ctx context.Context, workspace, id stri
 	if result.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	signalSandboxWorker(h.sandboxWake)
+	signalSandboxWorker(h.sandboxCommandsWake)
 	_ = h.service.Store.Audit(ctx, workspace, actor, "sandbox.slept", id, map[string]any{})
 	return nil
 }
@@ -853,6 +855,8 @@ func (h *HTTPServer) RequestSandboxDelete(ctx context.Context, workspace, id str
 	if result.RowsAffected() == 0 {
 		return ErrNotFound
 	}
+	signalSandboxWorker(h.sandboxWake)
+	signalSandboxWorker(h.sandboxCommandsWake)
 	_ = h.service.Store.Audit(ctx, workspace, actor, "sandbox.deleted", id, map[string]any{})
 	return nil
 }
@@ -998,8 +1002,17 @@ func (d *SandboxDispatcher) Run(ctx context.Context) error {
 	if d.Server == nil {
 		return fmt.Errorf("sandbox dispatcher has no server")
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	commandsDone := make(chan struct{})
+	go func() {
+		defer close(commandsDone)
+		d.runQueuedSandboxCommands(ctx)
+	}()
+	defer func() {
+		cancel()
+		<-commandsDone
+	}()
 	go d.runSandboxHistory(ctx)
-	go d.runQueuedSandboxCommands(ctx)
 	// Snapshot GC loop — bounded runs, no overlap, stops with Run.
 	go func() {
 		gc := time.NewTicker(time.Minute)

@@ -158,8 +158,7 @@ func (s *Store) authorizeQueuedSandboxCommand(ctx context.Context, q queuedSandb
 
 // Claim just the oldest item on a given machine. A claim is irreversible:
 // losing a worker after a guest RPC must never replay a shell command.
-func (h *HTTPServer) dispatchSandboxCommand(ctx context.Context) (bool, error) {
-	s := h.service.Store
+func (s *Store) claimSandboxCommand(ctx context.Context) (queuedSandboxCommand, bool, error) {
 	var q queuedSandboxCommand
 	err := s.pool.QueryRow(ctx, `WITH head AS (
 		SELECT q.job_id,b.workspace_id,q.payload FROM sandbox_command_queue q JOIN sandboxes b ON b.id=q.sandbox_id
@@ -172,11 +171,17 @@ func (h *HTTPServer) dispatchSandboxCommand(ctx context.Context) (bool, error) {
 	RETURNING q.job_id,head.workspace_id,q.sandbox_id,q.generation,q.actor_kind,q.actor_id,q.session_id,q.api_key_id,q.workflow,q.key_id,head.payload,
 	q.created_at <= now()-interval '15 minutes'`).Scan(&q.id, &q.workspace, &q.sandbox, &q.generation, &q.actor.Kind, &q.actor.ID, &q.actor.SessionID, &q.apiKey, &q.workflow, &q.key, &q.sealed, &q.expired)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+		return q, false, nil
 	}
 	if err != nil {
-		return false, err
+		return q, false, err
 	}
+	return q, true, nil
+}
+
+func (h *HTTPServer) runClaimedSandboxCommand(ctx context.Context, q queuedSandboxCommand) error {
+	s := h.service.Store
+	var err error
 	state, reason := h.launchQueuedSandboxCommand(ctx, q)
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()
@@ -185,7 +190,7 @@ func (h *HTTPServer) dispatchSandboxCommand(ctx context.Context) (bool, error) {
 	} else {
 		_, err = s.pool.Exec(cleanup, `UPDATE sandbox_command_queue SET state=$2,failure=$3,updated_at=now() WHERE job_id=$1 AND state='dispatching'`, q.id, state, reason)
 	}
-	return true, err
+	return err
 }
 
 func (h *HTTPServer) launchQueuedSandboxCommand(ctx context.Context, q queuedSandboxCommand) (string, string) {
@@ -233,12 +238,25 @@ func (d *SandboxDispatcher) runQueuedSandboxCommands(ctx context.Context) {
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	var nextCleanup time.Time
+	// Claim only when there is a free slot. The SQL head check serializes each
+	// sandbox across replicas, without holding a connection during guest I/O.
+	const parallelism = 4
+	done := make(chan struct{}, parallelism)
+	active := 0
+	defer func() {
+		for active > 0 {
+			<-done
+			active--
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-tick.C:
 		case <-d.Server.sandboxCommandsWake:
+		case <-done:
+			active--
 		}
 		if time.Now().After(nextCleanup) {
 			s := d.Server.service.Store
@@ -258,16 +276,23 @@ func (d *SandboxDispatcher) runQueuedSandboxCommands(ctx context.Context) {
 			}
 			nextCleanup = time.Now().Add(time.Minute)
 		}
-		for range 16 {
+		for active < parallelism && ctx.Err() == nil {
 			op, cancel := context.WithTimeout(ctx, 30*time.Second)
-			found, err := d.Server.dispatchSandboxCommand(op)
-			cancel()
-			if err != nil && ctx.Err() == nil {
-				slog.Warn("sandbox command dispatch", "error", err)
-			}
+			q, found, err := d.Server.service.Store.claimSandboxCommand(op)
 			if err != nil || !found {
+				cancel()
+				if err != nil && ctx.Err() == nil {
+					slog.Warn("sandbox command claim", "error", err)
+				}
 				break
 			}
+			active++
+			go func() {
+				defer func() { cancel(); done <- struct{}{} }()
+				if err := d.Server.runClaimedSandboxCommand(op, q); err != nil && ctx.Err() == nil {
+					slog.Warn("sandbox command dispatch", "error", err)
+				}
+			}()
 		}
 	}
 }

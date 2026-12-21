@@ -6,7 +6,19 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/canter0/canter/internal/wrencomputer"
+	"github.com/canter0/canter/sdk"
 )
+
+func (h *HTTPServer) dispatchSandboxCommand(ctx context.Context) (bool, error) {
+	q, ok, err := h.service.Store.claimSandboxCommand(ctx)
+	if !ok || err != nil {
+		return ok, err
+	}
+	return true, h.runClaimedSandboxCommand(ctx, q)
+}
 
 func submitWaitingJob(t *testing.T, f *sandboxFixtureT, v Sandbox, path, command string) string {
 	t.Helper()
@@ -20,6 +32,56 @@ func submitWaitingJob(t *testing.T, f *sandboxFixtureT, v Sandbox, path, command
 		t.Fatalf("unsafe queue receipt: %s", res.Body)
 	}
 	return job.JobID
+}
+
+func startCommandQueueLoop(t *testing.T, f *sandboxFixtureT) (context.CancelFunc, <-chan struct{}) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		(&SandboxDispatcher{Server: f.h}).runQueuedSandboxCommands(ctx)
+		close(done)
+	}()
+	signalSandboxWorker(f.h.sandboxCommandsWake)
+	t.Cleanup(func() { joinCommandQueueLoop(t, cancel, done) })
+	return cancel, done
+}
+
+func joinCommandQueueLoop(t *testing.T, cancel context.CancelFunc, done <-chan struct{}) {
+	t.Helper()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("command dispatcher did not join")
+	}
+}
+
+func waitForQueueState(t *testing.T, f *sandboxFixtureT, id, want string) {
+	t.Helper()
+	deadline := time.After(3 * time.Second)
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		var state string
+		if err := f.s.pool.QueryRow(context.Background(), `SELECT state FROM sandbox_command_queue WHERE job_id=$1`, id).Scan(&state); err == nil && state == want {
+			return
+		}
+		select {
+		case <-deadline:
+			t.Fatalf("job %s did not reach state %s", id, want)
+		case <-tick.C:
+		}
+	}
+}
+
+func drainSandboxSignal(ch chan struct{}) {
+	for {
+		select {
+		case <-ch:
+		default:
+			return
+		}
+	}
 }
 
 func TestSandboxCommandQueueAPI(t *testing.T) {
@@ -196,6 +258,23 @@ func TestSandboxDispatchHintsFollowCommit(t *testing.T) {
 		}
 	}
 	check(f.h.sandboxWake)
+	lifecycle := f.create(t, "wake-lifecycle", "free-1x1", http.StatusAccepted)
+	drainSandboxSignal(f.h.sandboxWake)
+	drainSandboxSignal(f.h.sandboxCommandsWake)
+	if err := f.h.RequestSandboxSleep(ctx, lifecycle.WorkspaceID, lifecycle.ID, sdk.ActorRef{Kind: "human", ID: f.account.ID}); err != nil {
+		t.Fatal(err)
+	}
+	check(f.h.sandboxWake)
+	check(f.h.sandboxCommandsWake)
+	drainSandboxSignal(f.h.sandboxWake)
+	drainSandboxSignal(f.h.sandboxCommandsWake)
+	if err := f.h.RequestSandboxDelete(ctx, lifecycle.WorkspaceID, lifecycle.ID, sdk.ActorRef{Kind: "human", ID: f.account.ID}); err != nil {
+		t.Fatal(err)
+	}
+	check(f.h.sandboxWake)
+	check(f.h.sandboxCommandsWake)
+	drainSandboxSignal(f.h.sandboxWake)
+	drainSandboxSignal(f.h.sandboxCommandsWake)
 	if _, err := f.s.Sandbox(ctx, v.WorkspaceID, v.ID); err != nil {
 		t.Fatal(err)
 	}
@@ -212,5 +291,170 @@ func TestSandboxDispatchHintsFollowCommit(t *testing.T) {
 	check(f.h.sandboxCommandsWake)
 	if ran, err := f.h.dispatchSandboxCommand(ctx); err != nil || !ran {
 		t.Fatalf("queued command did not run after readiness: %v", err)
+	}
+}
+
+func readyQueuedCommandSandbox(t *testing.T, f *sandboxFixtureT, v Sandbox) {
+	t.Helper()
+	f.ready(t, v)
+	if _, err := f.s.pool.Exec(context.Background(), `UPDATE sandboxes SET setup='{"status":"succeeded"}' WHERE id=$1`, v.ID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSandboxCommandDispatchIndependentSandboxes(t *testing.T) {
+	ctx := context.Background()
+	f := sandboxFixture(t)
+	f.enable(t)
+	va := f.create(t, "independent-a", "free-1x1", http.StatusAccepted)
+	vb := f.create(t, "independent-b", "free-1x1", http.StatusAccepted)
+	a1 := submitWaitingJob(t, f, va, "jobs", "echo a1")
+	a2 := submitWaitingJob(t, f, va, "jobs", "echo a2")
+	b1 := submitWaitingJob(t, f, vb, "jobs", "echo b1")
+	readyQueuedCommandSandbox(t, f, va)
+	readyQueuedCommandSandbox(t, f, vb)
+
+	started := make(chan string, 8)
+	releaseA := make(chan struct{})
+	f.h.sandboxDial = func(wrencomputer.Config) (sandboxAgentClient, error) {
+		return &sandboxFakeClient{
+			capabilities: wrencomputer.Capabilities{WorkflowProtocol: 1, DurableJobs: true},
+			startHook: func(ctx context.Context, request wrencomputer.JobRequest) (wrencomputer.Job, error) {
+				started <- request.ID
+				if request.ID == a1 {
+					select {
+					case <-releaseA:
+					case <-ctx.Done():
+						return wrencomputer.Job{ID: request.ID, Status: "unknown"}, ctx.Err()
+					}
+				}
+				return wrencomputer.Job{ID: request.ID, Status: "completed", Output: "ran"}, nil
+			},
+		}, nil
+	}
+	cancel, done := startCommandQueueLoop(t, f)
+
+	seen := map[string]bool{}
+	wait := time.After(3 * time.Second)
+	for !seen[a1] || !seen[b1] {
+		select {
+		case id := <-started:
+			if id == a2 {
+				t.Fatal("second command overtook the blocked command on its sandbox")
+			}
+			seen[id] = true
+		case <-wait:
+			t.Fatalf("blocked sandbox prevented independent start: seen %v", seen)
+		}
+	}
+	var state string
+	if err := f.s.pool.QueryRow(ctx, `SELECT state FROM sandbox_command_queue WHERE job_id=$1`, a2).Scan(&state); err != nil || state != "queued" {
+		t.Fatalf("same-sandbox follower state=%q err=%v", state, err)
+	}
+	close(releaseA)
+
+	wait = time.After(3 * time.Second)
+	for {
+		select {
+		case id := <-started:
+			if id == a2 {
+				joinCommandQueueLoop(t, cancel, done)
+				return
+			}
+		case <-wait:
+			t.Fatal("same-sandbox follower did not start after the blocked command finished")
+		}
+	}
+}
+
+func TestSandboxCommandDispatchBoundedAndShutdown(t *testing.T) {
+	ctx := context.Background()
+	f := sandboxFixture(t)
+	f.enable(t)
+	for index := range 5 {
+		v := f.create(t, "bounded-"+string(rune('a'+index)), "free-1x1", http.StatusAccepted)
+		submitWaitingJob(t, f, v, "jobs", "echo bounded")
+		readyQueuedCommandSandbox(t, f, v)
+	}
+
+	started := make(chan string, 10)
+	f.h.sandboxDial = func(wrencomputer.Config) (sandboxAgentClient, error) {
+		return &sandboxFakeClient{
+			capabilities: wrencomputer.Capabilities{WorkflowProtocol: 1, DurableJobs: true},
+			startHook: func(ctx context.Context, request wrencomputer.JobRequest) (wrencomputer.Job, error) {
+				started <- request.ID
+				<-ctx.Done()
+				return wrencomputer.Job{ID: request.ID, Status: "unknown"}, ctx.Err()
+			},
+		}, nil
+	}
+	cancel, done := startCommandQueueLoop(t, f)
+
+	seen := map[string]bool{}
+	received := 0
+	wait := time.After(3 * time.Second)
+	for received < 4 {
+		select {
+		case id := <-started:
+			seen[id] = true
+			received++
+		case <-wait:
+			t.Fatalf("only %d commands started", received)
+		}
+	}
+	if len(seen) != 4 {
+		t.Fatalf("starts were not distinct: %v", seen)
+	}
+	var queued int
+	if err := f.s.pool.QueryRow(ctx, `SELECT count(*) FROM sandbox_command_queue WHERE state='queued'`).Scan(&queued); err != nil || queued != 1 {
+		t.Fatalf("unclaimed queued count=%d err=%v", queued, err)
+	}
+	joinCommandQueueLoop(t, cancel, done)
+	if n := len(started); n != 0 {
+		t.Fatalf("unexpected additional launches: %d", n)
+	}
+}
+
+func TestSandboxCommandDispatchInterruptionRecovery(t *testing.T) {
+	ctx := context.Background()
+	f := sandboxFixture(t)
+	f.enable(t)
+	v := f.create(t, "interrupted", "free-1x1", http.StatusAccepted)
+	id := submitWaitingJob(t, f, v, "jobs", "echo interrupted")
+	readyQueuedCommandSandbox(t, f, v)
+
+	q, found, err := f.s.claimSandboxCommand(ctx)
+	if err != nil || !found || q.id != id {
+		t.Fatalf("claim found=%v id=%q err=%v", found, q.id, err)
+	}
+	if _, err = f.s.pool.Exec(ctx, `UPDATE sandbox_command_queue SET updated_at=now()-interval '3 minutes' WHERE job_id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan string, 1)
+	f.h.sandboxDial = func(wrencomputer.Config) (sandboxAgentClient, error) {
+		return &sandboxFakeClient{
+			capabilities: wrencomputer.Capabilities{WorkflowProtocol: 1, DurableJobs: true},
+			startHook: func(_ context.Context, request wrencomputer.JobRequest) (wrencomputer.Job, error) {
+				started <- request.ID
+				return wrencomputer.Job{ID: request.ID, Status: "completed"}, nil
+			},
+		}, nil
+	}
+	cancel, done := startCommandQueueLoop(t, f)
+	waitForQueueState(t, f, id, "unknown")
+	joinCommandQueueLoop(t, cancel, done)
+
+	var failure string
+	var payloadNull bool
+	if err = f.s.pool.QueryRow(ctx, `SELECT COALESCE(failure,''),payload IS NULL FROM sandbox_command_queue WHERE job_id=$1`, id).Scan(&failure, &payloadNull); err != nil {
+		t.Fatal(err)
+	}
+	if !payloadNull || !strings.Contains(failure, "Dispatch interrupted") {
+		t.Fatalf("interrupted row payloadNull=%v failure=%q", payloadNull, failure)
+	}
+	select {
+	case launched := <-started:
+		t.Fatalf("interrupted command launched or replayed as %s", launched)
+	default:
 	}
 }

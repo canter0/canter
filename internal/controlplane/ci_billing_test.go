@@ -85,6 +85,50 @@ func TestCIBillingFreeHourAndUnapprovedOverrun(t *testing.T) {
 	}
 }
 
+func TestCIBillingFreeHourPerJob(t *testing.T) {
+	s, workspace, start := ciFinancialFixture(t)
+	ctx := context.Background()
+	if _, err := s.pool.Exec(ctx, `UPDATE ci_settings SET paid_overrun_enabled=false WHERE workspace_id=$1`, workspace); err != nil {
+		t.Fatal(err)
+	}
+	versions := []string{pricing.CIRateVersionV1, pricing.CIRateVersion}
+	sizes := []string{"linux-x64-2", "linux-x64-4"}
+	runners := make([]string, 0, len(versions)*len(sizes))
+	number := 100
+	for _, version := range versions {
+		for _, size := range sizes {
+			number++
+			runner := ciFinancialRunnerForVersion(t, s, workspace, size, number, true, start, version)
+			runners = append(runners, runner)
+		}
+	}
+	if _, err := s.pool.Exec(ctx, `UPDATE ci_jobs SET github_run_id=424242 WHERE workspace_id=$1 AND id LIKE 'ci_financial_job_%'`, workspace); err != nil {
+		t.Fatal(err)
+	}
+	for i, runner := range runners {
+		quote, err := s.reserveCIBudget(ctx, workspace, runner, start, 7200)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if quote.PaidOverrunEnabled || quote.MaxElapsedSeconds != 3600 || quote.MaxChargeUnits != 0 {
+			t.Fatalf("runner %d borrowed or sold free time: %+v", i, quote)
+		}
+		elapsed := int64(3600)
+		if i%2 == 1 {
+			elapsed = 3601
+		}
+		for attempt := 0; attempt < 2; attempt++ {
+			if err = s.settleCIBudget(ctx, workspace, runner, start.Add(time.Duration(elapsed)*time.Second)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	units, cents, reserved := ciFinancialTotals(t, s, workspace)
+	if units != 0 || cents != 0 || reserved != 0 {
+		t.Fatalf("free jobs charged or reserved billing: %d %d %d", units, cents, reserved)
+	}
+}
+
 func TestCIBillingReserveSettleAndRetry(t *testing.T) {
 	s, workspace, start := ciFinancialFixture(t)
 	ctx := context.Background()

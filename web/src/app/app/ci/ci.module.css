@@ -130,7 +130,6 @@
 .pipeline span { display: grid; position: relative; place-items: center; width: 44px; aspect-ratio: 1; border-radius: 12px; background: var(--surface); border: 1px solid var(--rule); color: var(--secondary); }
 .pipeline span:nth-child(2) { width: 52px; background: #202020; color: var(--ink); box-shadow: 0 4px 10px #0004; }
 .pipeline span:last-child { color: var(--pass); }
-.example { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 12px; padding: 8px 10px 8px 16px; margin-top: 8px; font-size: 12px; background: var(--surface); border: 1px solid var(--rule); border-radius: 9px; }
 .installChoice { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 10px; }
 .installChoice p { flex-basis: 100%; }
 .warning { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 12px 14px; border-radius: 8px; background: #dda2450e; color: #edc58f; margin-bottom: 20px; }
@@ -200,6 +199,50 @@
 
 /* Runners and settings */
 .narrow { max-width: 800px; margin: 0 auto; }
+.starter {
+  width: min(100%, 32rem);
+  min-width: 0;
+  margin: 0 0 30px;
+  padding: 14px;
+  text-align: left;
+  color: var(--secondary);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+}
+.starter h2 { color: var(--ink); margin-bottom: 6px; }
+.starter p { font-size: 13px; line-height: 1.5; margin: 0 0 10px; }
+.starter p:last-child { margin-bottom: 0; }
+.starter code { color: #d7d7d7; font-size: 12px; }
+.starter p code { overflow-wrap: anywhere; }
+.starterBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 12px 0 0;
+  padding: 8px 0;
+  color: var(--text-secondary);
+  font-size: 12px;
+  border-top: 1px solid var(--rule);
+}
+.starter pre {
+  max-height: 280px;
+  margin: 0 0 12px;
+  padding: 12px;
+  overflow: auto;
+  color: #d2d2d2;
+  background: #101010;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.starter pre:focus-visible { outline: 1px solid var(--focus); outline-offset: 2px; }
+.starter strong { color: var(--ink); font-weight: 550; }
+.page h1 + .starter { margin-top: 20px; }
+
 .section { margin: 30px 0; }
 .section h2 { margin-bottom: 12px; }
 .section p { margin: 4px 0 12px; }

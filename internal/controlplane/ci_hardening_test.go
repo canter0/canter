@@ -816,12 +816,12 @@ func TestCIHardeningWebhookEndToEnd(t *testing.T) {
 		t.Fatalf("queued: %d %s", rec.Code, rec.Body.String())
 	}
 	var createdAt1, jobID string
-	var status1 string
-	if err := s.pool.QueryRow(ctx, `SELECT id,status,created_at::text FROM ci_jobs WHERE github_job_id=5201`).Scan(&jobID, &status1, &createdAt1); err != nil {
+	var status1, queueReason1 string
+	if err := s.pool.QueryRow(ctx, `SELECT id,status,created_at::text,document->'job'->>'queueReason' FROM ci_jobs WHERE github_job_id=5201`).Scan(&jobID, &status1, &createdAt1, &queueReason1); err != nil {
 		t.Fatal(err)
 	}
-	if status1 != "queued" {
-		t.Fatalf("status after queued: %s", status1)
+	if status1 != "queued" || !strings.Contains(queueReason1, "Waiting for a matching runner") {
+		t.Fatalf("after queued: status=%s queueReason=%q", status1, queueReason1)
 	}
 	if rec := post(ciDeliveryID("d-e2e-2"), ciJobWebhookBody(7001, 9201, 5201, 6201, "in_progress", []string{"canter"}, nil)); rec.Code != http.StatusOK {
 		t.Fatalf("running: %d", rec.Code)

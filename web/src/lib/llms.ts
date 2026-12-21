@@ -37,7 +37,7 @@ Canter is infrastructure you can talk to: Linux sandboxes, VPS app hosting, and 
 
 - Sandbox compute: ${range(unitMonth)} per unit per ${monthHours} awake hours.
 - 2 vCPU / 4 GiB (${units} units) at 500 awake hours: Canter ${range(canter)} vs Daytona ${range(daytona)} and E2B ${range(e2b)} at published list rates.
-- CI runners: ${runnerSizes[0].cpu} vCPU / ${runnerSizes[0].ram} GiB at ${usd(runnerSizes[0].perMinute, 3)}/paid minute; ${runnerSizes[1].cpu} vCPU / ${runnerSizes[1].ram} GiB at ${usd(runnerSizes[1].perMinute, 3)}/paid minute.
+- CI runners (reference rates only): each pilot job gets the first 60 minutes free and stops at that limit; hypothetical paid rates are ${runnerSizes[0].cpu} vCPU / ${runnerSizes[0].ram} GiB at ${usd(runnerSizes[0].perMinute, 3)}/paid minute and ${runnerSizes[1].cpu} vCPU / ${runnerSizes[1].ram} GiB at ${usd(runnerSizes[1].perMinute, 3)}/paid minute.
 - Plan fees, credits, storage, transfer, model charges, and taxes are separate.
 
 ## Links

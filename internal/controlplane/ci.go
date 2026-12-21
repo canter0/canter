@@ -58,6 +58,7 @@ type CIInstallation struct {
 	Owner           string `json:"owner"`
 	Status          string `json:"status"`
 	RepositoryCount int    `json:"repositoryCount"`
+	personal        bool
 }
 
 type CIFeature struct {
@@ -68,9 +69,10 @@ type CIFeature struct {
 }
 
 type CIPool struct {
-	Ready   bool   `json:"ready"`
-	Status  string `json:"status"`
-	Message string `json:"message"`
+	Ready   bool     `json:"ready"`
+	Status  string   `json:"status"`
+	Message string   `json:"message"`
+	SizeIDs []string `json:"sizeIds,omitempty"`
 }
 
 type CILogEntry struct {
@@ -120,13 +122,14 @@ type CIJobDetail struct {
 }
 
 type CIOverview struct {
-	Enabled       bool              `json:"enabled"`
-	Pool          CIPool            `json:"pool"`
-	Pricing       pricing.CICatalog `json:"pricing"`
-	Settings      CISettings        `json:"settings"`
-	Installations []CIInstallation  `json:"installations"`
-	Jobs          []CIJob           `json:"jobs"`
-	Features      []CIFeature       `json:"features"`
+	Enabled         bool              `json:"enabled"`
+	Pool            CIPool            `json:"pool"`
+	Pricing         pricing.CICatalog `json:"pricing"`
+	Settings        CISettings        `json:"settings"`
+	Installations   []CIInstallation  `json:"installations"`
+	Jobs            []CIJob           `json:"jobs"`
+	Features        []CIFeature       `json:"features"`
+	StarterWorkflow string            `json:"starterWorkflow,omitempty"`
 }
 
 type ciJobDocument struct {
@@ -160,7 +163,7 @@ func ciFeatureList(configured, cacheReady bool) []CIFeature {
 		{ID: "job-cancel", Name: "Job cancellation", Status: "not_configured", Description: "Cancel jobs in GitHub; Canter-side cancellation is not activated."},
 		{ID: "agent-inspect", Name: "Agent inspection", Status: "available", Description: "Agents can inspect repository-visible job records and runner lifecycle evidence. Private repository access is not delegated to agent sessions."},
 		{ID: "runner-pool", Name: "Runner pool", Status: "not_configured", Description: "The CI runner backend has not been activated."},
-		{ID: "paid-overrun", Name: "Paid overrun", Status: "not_configured", Description: "Overrun billing is not yet available; every run's first hour is free."},
+		{ID: "paid-overrun", Name: "Paid overrun", Status: "not_configured", Description: "Each job includes 60 minutes of execution. Paid overrun is unavailable."},
 		{ID: "job-logs", Name: "Job logs", Status: "not_configured", Description: "GitHub job logs are not configured."},
 		{ID: "job-metrics", Name: "Job metrics", Status: "not_configured", Description: "Resource sampling is not collected yet."},
 		{ID: "cache", Name: "Runner cache", Status: cache, Description: cacheDesc},
@@ -214,7 +217,7 @@ func (s *Store) SaveCISettings(ctx context.Context, workspaceID, accountID strin
 }
 
 func (s *Store) ListCIInstallations(ctx context.Context, workspaceID string) ([]CIInstallation, error) {
-	rows, err := s.pool.Query(ctx, `SELECT i.id,i.github_installation_id,i.owner,i.status,(SELECT count(*) FROM ci_repositories r WHERE r.installation_id=i.id AND r.workspace_id=i.workspace_id AND r.enabled) FROM ci_github_installations i WHERE i.workspace_id=$1 ORDER BY i.created_at,i.id`, workspaceID)
+	rows, err := s.pool.Query(ctx, `SELECT i.id,i.github_installation_id,i.owner,i.status,(SELECT count(*) FROM ci_repositories r WHERE r.installation_id=i.id AND r.workspace_id=i.workspace_id AND r.enabled),i.account_type='User' FROM ci_github_installations i WHERE i.workspace_id=$1 ORDER BY i.created_at,i.id`, workspaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -222,7 +225,7 @@ func (s *Store) ListCIInstallations(ctx context.Context, workspaceID string) ([]
 	out := []CIInstallation{}
 	for rows.Next() {
 		var item CIInstallation
-		if err = rows.Scan(&item.ID, &item.InstallationID, &item.Owner, &item.Status, &item.RepositoryCount); err != nil {
+		if err = rows.Scan(&item.ID, &item.InstallationID, &item.Owner, &item.Status, &item.RepositoryCount, &item.personal); err != nil {
 			return nil, err
 		}
 		out = append(out, item)

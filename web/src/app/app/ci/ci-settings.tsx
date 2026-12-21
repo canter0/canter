@@ -8,37 +8,47 @@ import { canterFetch } from "@/lib/canter-api";
 import {
   ciSizeLabel, ciStateText, featureStateText, formatRatePerMinute, freePeriodText, monthlyQuotaText,
   parseCount, parseSpendCapCents, poolStateText, runsOnLabel, sizeSummary, spendCapText,
-  type CIOverview, type CIPricingSize,
+  type CIOverview,
 } from "@/lib/ci";
 import styles from "@/components/workspace.module.css";
 import settingsStyles from "@/components/settings.module.css";
 import productStyles from "../settings/products/products.module.css";
 import ci from "./ci.module.css";
 
-export function CiRunners({ overview }: { overview: CIOverview }) {
+export function CiRunners({ overview, loadError = "" }: { overview: CIOverview; loadError?: string }) {
   const { pool, pricing, features } = overview;
+  const stale = Boolean(loadError);
+  const overrunAvailable = features.some(feature => feature.id === "paid-overrun" && feature.status === "available");
   return <div className={ci.narrow}>
     <header className={ci.jobsHeader}><h1>Runners</h1>
-      <span className={ci.pool} data-ready={pool.ready}>{poolStateText(pool)}</span>
+      <span className={ci.pool} data-ready={!stale && pool.ready}>{stale ? "Status unavailable" : poolStateText(pool)}</span>
     </header>
     {!pool.ready && <div role="alert" className={ci.warning}>
       <TriangleAlert size={16} />{pool.message || "Jobs can’t start yet. Wait for the pool to be ready before switching required checks."}
     </div>}
+    {!stale && pool.ready && <CIStarter overview={overview} />}
     <section className={ci.section}>
       <h2>Runner labels</h2>
-      <p>Use a label as <code>runs-on</code> in your GitHub Actions workflow.</p>
-      {pricing.sizes.map(size => <div key={size.id} className={ci.runner}>
-        <Server size={18} />
-        <div><code>{runsOnLabel(size)}</code><p>{sizeSummary(size)}</p></div>
-        <span>{formatRatePerMinute(size.microsPerMinute, pricing.currency)} overrun</span>
-        <CopyLabel label={runsOnLabel(size)} disabled={!pool.ready} />
-      </div>)}
+      <p><strong>Each job runs up to {freePeriodText(pricing.freeSecondsPerRun)} free.</strong> Queue time does not count.</p>
+      <p>Use an available label as <code>runs-on</code> in your GitHub Actions workflow.</p>
+      {pricing.sizes.map(size => {
+        const inPool = !pool.sizeIds || pool.sizeIds.includes(size.id);
+        return <div key={size.id} className={ci.runner}>
+          <Server size={18} />
+          <div><code>{runsOnLabel(size)}</code><p>{sizeSummary(size)}{inPool ? "" : " · Not in the active pool"}</p></div>
+          {overrunAvailable && <span>{formatRatePerMinute(size.microsPerMinute, pricing.currency)} overrun</span>}
+          <CopyLabel label={runsOnLabel(size)} disabled={!pool.ready || stale || !inPool} />
+        </div>;
+      })}
     </section>
     <details className={ci.disclosure}>
       <summary>Usage and pricing</summary>
-      <p>Each job includes {freePeriodText(pricing.freeSecondsPerRun)} free. {monthlyQuotaText(pricing.monthlyMinuteLimit)} After that, usage is billed by the second if an owner enables paid overrun with pay-as-you-go billing and a monthly cap.</p>
-      {pricing.sizes.map(size => <p key={size.id}>{sizeSummary(size)} · Canter {formatRatePerMinute(size.microsPerMinute, pricing.currency)} · Blacksmith {formatRatePerMinute(size.blacksmithMicrosPerMinute, pricing.currency)}</p>)}
-      {pricing.referenceUrl?.startsWith("https://") && <a className={ci.back} href={pricing.referenceUrl} target="_blank" rel="noreferrer">Blacksmith pricing <ExternalLink size={13} /></a>}
+      <p>Each job includes {freePeriodText(pricing.freeSecondsPerRun)} free. {monthlyQuotaText(pricing.monthlyMinuteLimit)}</p>
+      {overrunAvailable ? <>
+        <p>After that, usage is billed by the second if an owner enables paid overrun with pay-as-you-go billing and a monthly cap.</p>
+        {pricing.sizes.map(size => <p key={size.id}>{sizeSummary(size)} · Canter {formatRatePerMinute(size.microsPerMinute, pricing.currency)} · Blacksmith {formatRatePerMinute(size.blacksmithMicrosPerMinute, pricing.currency)}</p>)}
+        {pricing.referenceUrl?.startsWith("https://") && <a className={ci.back} href={pricing.referenceUrl} target="_blank" rel="noreferrer">Blacksmith pricing <ExternalLink size={13} /></a>}
+      </> : <p>Jobs stop at the free limit. Queue time does not count.</p>}
     </details>
     {features.length > 0 && <details className={ci.disclosure}><summary>Feature availability</summary>
       {features.map(feature => <SettingRow key={feature.id} title={feature.name} description={feature.description}>{featureStateText(feature.status)}</SettingRow>)}
@@ -46,19 +56,36 @@ export function CiRunners({ overview }: { overview: CIOverview }) {
   </div>;
 }
 
-export function CopyLabel({ label, disabled }: { label: string; disabled: boolean }) {
+export function CIStarter({ overview }: { overview: CIOverview }) {
+  const workflow = overview.starterWorkflow;
+  if (!overview.enabled || !overview.pool.ready || !workflow) return null;
+  return <div className={ci.starter}>
+    <h2>Try one job</h2>
+    <p>Each job gets {freePeriodText(overview.pricing.freeSecondsPerRun)} free. This test runs for at most five minutes.</p>
+    <p>With write access, save this as <code>.github/workflows/try-canter.yml</code> on the default branch of a connected personal test repository.</p>
+    <div className={ci.starterBar}><span>Manual run</span><CopyValue key={workflow} label="Copy starter workflow" value={workflow} disabled={false} action="Copy workflow" /></div>
+    <pre tabIndex={0} aria-label="Starter workflow"><code>{workflow}</code></pre>
+    <p>In GitHub, choose <strong>Actions → Try Canter → Run workflow</strong>. Look for Linux in the job log. Check Recent jobs here for the result. This does not change your existing checks.</p>
+  </div>;
+}
+
+function CopyValue({ value, label, disabled, action }: { value: string; label: string; disabled: boolean; action: string }) {
   const [result, setResult] = useState("");
   async function copy() {
     try {
-      await navigator.clipboard.writeText(label);
+      await navigator.clipboard.writeText(value);
       setResult("Copied");
     } catch { setResult("Copy failed"); }
     window.setTimeout(() => setResult(""), 1800);
   }
-  return <button type="button" className={ci.copyButton} aria-label={`Copy runs-on label for ${label}`} disabled={disabled}
+  return <button type="button" className={ci.copyButton} aria-label={label} disabled={disabled}
     title={disabled ? "Available when the runner pool is ready" : undefined} onClick={copy}>
-    {result === "Copied" ? <Check size={14} /> : <Copy size={14} />}<span aria-live="polite">{result || "Copy"}</span>
+    {result === "Copied" ? <Check size={14} /> : <Copy size={14} />}<span aria-live="polite">{result || action}</span>
   </button>;
+}
+
+function CopyLabel({ label, disabled }: { label: string; disabled: boolean }) {
+  return <CopyValue value={label} label={`Copy runs-on label for ${label}`} disabled={disabled} action="Copy" />;
 }
 
 type SettingsProps = {
@@ -83,10 +110,10 @@ export function CiSettings({ overview, owner, connection, ...props }: SettingsPr
       </div>)}
       {connection}
     </section>
-    {owner && overview.enabled && installations.length > 0 && <SettingsForm {...props} settings={settings} sizes={pricing.sizes} />}
+    {owner && overview.enabled && installations.length > 0 && <SettingsForm {...props} settings={settings} pricing={pricing} />}
     {!owner && <section className={ci.section}>
       <h2>Workflow defaults</h2>
-      <p>Only organization owners can change CI settings.</p>
+      <p>Only workspace owners can change CI settings.</p>
       <div className={settingsStyles.card}>
         <SettingRow title="Default runner size">{ciSizeLabel(pricing.sizes, settings.defaultSize)}</SettingRow>
         <SettingRow title="Cache dependencies">{settings.cacheEnabled ? "On" : "Off"}</SettingRow>
@@ -102,7 +129,8 @@ function Toggle({ name, checked, disabled, onChange }: { name: string; checked: 
   </button>;
 }
 
-function SettingsForm({ base, settings, sizes, overrunReady, cacheReady, onSaved }: SettingsProps & { settings: CIOverview["settings"]; sizes: CIPricingSize[] }) {
+function SettingsForm({ base, settings, pricing, overrunReady, cacheReady, onSaved }: SettingsProps & { settings: CIOverview["settings"]; pricing: CIOverview["pricing"] }) {
+  const sizes = pricing.sizes;
   const { signal: requestSignal } = useRequestScope();
   const [draft, setDraft] = useState<{ paidOverrunEnabled?: boolean; spendCap?: string; cacheEnabled?: boolean; defaultSize?: string }>({});
   const [error, setError] = useState("");
@@ -155,12 +183,13 @@ function SettingsForm({ base, settings, sizes, overrunReady, cacheReady, onSaved
     </section>
     <section className={ci.section}>
       <h2>Billing</h2>
+      <p>Each job includes {freePeriodText(pricing.freeSecondsPerRun)} free. {monthlyQuotaText(pricing.monthlyMinuteLimit)}</p>
       <div className={settingsStyles.card}>
-        <SettingRow title="Paid overrun" description={overrunReady ? "Bill seconds beyond each job’s free period." : "Paid overrun isn’t available yet."}>
+        <SettingRow title="Paid overrun" description={overrunReady ? "Bill seconds beyond each job’s free period." : "Paid overrun is unavailable. Each job stops at the free execution limit."}>
           <Toggle name="Paid overrun" checked={paidOverrunEnabled} disabled={pending || !overrunReady}
             onChange={() => { setDraft(current => ({ ...current, paidOverrunEnabled: !paidOverrunEnabled })); setSaved(false); }} />
         </SettingRow>
-        <SettingRow title="Monthly spend cap (USD)">
+        <SettingRow title="Monthly spend cap (USD)" description={!overrunReady ? "This cap does not enable charges." : undefined}>
           <input className={ci.cap} aria-label="Monthly spend cap (USD)" inputMode="decimal" value={spendCap} disabled={pending}
             onChange={event => { const spendCap = event.target.value; setDraft(current => ({ ...current, spendCap })); setSaved(false); }} />
         </SettingRow>

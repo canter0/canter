@@ -71,7 +71,8 @@ def main():
                                  ALIAS, 'python3', '-'], input=REMOTE_STATUS))
     public = {}
     for name in ['release.json', 'readyz']:
-        with urllib.request.urlopen('https://canter.dev/' + name, timeout=10) as response:
+        request = urllib.request.Request('https://canter.dev/' + name, headers={'User-Agent': 'Canter-Release-Check/1.0'})
+        with urllib.request.urlopen(request, timeout=10) as response:
             public[name] = json.load(response)
     local = command(['git', '-C', str(ROOT), 'rev-parse', 'HEAD']).strip()
     dirty = bool(command(['git', '-C', str(ROOT), 'status', '--porcelain']).strip())

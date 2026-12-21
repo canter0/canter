@@ -225,13 +225,13 @@ function CIPricing() {
         <Choices label="Runner size" options={runnerOptions} value={selected} onChange={select} />
       </>}
       total={total}
-      detail={`${number.format(minutes)} paid minutes · Linux x64 · Canter estimate`}
+      detail={`${number.format(minutes)} paid minutes · Reference rates only`}
       rateTable={<RateTable
         title="Canter Linux runners" rateHeading="Est. $/min" selected={selected}
         rows={runnerSizes.map(shape => ({ ...shape, rate: money(shape.perMinute, 3) }))}
       />}
       rows={rows}
-      notes={["Paid runtime after included minutes. Plan fees vary."]}
+      notes={["Each pilot job runs up to 60 minutes free. Paid overrun is unavailable. These are list-rate comparisons only."]}
     />
   );
 }
