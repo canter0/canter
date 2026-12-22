@@ -38,6 +38,7 @@ type Store struct {
 	ciRateV2Enabled        atomic.Bool
 	ciLogReaderEnabled     atomic.Bool
 	ciPaidWorkspace        string
+	ciPaidRolloutEnabled   bool
 	sandboxTariffEnabled   atomic.Bool
 	featureCanaryWorkspace string
 	billing                *BillingGateway

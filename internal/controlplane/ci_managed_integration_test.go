@@ -33,11 +33,11 @@ func runCIManagedProvisioningAdmissionCleanup(t *testing.T, paidArm bool) {
 	wall, _ := clock.pair()
 	var gateway *BillingGateway
 	var stripe *billingFixture
+	s.SetCIPaidRolloutEnabled(true)
 	if paidArm {
 		gateway, stripe = billingTestGateway(t)
 		s.ConfigureBilling(gateway)
 		s.SetCIRateV2Enabled(true)
-		s.SetCIPaidWorkspace(workspace)
 		s.now = wall
 		now := s.now()
 		if _, err := s.pool.Exec(ctx, `UPDATE ci_github_installations SET account_type='User' WHERE workspace_id=$1 AND id='ci_financial_installation'`, workspace); err != nil {

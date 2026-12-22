@@ -236,3 +236,17 @@ func TestCIPaidRecoveryDoesNotReclampCommittedDeadline(t *testing.T) {
 		t.Fatalf("proof recovery recomputed committed authority: %+v != %+v", proofRetry, receipt)
 	}
 }
+
+func TestCIPaidRolloutDisabledBeforeAdmission(t *testing.T) {
+	s, workspace, runner, _, req, proof := ciAdmissionJobFixture(t)
+	s.SetCIPaidWorkspace("")
+	s.SetCIPaidRolloutEnabled(true)
+	if !s.ciPaidAvailable(workspace) {
+		t.Fatal("expected rollout eligibility")
+	}
+	s.SetCIPaidRolloutEnabled(false)
+	receipt, err := s.admitCIRunnerJob(context.Background(), workspace, runner, req, &proof, pricing.CIMaxRuntimeSeconds)
+	if err != nil || receipt.ExecutionDeadlineUnixMs != proof.StartedAt.Add(time.Hour).UnixMilli() || ciAdmissionReservedUnits(t, s, workspace, runner) != 0 {
+		t.Fatalf("disabled rollout admitted paid usage: %+v %v", receipt, err)
+	}
+}
