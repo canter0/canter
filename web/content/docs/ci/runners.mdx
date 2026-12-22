@@ -12,11 +12,13 @@ description: Linux runner sizes, the free execution limit, and when to keep usin
 
 Check **CI → Runners** for current availability. If the pool is not ready, new jobs cannot start. An available label does not reserve capacity.
 
-## Free execution
+## Execution and billing
 
 Each admitted job gets 60 minutes of execution. Queue time and idle capacity do not count. The allowance resets for every job, including separate jobs in one workflow. There is no monthly minute quota. Runner availability and workspace limits still apply.
 
-Jobs stop at the free limit. A monthly spend cap does not enable paid overrun. The [runner comparison](/compare/github-actions-runners) shows reference rates, not charges you can incur in this pilot.
+Jobs stop at one hour by default. Eligible owners can enable paid overrun in **CI settings** with active billing, a verified payment method and a monthly USD cap. A cap alone does not enable spending. Beyond the first hour, Standard costs $0.001 per minute and Large costs $0.002 per minute, billed by the second. An 80-minute job costs $0.02 or $0.04 respectively.
+
+At the start of execution, Canter reserves the maximum permitted cost against the monthly UTC cap. The job can run for up to six hours in total, subject to the remaining cap and any shorter workflow timeout. Disabling paid overrun or reducing the cap does not change a running job's agreed deadline.
 
 ## Before switching
 
