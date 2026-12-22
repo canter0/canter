@@ -3,7 +3,7 @@ title: Units & billing
 description: How Canter meters compute — per-unit rates, per-minute billing, and awake-time semantics.
 ---
 
-Sandboxes and VPS hosting use capacity units. The personal-repository CI pilot has a separate free limit for each job.
+Sandboxes and VPS hosting use capacity units. Personal-repository CI includes the first hour of each job.
 
 ## The unit
 
@@ -15,7 +15,7 @@ Units = **max(vCPUs, GiB RAM)** of the size you pick. A 2 vCPU / 4 GiB shape is 
 | --- | --- | --- |
 | Sandboxes | $2.50–$3.00 per unit per 720 awake hours | Per minute, only while awake |
 | VPS hosting | $3 per unit per month | Flat monthly |
-| CI runners | Free for up to 60 minutes per job | Execution only, excluding queue time |
+| CI runners | First hour included, then $0.001 or $0.002 per minute with owner approval | Execution only, excluding queue time |
 
 ## Worked examples
 
@@ -23,8 +23,8 @@ Units = **max(vCPUs, GiB RAM)** of the size you pick. A 2 vCPU / 4 GiB shape is 
 
 **VPS, 2 vCPU / 4 GiB (4 units):** 4 × $3 = **$12/month** flat.
 
-**CI, two jobs in the same workflow:** A 45-minute build and a 38-minute test each cost **$0**. Jobs stop at 60 minutes. Paid overrun is unavailable.
+**CI, two jobs in the same workflow:** A 45-minute build and a 38-minute test each cost **$0**. With paid overrun enabled, a separate 80-minute job costs $0.02 on Standard or $0.04 on Large. Without it, the job stops at one hour.
 
 <Callout title="Same arithmetic, public">
-The [infrastructure calculator](/pricing/infra) estimates the current offer. The [CI comparison](/compare/github-actions-runners) uses reference rates, not pilot charges. Storage, transfer, plan fees, and taxes are separate.
+The [infrastructure calculator](/pricing/infra) estimates the current offer. The [CI comparison](/compare/github-actions-runners) shows the rates for eligible workspaces that opt in. Storage, transfer, plan fees, and taxes are separate.
 </Callout>

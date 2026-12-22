@@ -3,7 +3,7 @@ title: CI Runners
 description: Managed GitHub Actions runners in a personal-repository pilot.
 ---
 
-Canter CI is a pilot for personal GitHub repositories. Each job gets **60 free minutes of execution** on a Linux runner. Queue time does not count. Jobs stop at the limit; paid overrun is unavailable.
+Canter CI runs jobs for personal GitHub repositories. The first hour of each job is included. Queue time does not count. Jobs stop after that hour unless a workspace owner has enabled [paid overrun](/docs/ci/runners) and there is room in the monthly cap.
 
 Try a [manual job](/docs/ci/setup) in a test repository before moving any required checks. A workspace owner connects GitHub. You need write access to the repository to add and run the workflow.
 
