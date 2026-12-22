@@ -87,6 +87,13 @@ func main() {
 	featureCanaryWorkspace := strings.TrimSpace(os.Getenv("CANTER_FEATURE_CANARY_WORKSPACE"))
 	store.SetFeatureCanaryWorkspace(featureCanaryWorkspace)
 	store.SetCIPaidWorkspace(strings.TrimSpace(os.Getenv("CANTER_CI_PAID_OVERRUN_WORKSPACE")))
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("CANTER_CI_PAID_OVERRUN_ENABLED"))) {
+	case "", "false":
+	case "true":
+		store.SetCIPaidRolloutEnabled(true)
+	default:
+		log.Fatal("CANTER_CI_PAID_OVERRUN_ENABLED must be true or false")
+	}
 	if invite := os.Getenv("CANTER_BETA_INVITE"); invite != "" {
 		if err = store.SeedInvite(ctx, invite, "environment beta invite"); err != nil {
 			log.Fatal(err)

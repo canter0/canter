@@ -47,12 +47,19 @@ func (s *Store) ciAdmissionRateVersion(workspace string) string {
 	return pricing.CIRateVersionV1
 }
 
-// SetCIPaidWorkspace is a startup-only rollout allowlist. Empty disables all
-// new paid CI authorization; the exact workspace ID is the only canary.
+// SetCIPaidWorkspace restricts paid CI to one workspace when set, even during
+// a wider rollout. Both rollout controls are configured only at startup.
 func (s *Store) SetCIPaidWorkspace(id string) { s.ciPaidWorkspace = id }
 
+// SetCIPaidRolloutEnabled controls availability. Owners must still opt in.
+func (s *Store) SetCIPaidRolloutEnabled(enabled bool) { s.ciPaidRolloutEnabled = enabled }
+
 func (s *Store) ciPaidAvailable(workspace string) bool {
-	return workspace != "" && s.ciPaidWorkspace == workspace && s.billing.Ready() && s.ciAdmissionRateVersion(workspace) == pricing.CIRateVersion
+	allowed := s.ciPaidRolloutEnabled
+	if s.ciPaidWorkspace != "" {
+		allowed = workspace == s.ciPaidWorkspace
+	}
+	return workspace != "" && allowed && s.billing.Ready() && s.ciAdmissionRateVersion(workspace) == pricing.CIRateVersion
 }
 
 func (s *Store) lockCIBilling(ctx context.Context, tx pgx.Tx, workspace, runner string) (ciBillingRunner, ciBillingAccount, error) {

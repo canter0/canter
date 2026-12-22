@@ -63,11 +63,20 @@ func TestCIOverrunSettings(t *testing.T) {
 	if code, body := ciPatchSettings(t, h, c.WorkspaceID, token, enabledBody); code != http.StatusConflict {
 		t.Fatalf("default rollout allowed paid CI: %d %s", code, body)
 	}
+	s.SetCIPaidRolloutEnabled(true)
 	s.SetCIPaidWorkspace("wrk_wrong")
 	if code, body := ciPatchSettings(t, h, c.WorkspaceID, token, enabledBody); code != http.StatusConflict {
 		t.Fatalf("wrong rollout workspace allowed paid CI: %d %s", code, body)
 	}
-	s.SetCIPaidWorkspace(c.WorkspaceID)
+	s.SetCIPaidWorkspace("")
+	if st, err := s.CISettings(ctx, c.WorkspaceID); err != nil || st.PaidOverrunEnabled || s.ciPaidAvailable("") {
+		t.Fatalf("rollout granted consent or accepted an empty workspace: %+v %v", st, err)
+	}
+	s.SetCIRateV2Enabled(false)
+	if code, body := ciPatchSettings(t, h, c.WorkspaceID, token, enabledBody); code != http.StatusConflict {
+		t.Fatalf("legacy contract allowed paid CI: %d %s", code, body)
+	}
+	s.SetCIRateV2Enabled(true)
 	for _, test := range []struct {
 		name   string
 		mutate func(*Principal)
