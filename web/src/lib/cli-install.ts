@@ -1,7 +1,7 @@
 // Server-side builders for the hosted install scripts. Only values that pass
 // the strict manifest validation below are ever interpolated into shell text.
 
-export const cliSDKPin = "v0.2.0";
+export const cliSDKPin = "v0.3.0";
 export const cliSDKModule = "github.com/canter0/canter-sdk-go";
 export const cliReleaseBase = "https://github.com/canter0/canter-cli/releases/download";
 
