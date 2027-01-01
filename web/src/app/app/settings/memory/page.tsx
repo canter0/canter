@@ -1,5 +1,5 @@
 "use client";
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { SettingsShell, SettingRow } from "@/components/settings-shell";
 import { useWorkspace } from "@/components/workspace-context";
 import { canterFetch } from "@/lib/canter-api";
@@ -10,33 +10,39 @@ type MemoryEntry = { id: string; title: string; content: string; revision: numbe
 export default function MemorySettingsPage() {
   const { data, error } = useWorkspace();
   const writer = data?.workspace.role === "owner" || data?.workspace.role === "operator";
-  const [entries, setEntries] = useState<MemoryEntry[] | null>(null);
-  const [loadError, setLoadError] = useState("");
-  const base = data ? `/workspaces/${encodeURIComponent(data.workspace.id)}/memory` : "";
-  const load = useCallback(async () => {
-    try { setEntries((await canterFetch<{ memory: MemoryEntry[] }>(base)).memory); }
-    catch (cause) { setLoadError(cause instanceof Error ? cause.message : "Couldn’t load organization notes."); }
-  }, [base]);
-  useEffect(() => {
-    if (!base) return;
-    let live = true;
-    void (async () => {
-      try { const memory = (await canterFetch<{ memory: MemoryEntry[] }>(base)).memory; if (live) setEntries(memory); }
-      catch (cause) { if (live) setLoadError(cause instanceof Error ? cause.message : "Couldn’t load organization notes."); }
-    })();
-    return () => { live = false; };
-  }, [base]);
   return <SettingsShell active="Memory" title="Memory" description="Shared notes agents see as organization background.">
     {error ? <p className={styles.notice} role="alert">{String(error)}</p> : null}
-    {loadError ? <p className={styles.notice} role="alert">{loadError} <button className={styles.button} onClick={() => void load()}>Retry</button></p> : null}
+    {data ? <OrganizationNotes key={data.workspace.id} base={`/workspaces/${encodeURIComponent(data.workspace.id)}/memory`} writer={writer} />
+      : !error && <p role="status">Loading notes…</p>}
+  </SettingsShell>;
+}
+
+function OrganizationNotes({ base, writer }: { base: string; writer: boolean }) {
+  const [entries, setEntries] = useState<MemoryEntry[] | null>(null);
+  const [loadError, setLoadError] = useState("");
+  const [revision, setRevision] = useState(0);
+  const load = () => { setLoadError(""); setRevision(value => value + 1); };
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    void canterFetch<{ memory: MemoryEntry[] | null }>(base, { signal }).then(({ memory }) => {
+      if (!signal.aborted) setEntries(memory ?? []);
+    }).catch(cause => {
+      if (!signal.aborted) setLoadError(cause instanceof Error ? cause.message : "Couldn’t load organization notes.");
+    });
+    return () => controller.abort();
+  }, [base, revision]);
+  return <>
+    {loadError ? <p className={styles.notice} role="alert">{loadError} <button className={styles.button} onClick={load}>Retry</button></p> : null}
     <section className={styles.section}><h2>Organization notes</h2>
       {!writer ? <p className={styles.muted}>You have read-only access to this organization.</p> : null}
-      {writer ? <MemoryEditor onSaved={entry => { setEntries(current => entry ? [entry, ...(current ?? [])] : current); void load(); }} base={base} /> : null}
-      <div className={styles.card}>
-        {entries === null ? <SettingRow title="Loading…">{" "}</SettingRow> : entries.length === 0 ? <SettingRow title="No notes yet" description="Notes written here appear as shared background in agent conversations.">{" "}</SettingRow> : entries.map(entry => <MemoryRow key={entry.id} entry={entry} base={base} writer={writer} onDeleted={() => void load()} onSaved={entry => setEntries(current => (current ?? []).map(item => item.id === entry.id ? entry : item))} />)}
-      </div>
+      {writer ? <MemoryEditor onSaved={entry => { setEntries(current => entry ? [entry, ...(current ?? [])] : current); load(); }} base={base} /> : null}
+      {entries === null && !loadError ? <p className={styles.muted} role="status">Loading notes…</p> : null}
+      {entries && <div className={styles.card}>
+        {entries.length === 0 ? <SettingRow title="No notes yet" description="Notes written here appear as shared background in agent conversations.">{null}</SettingRow> : entries.map(entry => <MemoryRow key={entry.id} entry={entry} base={base} writer={writer} onDeleted={() => { setEntries(current => current?.filter(item => item.id !== entry.id) ?? null); load(); }} onSaved={entry => setEntries(current => (current ?? []).map(item => item.id === entry.id ? entry : item))} />)}
+      </div>}
     </section>
-  </SettingsShell>;
+  </>;
 }
 
 function MemoryEditor({ base, entry, onSaved, onCancel }: { base: string; entry?: MemoryEntry; onSaved: (entry: MemoryEntry | null) => void; onCancel?: () => void }) {
@@ -57,8 +63,9 @@ function MemoryEditor({ base, entry, onSaved, onCancel }: { base: string; entry?
       setError(message.toLowerCase().includes("conflict") ? "Someone else edited this; reload." : message);
     } finally { setPending(false); }
   }
-  return <form className={styles.form} onSubmit={save}>
-    <label>Title<input required maxLength={120} value={title} onChange={event => setTitle(event.target.value)} placeholder="Deploy process" /></label>
+  return <form className={entry ? `${styles.form} ${styles.noteEditor}` : styles.form} aria-label={entry ? "Edit note" : "New note"} onSubmit={save}>
+    {entry && <h3>Edit note</h3>}
+    <label>Title<input autoFocus={!!entry} required maxLength={120} value={title} onChange={event => setTitle(event.target.value)} placeholder="Deploy process" /></label>
     <label>Note<textarea required maxLength={4000} value={content} onChange={event => setContent(event.target.value)} /></label>
     {error ? <p className={styles.error} role="alert">{error}</p> : null}
     <div className={styles.actions}><button className={styles.primary} disabled={pending || !title.trim() || !content.trim()}>{pending ? "Saving…" : entry ? "Save" : "Add note"}</button>{onCancel ? <button type="button" className={styles.button} onClick={onCancel}>Cancel</button> : null}</div>
@@ -67,6 +74,11 @@ function MemoryEditor({ base, entry, onSaved, onCancel }: { base: string; entry?
 
 function MemoryRow({ entry, base, writer, onSaved, onDeleted }: { entry: MemoryEntry; base: string; writer: boolean; onSaved: (entry: MemoryEntry) => void; onDeleted: () => void }) {
   const [editing, setEditing] = useState(false);
+  const editButton = useRef<HTMLButtonElement>(null);
+  function closeEditor() {
+    setEditing(false);
+    requestAnimationFrame(() => editButton.current?.focus({ preventScroll: true }));
+  }
   const [confirm, setConfirm] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
@@ -79,9 +91,9 @@ function MemoryRow({ entry, base, writer, onSaved, onDeleted }: { entry: MemoryE
       setError(message.toLowerCase().includes("conflict") ? "Someone else edited this; reload." : message);
     } finally { setPending(false); }
   }
-  if (editing) return <SettingRow title="Edit note"><div className={styles.form}><MemoryEditor base={base} entry={entry} onSaved={entry => { if (entry) onSaved(entry); setEditing(false); }} onCancel={() => setEditing(false)} /></div></SettingRow>;
+  if (editing) return <MemoryEditor base={base} entry={entry} onSaved={entry => { if (entry) onSaved(entry); closeEditor(); }} onCancel={closeEditor} />;
   return <SettingRow title={entry.title} description={entry.content}>{writer ? <span className={styles.actions}>
-    <button className={styles.button} onClick={() => { setEditing(true); setError(""); }}>Edit</button>
+    <button ref={editButton} className={styles.button} disabled={pending} onClick={() => { setConfirm(false); setEditing(true); setError(""); }}>Edit</button>
     {confirm ? <button className={styles.button} disabled={pending} onClick={() => void remove()}>{pending ? "Deleting…" : "Confirm delete"}</button> : <button className={styles.button} onClick={() => setConfirm(true)}>Delete</button>}
     {confirm ? <button className={styles.button} onClick={() => setConfirm(false)}>Cancel</button> : null}
     {error ? <span role="alert">{error}</span> : null}

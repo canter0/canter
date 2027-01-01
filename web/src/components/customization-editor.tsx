@@ -6,11 +6,13 @@ import {canterFetch} from "@/lib/canter-api";
 import {type ConversationDetail,type OperatorEvent,type OperatorSurface,conversationBase} from "@/lib/operator-api";
 import {useWrenResource,workBase} from "@/lib/wren-work";
 import {useWorkspace} from "./workspace-context";
-import {PluginSheet} from "./global-plugin-marketplace";
+import {pullControl} from "./control-pull";
+import {ConfirmRemoval, PluginSheet} from "./global-plugin-marketplace";
 import {OperatorTurn} from "./operator-turn";
 import {OperatorComposer} from "./operator-composer";
 import {useOperatorAttachmentDraft} from "@/lib/operator-attachment-draft";
 import {WorkspaceIcon} from "./workspace-icon";
+import {ArrowUpRight, BookOpen, FileText, Workflow} from "./ui-icons";
 import styles from "./global-plugin-marketplace.module.css";
 import chatStyles from "./operator-workspace.module.css";
 
@@ -23,6 +25,12 @@ function subscribeDraft(onChange:()=>void){
   return()=>{window.removeEventListener("storage",onChange);window.removeEventListener("canter-customization-draft",onChange);};
 }
 const activeConversation=(value:ConversationDetail)=>value.run?.status==="queued"||value.run?.status==="running";
+const introductions = {
+  skill: { icon: BookOpen, question: "What should your agent learn?", example: "Summarize a pull request and flag missing tests." },
+  hook: { icon: Workflow, question: "When should your agent step in?", example: "When a tool fails, explain the error and suggest a fix." },
+  rule: { icon: FileText, question: "What should your agent remember?", example: "Ask before adding a new dependency." },
+};
+
 const labels={rule:"Rules",hook:"Hooks",skill:"Skills"};
 
 export function CustomizationEditor({workspaceId,kind}:{workspaceId:string;kind:Item["kind"]}) {
@@ -51,6 +59,16 @@ export function CustomizationEditor({workspaceId,kind}:{workspaceId:string;kind:
   },[setup,workspaceId]);
   const [selected,setSelected]=useState<Item|null>(null),[target,setTarget]=useState<Item|null>(null);
   const [showSaved,setShowSaved]=useState(false);
+  const savedList = useRef<HTMLElement>(null);
+  function backToList() {
+    setShowSaved(true);
+    setSelected(null);
+    setError("");
+    requestAnimationFrame(() => {
+      const index = items.findIndex(item => item.id === selected?.id);
+      savedList.current?.querySelectorAll("button")[Math.max(0,index)]?.focus();
+    });
+  }
   const [draftFallback,setDraftFallback]=useState<{key:string;value:string}|null>(null),[busy,setBusy]=useState(false),[changing,setChanging]=useState(false),[error,setError]=useState("");
   const request=useRef<{signature:string;id:string;requestId:string}|null>(null);
   const composer=useRef<HTMLTextAreaElement>(null),lock=useRef(false);
@@ -108,11 +126,20 @@ export function CustomizationEditor({workspaceId,kind}:{workspaceId:string;kind:
     finally{setChanging(false);}
   }
   function askToChange(item:Item){setTarget(item);setContext(null);setSelected(null);requestAnimationFrame(()=>composer.current?.focus());}
-  const savedItems=<section className={styles.itemList} aria-label={`Saved ${labels[kind].toLowerCase()}`}>{items.map(item=><button className={styles.row} key={item.id} onClick={()=>{setSelected(item);setShowSaved(false);setError("");}}><WorkspaceIcon name={kind==="hook"?"terminal":kind==="skill"?"activity":"file"} width="18" height="18"/><span className={styles.rowMeta}><strong>{item.name}</strong><small>{!item.enabled?"Disabled":item.description||item.kind==="rule"&&"Always active"||item.event==="PostToolUse"&&"After tool use"||item.event==="ToolFailure"&&"When a tool fails"||item.event==="PreToolUse"&&"Before tool use"||item.event==="UserPromptSubmit"&&"On each request"||"Available to your agent"}</small></span></button>)}</section>;
-  return <div className={styles.customizationChat}>
-    <header className={styles.head}><h1>{labels[kind]}</h1><div className={styles.headActions}>{items.length>0?<button aria-label={`Saved ${labels[kind].toLowerCase()}`} title={`Saved ${labels[kind].toLowerCase()}`} onClick={()=>setShowSaved(true)}><WorkspaceIcon name="file" width="18" height="18"/></button>:null}<button aria-label={`Create ${kind}`} title={`Create ${kind}`} disabled={busy} onClick={()=>{navigate("");setTarget(null);setContext(null);setError("");requestAnimationFrame(()=>composer.current?.focus());}}><WorkspaceIcon name="plus" width="18" height="18"/></button></div></header>
+  const savedItems=<section ref={savedList} className={styles.itemList} aria-label={`Saved ${labels[kind].toLowerCase()}`}>{items.map(item=><button className={styles.row} key={item.id} onClick={()=>{setSelected(item);setShowSaved(false);setError("");}}><span className={styles.itemIcon}><WorkspaceIcon name={kind==="hook"?"terminal":kind==="skill"?"activity":"file"} width="18" height="18"/></span><span className={styles.rowMeta}><strong>{item.name}</strong><small>{!item.enabled?"Disabled":item.description||item.kind==="rule"&&"Always active"||item.event==="PostToolUse"&&"After tool use"||item.event==="ToolFailure"&&"When a tool fails"||item.event==="PreToolUse"&&"Before tool use"||item.event==="UserPromptSubmit"&&"On each request"||"Available to your agent"}</small></span><WorkspaceIcon name="right" width="14" height="14"/></button>)}</section>;
+  const { icon: Icon, question, example } = introductions[kind];
+  function tryExample() {
+    if (draft || busy || !draftReady || target) return;
+    editDraft(example);
+    requestAnimationFrame(() => composer.current?.focus());
+  }
+  return <div className={styles.customizationChat} data-start={!setup || undefined}>
+    <header className={styles.head} onPointerDownCapture={pullControl}><h1>{labels[kind]}</h1><div className={styles.headActions}>{items.length>0?<button aria-label={`Saved ${labels[kind].toLowerCase()}`} title={`Saved ${labels[kind].toLowerCase()}`} onClick={()=>setShowSaved(true)}><WorkspaceIcon name="file" width="18" height="18"/></button>:null}<button aria-label={`Create ${kind}`} title={`Create ${kind}`} disabled={busy} onClick={()=>{navigate("");setTarget(null);setContext(null);setError("");requestAnimationFrame(()=>composer.current?.focus());}}><WorkspaceIcon name="plus" width="18" height="18"/></button></div></header>
     <div ref={transcript} className={`${chatStyles.transcript} ${styles.customizationTranscript}`} onScroll={event=>{const node=event.currentTarget;followLatest.current=node.scrollHeight-node.scrollTop-node.clientHeight<64;}}>
-    {!setup?<div className={`${chatStyles.conversationWelcome} ${styles.customizationWelcome}`} data-visible="true"><h2 className={chatStyles.startBrand}>Create your own {kind}</h2></div>:null}
+    {!setup && <div className={styles.customizationWelcome} data-kind={kind} data-motion="reveal">
+      <span aria-hidden="true"><Icon size={23} /></span>
+      <h2>{target ? `How should we change this ${kind}?` : question}</h2>
+    </div>}
     {setup?<div className={styles.setupChat} aria-label="Setup conversation">
       {detail.loading&&!detail.data?<p role="status" className={styles.muted}>Opening your conversation…</p>:null}
       {detail.error?<p role="alert" className={styles.error}>{detail.error} <button onClick={detail.refresh}>Retry</button></p>:null}
@@ -122,15 +149,22 @@ export function CustomizationEditor({workspaceId,kind}:{workspaceId:string;kind:
       {detail.data?.run?.status==="cancelled"?<p className={styles.muted}>Stopped. Saved changes remain available.</p>:null}
     </div>:null}
     </div>
-    <div className={chatStyles.composerArea}>
+    <div className={`${chatStyles.composerArea} ${styles.editor}`}>
       {attachments.error?<p role="status" className={styles.muted}>{attachments.error}</p>:null}
       {error&&!selected?<p role="alert" className={styles.error}>{error}</p>:null}
       {resource.error?<p role="alert" className={styles.error}>Couldn’t load saved {labels[kind].toLowerCase()}. <button onClick={resource.refresh}>Retry</button></p>:null}
       {target?<div className={styles.setupTarget}><span>Changing {target.name}</span><button type="button" aria-label="Clear selected customization" onClick={()=>setTarget(null)}><WorkspaceIcon name="close" width="14" height="14"/></button></div>:null}
       {draftReady?<OperatorComposer placeholder={`Create your ${kind}`} dictationScope={draftKey} draft={draft} onChange={editDraft} onSend={()=>void submit()} onStop={()=>void stop()} running={running} stopping={busy&&running} disabled={busy||!attachments.loaded||!privateConversation||data?.workspace.role==="viewer"} sending={busy&&!running} inputRef={composer} managedModel modelOptions={{}} onModelChange={()=>{}} onModelOptionsChange={()=>{}} onSelect={setContext} context={context} onClearContext={()=>setContext(null)} attachments={attachments.items} onAttachments={attachments.update} conversationId={setup||undefined}/>:null}
+      {!setup && !target && <div className={styles.suggestion}>
+        {draftReady && !draft && data?.workspace.role !== "viewer" && <button type="button" onClick={tryExample} disabled={busy}>
+          <span>{example}</span><ArrowUpRight size={15} />
+        </button>}
+      </div>}
     </div>
-    {showSaved?<PluginSheet title={`Saved ${labels[kind].toLowerCase()}`} onClose={()=>setShowSaved(false)}>{savedItems}</PluginSheet>:null}
-    {selected?<PluginSheet title={selected.name} onClose={()=>{if(!changing)setSelected(null);}}>
+    {showSaved || selected ? <PluginSheet title={selected?.name ?? `Saved ${labels[kind].toLowerCase()}`}
+      closeDisabled={changing} onBack={selected ? backToList : undefined}
+      onClose={()=>{setSelected(null);setShowSaved(false);setError("");}}>
+      {!selected ? savedItems :
       <div className={styles.form}><p className={styles.muted}>{selected.enabled?"Enabled":"Disabled"}</p>
         {selected.kind==="hook"?<p className={styles.muted}>{selected.event==="PostToolUse"?"After a tool succeeds":selected.event==="ToolFailure"?"When a tool fails":selected.event==="PreToolUse"?"Before a tool runs":"When you send a request"}{selected.matcher?` · ${selected.matcher}`:""}</p>:null}
         <div className={styles.savedInstructions}>{selected.body}</div>
@@ -138,8 +172,8 @@ export function CustomizationEditor({workspaceId,kind}:{workspaceId:string;kind:
         {error?<p role="alert" className={styles.error}>{error}</p>:null}
         <button className={styles.connect} disabled={changing} onClick={()=>askToChange(selected)}>Ask Canter to change this</button>
         <button className={styles.textButton} disabled={changing} onClick={()=>change(selected)}>{selected.enabled?"Disable":"Enable"}</button>
-        <button className={styles.textButton} disabled={changing} onClick={()=>change(selected,true)}>Delete {kind}</button>
-      </div>
+        <ConfirmRemoval label={`Delete ${kind}`} disabled={changing} onConfirm={()=>void change(selected,true)}/>
+      </div>}
     </PluginSheet>:null}
   </div>;
 }

@@ -19,7 +19,7 @@ export function workError(cause: unknown, fallback: string) { return cause insta
 export { activeJob, jobLabel, computerLabel, fileSize, displayMoney, desktopPoint, compareWorkTimestamps } from "./wren-work-state";
 export function useWrenResource<T>(path: string, pollMs?: number, active?: (value: T) => boolean) {
   const [revision, setRevision] = useState(0);
-  const [state, setState] = useState<{ path: string; data?: T; error: string }>({ path: "", error: "" });
+  const [state, setState] = useState<{ path: string; data?: T; error: string; status?: number }>({ path: "", error: "" });
   const refresh = useCallback(() => setRevision(value => value + 1), []);
   useEffect(() => {
     if (!path) return;
@@ -28,7 +28,7 @@ export function useWrenResource<T>(path: string, pollMs?: number, active?: (valu
     async function load(isCurrent: () => boolean) {
       if (controller.signal.aborted) return;
       try { const data = await canterFetch<T>(path, { signal: controller.signal }); if (!isCurrent()) return; failures = 0; nextRetryAt = 0; shouldPoll = active ? active(data) : false; setState({ path, data, error: "" }); }
-      catch (cause) { if (!isCurrent()) return; failures++; nextRetryAt = Date.now() + Math.min(30000, 1000 * 2 ** Math.min(failures,5)); if (cause instanceof CanterAPIError && [401,403,404].includes(cause.status)) shouldPoll = false; if (!controller.signal.aborted) setState(previous => ({ path, data: cause instanceof CanterAPIError && [401,403,404].includes(cause.status) ? undefined : previous.path === path ? previous.data : undefined, error: workError(cause, "This work could not be loaded.") })); }
+      catch (cause) { if (!isCurrent()) return; failures++; nextRetryAt = Date.now() + Math.min(30000, 1000 * 2 ** Math.min(failures,5)); if (cause instanceof CanterAPIError && [401,403,404].includes(cause.status)) shouldPoll = false; if (!controller.signal.aborted) setState(previous => ({ path, data: cause instanceof CanterAPIError && [401,403,404].includes(cause.status) ? undefined : previous.path === path ? previous.data : undefined, status: cause instanceof CanterAPIError ? cause.status : undefined, error: workError(cause, "This work could not be loaded.") })); }
     }
     const loader = coalescedResourceRefresh(load);
     loader.request();
@@ -38,7 +38,7 @@ export function useWrenResource<T>(path: string, pollMs?: number, active?: (valu
     window.addEventListener("focus", visible); document.addEventListener("visibilitychange", visible); window.addEventListener(workUpdateEvent, updated);
     return () => { loader.dispose(); controller.abort(); if (timer) window.clearInterval(timer); window.removeEventListener("focus", visible); document.removeEventListener("visibilitychange", visible); window.removeEventListener(workUpdateEvent, updated); };
   }, [path, pollMs, active, revision]);
-  return { data: state.path === path ? state.data : undefined, error: state.path === path ? state.error : "", loading: !!path && (state.path !== path || !state.data && !state.error), refresh };
+  return { data: state.path === path ? state.data : undefined, error: state.path === path ? state.error : "", status: state.path === path ? state.status : undefined, loading: !!path && (state.path !== path || !state.data && !state.error), refresh };
 }
 export async function fetchWrenBlob(path: string, signal?: AbortSignal) {
   const response = await fetch(`/api/canter${path}`, { credentials: "include", cache: "no-store", signal });

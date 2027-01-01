@@ -45,6 +45,8 @@ test('money and rate formatting comes from server micros values', () => {
   assert.equal(formatMoneyMicros(2000, 'USD'), '$0.002');
   assert.equal(formatMoneyMicros(1234567, 'USD'), '$1.234567');
   assert.equal(formatMoneyMicros(0, 'USD'), '$0');
+  assert.equal(formatRatePerMinute(900, 'USD'), '$0.0009/min');
+  assert.equal(formatRatePerMinute(1800, 'USD'), '$0.0018/min');
   assert.equal(formatRatePerMinute(2000, 'USD'), '$0.002/min');
   assert.equal(formatRatePerMinute(4000, 'USD'), '$0.004/min');
   assert.equal(formatRatePerMinute(1234, 'USD'), '$0.001234/min');
@@ -140,16 +142,16 @@ test('duration and sha helpers', () => {
 
 test('quicknav shows CI only when the product is enabled', () => {
   const catalog = [{ id: 'ci', name: 'CI', description: '', enabled: false, alwaysOn: false }];
-  assert.deepEqual(quicknavItems(catalog).map(item => item.href), ['/app', '/app/products']);
+  assert.deepEqual(quicknavItems(catalog).map(item => item.href), ['/app']);
   const enabled = quicknavItems([{ ...catalog[0], enabled: true }]);
-  assert.deepEqual(enabled.map(item => item.href), ['/app', '/app/ci', '/app/products']);
+  assert.deepEqual(enabled.map(item => item.href), ['/app', '/app/ci']);
   assert.equal(enabled[1].icon, 'changes');
   const ordered = quicknavItems([
     { id: 'sandboxes', name: 'Sandboxes', description: '', enabled: true, alwaysOn: false },
     { id: 'ci', name: 'CI', description: '', enabled: true, alwaysOn: false },
     { id: 'wrens', name: 'Wrens', description: '', enabled: true, alwaysOn: true },
   ]);
-  assert.deepEqual(ordered.map(item => item.href), ['/app', '/app/sandboxes', '/app/ci', '/app/wrens', '/app/products']);
+  assert.deepEqual(ordered.map(item => item.href), ['/app', '/app/sandboxes', '/app/ci', '/app/wrens']);
 });
 
 const diag = (over = {}) => ({

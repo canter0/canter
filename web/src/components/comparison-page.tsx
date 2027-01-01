@@ -1,6 +1,8 @@
+import Link from "next/link";
 import type { ReactNode } from "react";
 import type { AcquisitionLandingPath } from "@/lib/acquisition";
 import type { ComparisonRow, Estimate } from "@/lib/infrastructure-pricing";
+import { infraEstimateHref } from "@/lib/pricing-estimate";
 import { AcquisitionVisit } from "./acquisition-visit";
 import { JsonLd } from "./json-ld";
 import { LandingFooter } from "./landing-closing";
@@ -66,49 +68,43 @@ export function ComparisonPage({ landingPath, title, description, jsonLd, childr
   );
 }
 
-export function ProviderTable({ label, rows, costHeading }: {
-  label: string;
-  rows: ComparisonRow[];
-  costHeading: string;
-}) {
-  return (
-    <div className={styles.tableFrame}>
-      <table className={styles.table}>
-        <caption className="sr-only">{label}</caption>
-        <thead>
-          <tr><th scope="col">Provider</th><th scope="col">{costHeading}</th></tr>
-        </thead>
-        <tbody>
-          {rows.map(({ name, source, low, high }) => (
-            <tr key={name} data-canter={name === "Canter" || undefined}>
-              <th scope="row">{source ? <a href={source}>{name}</a> : name}</th>
-              <td>{priceLabel({ low, high })}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
+// Match the same provider in both columns even if the two lists sort differently.
+export function compareUsage(light: ComparisonRow[], heavy: ComparisonRow[]) {
+  return light.flatMap(row => {
+    const match = heavy.find(other => other.name === row.name);
+    return match ? [{ name: row.name, source: row.source ?? match.source, costs: [row, match] as [Estimate, Estimate] }] : [];
+  });
 }
 
-export function DualCostTable({ label, columns, rows }: {
+export function DualCostTable({ label, workload, size, rows }: {
   label: string;
-  columns: [string, string];
+  workload: "ci" | "sandboxes";
+  size: string;
   rows: { name: string; source?: string; costs: [Estimate, Estimate] }[];
 }) {
+  const columns = workload === "ci"
+    ? [{ label: "5,000 paid minutes", amount: 5000 }, { label: "20,000 paid minutes", amount: 20000 }]
+    : [{ label: "120 awake hours", amount: 120 * 60 }, { label: "500 awake hours", amount: 500 * 60 }];
   return (
     <div className={styles.tableFrame}>
       <table className={styles.table}>
         <caption className="sr-only">{label}</caption>
         <thead>
-          <tr><th scope="col">Provider</th><th scope="col">{columns[0]}</th><th scope="col">{columns[1]}</th></tr>
+          <tr><th scope="col">Provider</th>{columns.map(column => <th key={column.amount} scope="col">{column.label}</th>)}</tr>
         </thead>
         <tbody>
           {rows.map(({ name, source, costs }) => (
             <tr key={name} data-canter={name === "Canter" || undefined}>
               <th scope="row">{source ? <a href={source}>{name}</a> : name}</th>
-              <td>{priceLabel(costs[0])}</td>
-              <td>{priceLabel(costs[1])}</td>
+              {columns.map(({ label: duration, amount }, index) => (
+                <td key={amount}>
+                  {name === "Canter" ? (
+                    <Link href={infraEstimateHref(workload, size, amount)} aria-label={`${priceLabel(costs[index])} for ${duration}. Edit estimate`}>
+                      {priceLabel(costs[index])}
+                    </Link>
+                  ) : priceLabel(costs[index])}
+                </td>
+              ))}
             </tr>
           ))}
         </tbody>

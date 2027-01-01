@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { canterFetch, relativeTime } from "@/lib/canter-api";
 import { conversationBase, type Conversation } from "@/lib/operator-api";
@@ -24,7 +24,12 @@ export function sessionUpdatedAt(value: string) {
   return time.replace(/^(\d+) min$/, "$1 minutes ago").replace(/^(\d+) hr$/, "$1 hours ago").replace(/^(\d+) days$/, "$1 days ago").replace(/^1 minutes/, "1 minute").replace(/^1 hours/, "1 hour");
 }
 
+// Relative timestamps depend on the browser clock. Keep the server and the
+// first client render identical, including across minute boundaries.
+const noSubscription = () => () => {};
+
 export function ConversationList({ compact = false, order = "recent" }: { compact?: boolean; order?: "recent" | "oldest" }) {
+  const showTimes = useSyncExternalStore(noSubscription, () => true, () => false);
   const { data, retry, conversationCache, prefetchConversation } = useWorkspace();
   const pathname = usePathname();
   const router = useRouter();
@@ -38,7 +43,7 @@ export function ConversationList({ compact = false, order = "recent" }: { compac
   function closeAction() {
     const trigger = action?.trigger;
     setAction(null);
-    requestAnimationFrame(() => { if (trigger?.isConnected) trigger.focus(); });
+    requestAnimationFrame(() => { if (trigger?.isConnected) trigger.focus({ preventScroll: true }); });
   }
 
   return <>
@@ -53,7 +58,7 @@ export function ConversationList({ compact = false, order = "recent" }: { compac
               ? <span className={styles.sharedMarker}>{conversation.ownerEmail || "Shared"}</span>
               : conversation.shared && <span className={styles.sharedMarker}>Shared</span>}
             {["queued", "running"].includes(conversation.status) ? "Working…" : conversation.status === "failed" ? "Needs attention" :
-              <time dateTime={conversation.updatedAt} title={sessionUpdatedAt(conversation.updatedAt)}>
+              showTimes && <time dateTime={conversation.updatedAt} title={sessionUpdatedAt(conversation.updatedAt)}>
                 {relativeTime(conversation.updatedAt).replace(" min", "m").replace(" hr", "h").replace(" days", "d")}
               </time>}
           </small>
@@ -63,7 +68,7 @@ export function ConversationList({ compact = false, order = "recent" }: { compac
         </button>
       </div>;
     })}
-    {menu ? <ConversationMenu key={menu.conversation.id} id={menuId} selection={menu} onClose={closeMenu} onSelect={kind => { setAction({ ...menu, kind }); setMenu(null); }} /> : null}
+    {menu ? <ConversationMenu key={menu.conversation.id} id={menuId} selection={menu} onClose={closeMenu} onSelect={kind => { menu.trigger.focus({ preventScroll: true }); setAction({ ...menu, kind }); setMenu(null); }} /> : null}
     {action ? <ConversationDialog key={`${action.conversation.id}:${action.kind}`} conversation={action.conversation} kind={action.kind} workspace={data.workspace.id} account={data.account.id} onClose={closeAction} onSaved={() => {
       conversationCache.invalidate(action.conversation.id);
       if (action.kind === "delete" && pathname === `/app/conversations/${encodeURIComponent(action.conversation.id)}`) router.replace("/app");
@@ -76,13 +81,22 @@ export function ConversationList({ compact = false, order = "recent" }: { compac
 
 function ConversationMenu({ id, selection, onClose, onSelect }: { id: string; selection: Selection; onClose: () => void; onSelect: (kind: ActionKind) => void }) {
   const ref = useRef<HTMLDivElement>(null);
-  const rect = selection.trigger.getBoundingClientRect();
-  const left = Math.max(8, Math.min(rect.right - 164, window.innerWidth - 172));
-  const top = rect.bottom + 100 > window.innerHeight ? rect.top - 88 : rect.bottom + 4;
+  useLayoutEffect(() => {
+    const menu = ref.current;
+    if (!menu) return;
+    const rect = selection.trigger.getBoundingClientRect();
+    const width = menu.offsetWidth;
+    const height = menu.offsetHeight;
+    const above = rect.bottom + height + 12 > window.innerHeight && rect.top > window.innerHeight - rect.bottom;
+    const top = above ? rect.top - height - 4 : rect.bottom + 4;
+    menu.style.left = `${Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(top, window.innerHeight - height - 8))}px`;
+    menu.style.transformOrigin = above ? "bottom right" : "top right";
+    menu.querySelector("button")?.focus({ preventScroll: true });
+  }, [selection]);
   useEffect(() => {
-    ref.current?.querySelector("button")?.focus();
     const outside = (event: PointerEvent) => { if (event.target instanceof Node && !ref.current?.contains(event.target) && !selection.trigger.contains(event.target)) onClose(); };
-    const reposition = () => onClose();
+    const reposition = (event: Event) => { if (!(event.target instanceof Node && ref.current?.contains(event.target))) onClose(); };
     document.addEventListener("pointerdown", outside);
     window.addEventListener("resize", reposition);
     window.addEventListener("scroll", reposition, true);
@@ -93,7 +107,7 @@ function ConversationMenu({ id, selection, onClose, onSelect }: { id: string; se
     };
   }, [selection, onClose]);
 
-  return createPortal(<div ref={ref} id={id} role="menu" aria-label="Conversation options" className={styles.menu} style={{ left, top }} onKeyDown={event => {
+  return createPortal(<div ref={ref} id={id} role="menu" aria-label="Conversation options" className={`dashboard-theme ${styles.menu}`} onKeyDown={event => {
     if (event.key === "Escape") { event.preventDefault(); onClose(); selection.trigger.focus(); }
     if (event.key === "Tab") { onClose(); selection.trigger.focus(); }
     if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
@@ -144,7 +158,7 @@ function ConversationDialog({ conversation, kind, workspace, account, onClose, o
     }
   }
 
-  return createPortal(<dialog ref={dialog} className={styles.dialog} aria-labelledby={titleId} aria-describedby={kind !== "rename" ? descriptionId : undefined} onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
+  return createPortal(<dialog ref={dialog} className={`dashboard-theme ${styles.dialog}`} aria-labelledby={titleId} aria-describedby={kind !== "rename" ? descriptionId : undefined} onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
     <form onSubmit={submit}>
       <h2 id={titleId}>{kind === "rename" ? "Rename conversation" : kind === "share" ? "Share with organization?" : kind === "unshare" ? "Stop sharing?" : "Delete conversation?"}</h2>
       {kind === "rename" ? <label className={styles.field}>Title<input ref={input} value={title} maxLength={100} required disabled={busy} onChange={event => setTitle(event.target.value)} /></label> : kind === "share" ? <p id={descriptionId}>Everyone in this organization will see the full history, attachments, and agent output of “{conversation.title}”.</p> : kind === "unshare" ? <p id={descriptionId}>Teammates will immediately lose access to “{conversation.title}”.</p> : <p id={descriptionId}>This will permanently delete “{conversation.title}” and its messages. Already submitted operations will continue.</p>}

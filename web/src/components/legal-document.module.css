@@ -1,0 +1,13 @@
+.document {
+  width: min(100% - 40px, 68ch);
+  margin: 0 auto;
+  padding: clamp(24px, 5vw, 56px) 0 80px;
+  font: 17px/1.65 "Canter Interface", var(--font-app);
+  overflow-wrap: anywhere;
+}
+
+.document h1 { font-family: var(--site-display); margin: 0; font-size: clamp(36px, 6vw, 54px); line-height: 1.08; letter-spacing: -.045em; }
+.document h1 + p { margin-top: 12px; color: var(--muted); font-size: 14px; }
+.document h2 { margin-top: 1.6em; font-size: 25px; line-height: 1.2; letter-spacing: -.025em; }
+.document p { margin-top: 1em; }
+.document article a { color: var(--signal); text-decoration: underline; text-underline-offset: .16em; }

@@ -7,11 +7,11 @@
   min-height: 38px;
   margin: 12px 0 2px;
   padding: 0 12px 0 14px;
-  border: 0;
-  border-radius: 999px;
-  background: linear-gradient(155deg, #232323, #121212);
-  box-shadow: var(--glass-edge);
-  color: #eee;
+  border: 1px solid #dedfe3;
+  border-radius: 8px;
+  background: white;
+  box-shadow: 0 1px 2px #191c2708;
+  color: #24262a;
   font-size: 13px;
   font-weight: 500;
   cursor: pointer;
@@ -19,15 +19,15 @@
 }
 .trigger > svg { flex: none; }
 .trigger > svg:last-child { margin-left: 3px; color: var(--muted); transition: transform 160ms var(--ease-out); }
-.trigger:hover { box-shadow: var(--glass-edge), inset 0 0 0 30px #ffffff08; }
+.trigger:hover { background: #f5f5f7; box-shadow: 0 1px 3px #191c2712; }
 .trigger:hover > svg:last-child { transform: translateX(2px); }
 .trigger:active { transform: scale(.975); }
-.trigger:focus-visible, .dialog :is(a,button):focus-visible { outline: 2px solid #d6d6d6; outline-offset: 2px; }
+.trigger:focus-visible, .dialog :is(a,button):focus-visible { outline: 2px solid #4081d9; outline-offset: 2px; }
 .dialog[open] { display: flex; flex-direction: column; width: min(460px, calc(100vw - 28px)); max-height: min(580px, 76dvh); font-size: 14px; }
 .heading { flex: 1; margin: 0; color: var(--ink); font-size: 16px; letter-spacing: -.025em; font-weight: 500; }
 .body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 10px 5px; }
-.connect, .repository { display: flex; align-items: center; gap: 13px; text-align: left; padding: 11px 13px; border: 0; border-radius: 14px; }
-.connect { margin: 0 5px; background: #ffffff09; color: var(--ink); font-weight: 500; }
+.connect, .repository { display: flex; align-items: center; gap: 13px; text-align: left; padding: 11px 13px; border: 0; border-radius: 9px; }
+.connect { margin: 0 5px; background: #f5f5f8; color: var(--ink); font-weight: 500; }
 .connect > span, .repository > span { flex: 1; min-width: 0; }
 .connect small, .repository small { display: block; font-size: 12px; font-weight: 400; color: var(--muted); margin-top: 3px; }
 .connect svg, .repository svg { flex: none; color: var(--muted); }
@@ -38,7 +38,7 @@
 .repository p { margin: 3px 0 0; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .repository:disabled { opacity: .45; cursor: default; }
 .muted, .error, .secondary { font-size: 13px; line-height: 1.5; color: var(--muted); margin: 6px 10px 10px; }
-.error { color: #ffc1bb; }
+.error { color: #af3d38; }
 .error button { text-decoration: underline; margin-left: 5px; }
 .options { flex: none; max-height: 40dvh; overflow-y: auto; padding: 12px 16px 16px; }
 .accountActions { display: flex; align-items: center; gap: 14px; padding: 4px 20px 10px; font-size: 12px; color: var(--muted); }
@@ -46,13 +46,13 @@
 .accountActions a { gap: 4px; margin-left: auto; }
 .accountActions :is(a,button):hover, .accountActions button[aria-expanded="true"] { color: var(--ink); }
 .linkForm label { display: block; font-size: 12px; color: var(--muted); margin: 0 4px 8px; }
-.linkForm > div { display: flex; gap: 10px; align-items: center; min-height: 46px; padding: 6px 6px 6px 14px; background: #ffffff0c; box-shadow: var(--glass-edge); border-radius: 14px; transition: box-shadow .15s; }
-.linkForm > div:focus-within { box-shadow: 0 0 0 1px #ffffff70; }
+.linkForm > div { display: flex; gap: 10px; align-items: center; min-height: 46px; padding: 6px 6px 6px 14px; background: #f8f8fa; box-shadow: var(--glass-edge); border-radius: 9px; transition: box-shadow .15s; }
+.linkForm > div:focus-within { box-shadow: 0 0 0 1px #878c98; }
 .linkForm input { flex: 1; height: 32px; padding: 0; background: none; border: 0; outline: none; min-width: 0; color: var(--ink); }
 .linkForm input::placeholder { color: #929292; opacity: 1; }
-.linkForm button { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 50%; background: #e5e5e5; color: #1b1b1b; transition: background .15s, color .15s; }
-.linkForm button:hover:not(:disabled) { background: #fff; }
-.linkForm button:disabled { background: #303030; color: #737373; cursor: default; }
+.linkForm button { display: grid; place-items: center; flex-shrink: 0; width: 32px; height: 32px; padding: 0; border: 0; border-radius: 6px; background: #292a2d; color: white; transition: background .15s, color .15s; }
+.linkForm button:hover:not(:disabled) { background: #17181c; }
+.linkForm button:disabled { background: #ececf0; color: #92949c; cursor: default; }
 @media (max-width: 600px) {
   .dialog[open] { max-height: calc(100dvh - 56px); }
   .accountActions { gap: 12px; padding-inline: 14px; }

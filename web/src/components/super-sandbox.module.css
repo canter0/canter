@@ -52,3 +52,25 @@
   .taskTable tbody td:nth-child(5) { grid-area: timeout; text-align: right; }
   .taskTable td:nth-child(2) > span { justify-content: flex-end; }
 }
+.batchTable { margin-top: 18px; font-variant-numeric: tabular-nums; }
+.batchTable tbody tr { border-top: 1px solid var(--rule); }
+.batchTable tbody tr:is(:hover,:focus-within) { background-color: rgb(var(--ui-tint-tertiary)); }
+.progress {
+  display: block;
+  width: min(100%, 126px);
+  height: 4px;
+  margin-top: 9px;
+  border: none;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #2b302d;
+  appearance: none;
+  --fill: #9ca39e;
+}
+.progress[data-tone=live] { --fill: var(--tone-live); }
+.progress[data-tone=bad] { --fill: var(--tone-bad); }
+.progress[data-tone=good] { --fill: var(--tone-good); }
+.progress[data-tone=waiting] { --fill: var(--tone-review); }
+.progress::-webkit-progress-bar { background: #2b302d; }
+.progress::-webkit-progress-value { background: var(--fill); }
+.progress::-moz-progress-bar { background: var(--fill); }

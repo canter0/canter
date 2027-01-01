@@ -1,4 +1,5 @@
 "use client";
+import { UnavailableResource } from "@/components/unavailable-resource";
 
 import { ConnectAgentButton } from "@/components/connect-agent-button";
 
@@ -9,28 +10,45 @@ import { AppShell } from "@/components/app-shell";
 import { ActionFeed } from "@/components/action-feed";
 import { useWorkspace } from "@/components/workspace-context";
 import { WorkspaceIcon } from "@/components/workspace-icon";
-import { canterFetch, type WorkspaceTask } from "@/lib/canter-api";
+import { CanterAPIError, canterFetch, type WorkspaceTask } from "@/lib/canter-api";
+import type { WorkspaceOverview } from "@/lib/workspace-data";
 import { taskModels, taskStatus } from "@/lib/task-options";
 import styles from "@/components/workspace.module.css";
 
 export default function TaskPage() {
   const { id } = useParams<{ id: string }>();
   const { data, error: workspaceError } = useWorkspace();
+  if (workspaceError || !data) return <AppShell active="Task"><section className={styles.taskPage}>
+    {workspaceError ? <p role="alert" className={styles.error}>{String(workspaceError)}</p> : <p role="status" className={styles.loading}>Loading task…</p>}
+  </section></AppShell>;
+  return <TaskDetail key={JSON.stringify([data.workspace.id, id])} id={id} data={data} />;
+}
+
+function TaskDetail({ id, data }: { id: string; data: WorkspaceOverview }) {
+  const workspaceID = data.workspace.id;
+  const [missing, setMissing] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [detail, setDetail] = useState<WorkspaceTask | null>(null);
   const [error, setError] = useState("");
-  const workspaceID = data?.workspace.id;
   useEffect(() => {
-    if (!workspaceID) return;
     const controller = new AbortController();
-    canterFetch<WorkspaceTask>(`/workspaces/${encodeURIComponent(workspaceID)}/tasks/${encodeURIComponent(id)}`, { signal: controller.signal }).then(task => { if (!controller.signal.aborted) { setDetail(task); setError(""); } }).catch(cause => { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "Could not load task."); });
+    const { signal } = controller;
+    canterFetch<WorkspaceTask>(`/workspaces/${encodeURIComponent(workspaceID)}/tasks/${encodeURIComponent(id)}`, { signal })
+      .then(task => { if (!signal.aborted) setDetail(task); })
+      .catch(cause => {
+        if (signal.aborted) return;
+        if (cause instanceof CanterAPIError && cause.status === 404) setMissing(true);
+        else setError(cause instanceof Error ? cause.message : "Could not load task.");
+      });
     return () => controller.abort();
-  }, [workspaceID, id]);
-  const task = detail?.id === id ? { ...detail, ...data?.tasks.find(item => item.id === id) } : null;
-  const agent = data?.installations.find(item => item.id === (task?.claimedBy || task?.targetInstallationId));
-  const actions = data?.actions.filter(action => action.subject === id || action.metadata.taskId === id) ?? [];
+  }, [workspaceID, id, attempt]);
+  if (missing) return <AppShell active="Task" pageTitle="Task unavailable"><UnavailableResource kind="Task" /></AppShell>;
+  const task = detail?.id === id ? { ...detail, ...data.tasks.find(item => item.id === id) } : null;
+  const agent = data.installations.find(item => item.id === (task?.claimedBy || task?.targetInstallationId));
+  const actions = data.actions.filter(action => action.subject === id || action.metadata.taskId === id);
 
   return <AppShell active="Task"><section className={styles.taskPage}>
-    {error || workspaceError ? <p role="alert" className={styles.error}>{error || workspaceError}</p> : !task ? <p role="status" className={styles.loading}>Loading task…</p> : <>
+    {error ? <p role="alert" className={styles.error}>{error} <button onClick={() => { setError(""); setAttempt(n => n + 1); }}>Try again</button></p> : !task ? <p role="status" className={styles.loading}>Loading task…</p> : <>
       <div className={styles.taskHeading}><span className={styles.status} data-phase={task.status}><span className={styles.connectionDot} data-connected={task.status === "working" || task.status === "completed"} />{taskStatus[task.status]}</span><Link href="/app" className={styles.secondaryButton}><WorkspaceIcon name="plus" width="15" height="15" />New task</Link></div>
       <h1 className={styles.taskPrompt}>{task.prompt}</h1>
       <div className={styles.taskMeta}><span title="Requested model">{taskModels.find(model => model.id === task.model)?.label ?? task.model}</span><span>{task.reasoning} reasoning</span>{agent ? <Link href={`/app/agents/${encodeURIComponent(agent.id)}`}>{agent.name}</Link> : null}</div>

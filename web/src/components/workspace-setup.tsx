@@ -1,19 +1,19 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { ArrowLeft, ArrowRight, ArrowUp, Camera, Check, ChevronRight, X } from "lucide-react";
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { ArrowLeft, ArrowRight, ArrowUp, Camera, Check, ChevronRight, X } from "@/components/ui-icons";
+import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { emptyProfile, prepareProfilePhoto } from "@/lib/account-profile";
 import { canterFetch, agentIsConnected, type AccountProfile, type Authority, type Product } from "@/lib/canter-api";
 import { quicknavItems } from "@/lib/quicknav-items";
 import { pullControl } from "./control-pull";
+import { MachineIcon } from "./machine-art";
 import { AccountAvatar } from "./account-avatar";
 import { SetupWorkspacePreview } from "./setup-workspace-preview";
 import { AgentPermissions, permissionName, sameAuthority } from "./agent-permissions";
 import { PricingControls, estimate, type Example } from "./setup-pricing";
 import { useRequestScope } from "./use-request-scope";
 import { useWorkspace } from "./workspace-context";
-import { WorkspaceGlass } from "./workspace-glass";
 import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./workspace-setup.module.css";
 
@@ -46,7 +46,9 @@ function ProductPicker({ products, toggle, disabled }: {
       const item = items.find(item => item.label === product.name);
       return <button type="button" role="switch" aria-checked={product.enabled} aria-label={product.name}
         key={product.id} data-product-choice={item?.href} disabled={disabled || product.alwaysOn} onClick={() => toggle(product)}>
-        <WorkspaceIcon name={item?.icon ?? "agent"} width={23} height={23} />
+        {product.id === "sandboxes" || product.id === "ci" ?
+          <span className={styles.productArt}><MachineIcon kind={product.id} /></span> :
+          <WorkspaceIcon name={item?.wren ? "wrens" : item?.icon ?? "agent"} width={23} height={23} />}
         <strong>{product.name}</strong>
         {product.alwaysOn ? <small>Always on</small> : <i aria-hidden />}
       </button>;
@@ -81,7 +83,9 @@ export function WorkspaceSetup({ step, onStep, onOpen, busy, children }: {
   const existingName = account.profile?.username || "";
   const username = name?.trim().toLowerCase() || existingName;
   const authority = grant ?? workspace.agentAuthority;
-  const catalog = data.products ?? [];
+  // A disabled experimental product must not be re-enabled by the preview’s
+  // "always on" handling, even when an older API returns it in the catalog.
+  const catalog = (data.products ?? []).filter(product => product.id !== "wrens" || product.enabled);
   const products = catalog.map(product => ({ ...product, enabled: product.alwaysOn || (edits[product.id] ?? product.enabled) }));
   const pending = revealOrder.slice(revealed);
   const visibleProducts = pending.length ? products.map(product =>
@@ -97,9 +101,14 @@ export function WorkspaceSetup({ step, onStep, onOpen, busy, children }: {
   const previewAccount = { ...account, profile: { ...emptyProfile, ...account.profile, username } };
   const previewPhoto = photo ? "data:image/png;base64," + photo : undefined;
 
-  useEffect(() => {
-    heading.current?.focus({ preventScroll: true });
-    thread.current?.scrollTo({ top: thread.current.scrollHeight, behavior: "instant" });
+  useLayoutEffect(() => {
+    const question = heading.current;
+    const log = thread.current;
+    if (!question || !log) return;
+    question.focus({ preventScroll: true });
+    // Show the whole new turn when it fits. On a shorter screen anchor its
+    // question instead of scrolling past it and the first permission options.
+    log.scrollTop += question.getBoundingClientRect().top - log.getBoundingClientRect().top - 10;
   }, [step]);
 
   // Let the rows settle, then overlap the two strokes. Only the preview is
@@ -201,11 +210,11 @@ export function WorkspaceSetup({ step, onStep, onOpen, busy, children }: {
   const pickPhoto = () => photoInput.current?.click();
   const next = () => go(steps[index + 1], "");
   return (
-    <div className={styles.setup} onPointerDownCapture={pullControl}>
+    <div className={styles.setup} data-step={step} onPointerDownCapture={pullControl}>
       <header className={styles.header}>
         <span className="wordmark">canter</span>
-        <button type="button" aria-label="Skip setup" title="Skip setup" disabled={disabled} data-glass-host onClick={() => onOpen(false)}>
-          <WorkspaceGlass /><X size={17} aria-hidden />
+        <button type="button" aria-label="Skip setup" title="Skip setup" disabled={disabled} onClick={() => onOpen(false)}>
+          <X size={17} aria-hidden />
         </button>
       </header>
       <SetupWorkspacePreview step={step} account={previewAccount} photo={previewPhoto} authority={authority}
@@ -224,21 +233,20 @@ export function WorkspaceSetup({ step, onStep, onOpen, busy, children }: {
                 {step === "photo" && <div className={styles.photoPicker}>
                   <input type="file" ref={photoInput} hidden aria-label="Profile photo" accept="image/png,image/jpeg,image/webp"
                     onChange={event => { void prepare(event.target.files?.[0]); event.target.value = ""; }} />
-                  <button type="button" className={styles.photo} data-glass-host disabled={disabled} onClick={pickPhoto}>
-                    <WorkspaceGlass />
+                  <button type="button" className={styles.photo} disabled={disabled} onClick={pickPhoto}>
                     {photo ? <AccountAvatar account={previewAccount} size={29} preview={previewPhoto} /> : <Camera size={18} aria-hidden />}
                     {working === "photo" ? "Preparing…" : photo || account.profile?.avatarVersion ? "Change photo" : "Choose photo"}
                   </button>
                   {photo && <button type="button" className={styles.icon} aria-label="Undo photo" disabled={disabled} onClick={() => setPhoto(undefined)}><X size={15} /></button>}
                 </div>}
                 {step === "agents" && <>
-                  <p className={styles.hint}>{owner ? "This applies to new agents and those using your organization’s defaults." : "Your organization owner manages these defaults."}</p>
+                  <p className={styles.hint}>{owner ? "This applies to new agents and agents using the organization defaults." : "Your organization owner manages these defaults."}</p>
                   <AgentPermissions value={authority} disabled={disabled || !owner} onChange={next => { setGrant(next); setError(""); }} />
                 </>}
                 {step === "connect" && <>
-                  <p className={styles.hint}>{owner ? "Paste a prompt into your agent’s chat, then review its access here. You can also do this later in Settings." : "Your organization owner can connect agents."}</p>
-                  {owner && <button data-glass-host type="button" className={styles.connect} onClick={connectAgent} disabled={disabled}>
-                    <WorkspaceGlass /><WorkspaceIcon name="agent" width={18} height={18} />{connected ? "Connect another agent" : "Connect your agent"}<ChevronRight size={16} />
+                  <p className={styles.hint}>{owner ? "Paste a prompt into your agent’s chat, then review its access here." : "Your organization owner can connect agents."}</p>
+                  {owner && <button type="button" className={styles.connect} onClick={connectAgent} disabled={disabled}>
+                    <WorkspaceIcon name="agent" width={18} height={18} />{connected ? "Connect another agent" : "Connect your agent"}<ChevronRight size={16} />
                   </button>}
                 </>}
                 {step === "products" && <>
@@ -265,15 +273,14 @@ export function WorkspaceSetup({ step, onStep, onOpen, busy, children }: {
         </div>
         <div className={styles.footer}>
           {error && <p role="alert" className={styles.error}>{error}</p>}
-          {step === "profile" ? <div className={styles.composer} data-glass-host>
-            <WorkspaceGlass surface="frost" />
+          {step === "profile" ? <div className={styles.composer}>
             <span aria-hidden>@</span>
             <input aria-label="Username" placeholder="Your username" value={name ?? existingName} maxLength={32}
               disabled={disabled} autoComplete="off" autoCapitalize="none" spellCheck={false} autoCorrect="off"
               onChange={event => { setName(event.target.value.replace(/^@/, "")); setError(""); }} />
             {changeProfile && <button type="button" className={styles.icon} aria-label="Continue without saving username" onClick={next} disabled={disabled}><ChevronRight size={17} /></button>}
-            <button type="submit" data-glass-host aria-label={action} title={action} className={styles.send} disabled={disabled}>
-              <WorkspaceGlass />{changeProfile ? <ArrowUp size={19} /> : <ArrowRight size={18} />}
+            <button type="submit" aria-label={action} title={action} className={styles.send} disabled={disabled}>
+              {changeProfile ? <ArrowUp size={19} /> : <ArrowRight size={18} />}
             </button>
           </div> : <div className={styles.actions}>
             <button type="button" className={styles.icon} disabled={disabled} onClick={() => go(previous)} aria-label="Back" title="Back">
@@ -283,8 +290,7 @@ export function WorkspaceSetup({ step, onStep, onOpen, busy, children }: {
               {(step === "products" || (action !== "Next" && step !== "photo")) &&
                 <button type="button" className={styles.discard} disabled={disabled} onClick={next}
                   inert={action === "Next"} aria-hidden={action === "Next" || undefined}>Keep current</button>}
-              <button type="submit" data-glass-host className={styles.next} disabled={blockSubmit}>
-                <WorkspaceGlass />
+              <button type="submit" className={styles.next} disabled={blockSubmit}>
                 {step === "products" ? <>
                   <span className={styles.productLabel} aria-hidden={changeProducts}><span>Next<ArrowRight size={16} /></span></span>
                   <span className={styles.productLabel} aria-hidden={!changeProducts}><span>{working === "save" ? "Saving…" : productsAction}<Check size={16} /></span></span>

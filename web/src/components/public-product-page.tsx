@@ -1,56 +1,61 @@
-import { publicProducts, type PublicProductId } from "@/lib/public-products";
+import Link from "next/link";
+import { productFamily, publicProducts, type PublicProductId } from "@/lib/public-products";
 import { publicPageMetadata } from "@/lib/seo";
 import { AcquisitionVisit } from "./acquisition-visit";
 import { LandingFooter } from "./landing-closing";
-import { productExamples } from "./public-product-examples";
+import { ProductGuide } from "./product-guide";
+import { ProductMachine } from "./product-machine";
+import { ProductExamples } from "./product-examples";
 import { SiteHeader } from "./site-header";
-import { WorkspaceIcon } from "./workspace-icon";
+import { ArrowLeft, ArrowRight, BookOpen } from "./ui-icons";
 import home from "@/app/home.module.css";
 import styles from "./public-product.module.css";
 
+const guides: Record<PublicProductId, string> = {
+  computers: "/docs/sandboxes/computers", "super-sandboxes": "/docs/sandboxes/super-sandboxes",
+  "saved-environments": "/docs/sandboxes/saved-environments", vps: "/docs/vps",
+  apps: "/docs/vps/updates", ci: "/docs/ci/setup", "ci-workspace": "/docs/ci/runners",
+};
+
+const titles = { sandboxes: "Sandboxes", ci: "CI runners", vps: "Virtual private servers" };
+
 export function productMetadata(id: PublicProductId) {
   const product = publicProducts[id];
-  return publicPageMetadata(product.path, `${product.label} — Canter`, product.hero.description);
+  const family = productFamily(id);
+  const title = family.id === id ? titles[family.kind] : product.label;
+  return publicPageMetadata(product.path, `${title} — Canter`, product.description);
 }
 
 export function PublicProductPage({ id }: { id: PublicProductId }) {
   const product = publicProducts[id];
-  const [heroExample, ...sectionExamples] = productExamples[id];
+  const family = productFamily(id);
+  const primary = id === family.id;
   const startHref = `/products/start?product=${id}`;
-
+  const studio = `/app/${family.kind}`;
   return (
     <div className={home.landing}>
       <AcquisitionVisit landingPath={product.path} />
       <div className={home.frame}>
-        <SiteHeader sticky getStartedHref={startHref} />
-        <main className={styles.main} data-product={id}>
-          <section className={styles.hero} aria-labelledby="product-title">
-            <div className={styles.heroInner}>
-              <div className={styles.heroCopy}>
-                <p className={styles.productLabel}>
-                  <WorkspaceIcon name={product.icon} width={20} height={20} />
-                  {product.label}
-                </p>
-                <h1 id="product-title">{product.hero.title}</h1>
-                <p className={styles.description}>{product.hero.description}</p>
-                <a className={home.startButton} href={startHref}>
-                  Ask Canter <WorkspaceIcon name="external" width={20} height={20} />
-                </a>
+        <SiteHeader sticky getStartedHref={primary ? studio : startHref} />
+        <main className={styles.main} data-kind={family.kind}>
+          <ProductMachine kind={family.kind} intro={
+            <div className={styles.intro}>
+              {!primary && <Link className={styles.back} href={publicProducts[family.id].path}>
+                <ArrowLeft size={16} />{family.name}
+              </Link>}
+              <h1 id="product-title">{primary ? titles[family.kind] : product.label}</h1>
+              <p>{product.description}</p>
+              <div className={home.actions}>
+                {primary
+                  ? <Link className={home.startButton} href={studio}>Open in Studio <ArrowRight size={17} /></Link>
+                  : <a className={home.startButton} href={startHref}>Open in Chat <ArrowRight size={17} /></a>}
+                <Link href={guides[id]} className={home.secondary}><BookOpen size={17} />Read docs</Link>
               </div>
-              <div className={styles.visual}>{heroExample}</div>
             </div>
-          </section>
-          {product.sections.map(({ title, description }, index) => (
-            <section key={title} className={styles.section} aria-labelledby={`product-section-${index}`}>
-              <div className={styles.sectionInner}>
-                <div className={styles.sectionCopy}>
-                  <h2 id={`product-section-${index}`}>{title}</h2>
-                  <p className={styles.description}>{description}</p>
-                </div>
-                <div className={styles.visual}>{sectionExamples[index]}</div>
-              </div>
-            </section>
-          ))}
+          }>
+            <ProductExamples initial={id} />
+          </ProductMachine>
+          {primary && <ProductGuide kind={family.kind} />}
         </main>
         <LandingFooter />
       </div>

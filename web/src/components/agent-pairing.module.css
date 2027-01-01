@@ -2,30 +2,36 @@ dialog.dialog {
   position: fixed;
   inset: 0;
   margin: auto;
-  width: min(436px, calc(100vw - 28px));
+  width: min(454px, calc(100vw - 28px));
   max-width: none;
   max-height: calc(100dvh - 28px);
-  overflow: auto;
+  overflow: hidden;
   overscroll-behavior: contain;
   scrollbar-width: thin;
   border: none;
   padding: 0;
-  border-radius: 32px;
-  background: radial-gradient(ellipse 90% 220px at 50% 0%, #2c2c2c, transparent),
-              linear-gradient(140deg, #171717, #101010 74%);
+  --ink: #222328;
+  --text-secondary: #686a71;
+  --surface-hover: #ededf1;
+  --glass-fill: #e9e9ed;
+  --glass-edge: inset 0 0 0 1px #17192214;
+  --focus: #4081d9;
+  border-radius: 22px;
+  background: #fff;
+  color-scheme: light;
   color: var(--ink);
   font: 14px/1.45 var(--font-interface);
   letter-spacing: -.015em;
-  box-shadow: inset 0 1px 1px #ffffff38, inset 0 0 0 1px #ffffff14, 0 28px 110px #000c;
+  box-shadow: 0 0 0 1px #16182712, 0 18px 70px #13162829;
 }
-.dialog::backdrop { background: #0009; backdrop-filter: blur(10px); }
+.dialog::backdrop { background: #17192940; backdrop-filter: blur(3px); }
 .dialog button {
   cursor: pointer;
   transition: color 160ms, background-color 160ms, opacity 160ms, transform 160ms var(--ease-out);
 }
 .dialog button:disabled { cursor: default; opacity: .55; }
 .dialog :is(button, textarea, a, input):focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.body { text-align: center; padding: 46px 28px 28px; }
+.body { text-align: center; padding: 49px 28px 28px; }
 .close {
   position: absolute;
   z-index: 1;
@@ -38,24 +44,41 @@ dialog.dialog {
   border-radius: 12px;
   color: var(--text-secondary);
 }
-.close:hover { color: white; background: var(--surface-hover); }
+.close:hover { color: var(--ink); background: var(--surface-hover); }
 
 /* A single strand lights up while the invitation changes hands. */
 .graphic {
   display: flex;
   justify-content: center;
   align-items: center;
-  margin-bottom: 27px;
+  margin-bottom: 29px;
+  isolation: isolate;
 }
 .tile {
   position: relative;
   display: grid;
   place-items: center;
-  width: 60px;
-  height: 60px;
-  border-radius: 19px;
-  background: linear-gradient(146deg, #414141, #1c1c1c 75%);
-  box-shadow: inset 0 1px 1px #ffffff50, inset 0 0 0 1px #ffffff14, 0 7px 18px #0007;
+  width: 62px;
+  height: 62px;
+  border-radius: 18px;
+  color: #345ac2;
+  background: linear-gradient(155deg,#fff,#eff4ff);
+  box-shadow: inset 0 0 0 1px #d7e1f2, inset 0 3px 3px #fff, inset 0 -3px 3px #e3eaf8, 0 3px 0 -1px #cbd6ea, 0 11px 18px -8px #34559642;
+}
+.tile:last-child {
+  color: #6446b9;
+  background: linear-gradient(155deg,#fff,#f1edff);
+  box-shadow: inset 0 0 0 1px #e1dbf7, inset 0 3px 3px #fff, inset 0 -3px 3px #ece6fc, 0 3px 0 -1px #d8cfef, 0 11px 18px -8px #53439642;
+}
+.graphic[data-stage=connected] .tile:last-child {
+  color: #0f7657;
+  background: linear-gradient(155deg,#fff,#e2faf3);
+  box-shadow: inset 0 0 0 1px #c7e8df, inset 0 3px 3px #fff, inset 0 -3px 3px #daf1eb, 0 3px 0 -1px #b5d8ce, 0 11px 18px -8px #42886c42;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tile { transition: color .3s, box-shadow .35s, transform .44s cubic-bezier(.19,1.45,.38,1); }
+  .graphic:hover .tile:first-child { transform: translateX(3px) rotate(-4deg); }
+  .graphic:hover .tile:last-child { transform: translateX(-3px) rotate(4deg); }
 }
 .path {
   position: relative;
@@ -69,18 +92,17 @@ dialog.dialog {
   content: "";
   position: absolute;
   inset-inline: 0;
-  height: 3px;
-  background: radial-gradient(circle, #ffffff45 1.3px, transparent 1.7px) left center / 8px 3px repeat-x;
+  height: 2px;
+  background: #e4e5e8;
 }
 .path span {
   width: 100%;
-  height: 3px;
-  background: radial-gradient(circle, white 1.3px, transparent 1.7px) left center / 8px 3px repeat-x;
+  height: 2px;
+  background: #4884dc;
   mask-image: linear-gradient(90deg, transparent, black, transparent);
   mask-repeat: no-repeat;
   mask-size: 40px 100%;
   mask-position: 50% center;
-  filter: drop-shadow(0 0 4px #ffffffbd);
   animation: signal 2.8s ease-in-out infinite;
 }
 @keyframes signal {
@@ -91,14 +113,14 @@ dialog.dialog {
 .graphic[data-stage="waiting"] .path span { animation-direction: alternate; }
 .graphic:is([data-stage="ready"], [data-stage="connected"]) .path::before {
   height: 1px;
-  background: linear-gradient(90deg, #ffffff30, #ffffff88, #ffffff30);
+  background: #acc2e8;
 }
 .graphic[data-stage="ready"] .path span {
   width: 6px;
   height: 6px;
   z-index: 1;
   border-radius: 50%;
-  background: white;
+  background: #4884dc;
   mask: none;
   animation: none;
 }
@@ -118,9 +140,9 @@ dialog.dialog {
 @keyframes appear { from { opacity: 0; transform: translateY(4px); } }
 .intro h2 {
   margin: 0;
-  font-size: 25px;
-  letter-spacing: -.045em;
-  font-weight: 530;
+  font-size: 22px;
+  letter-spacing: -.04em;
+  font-weight: 565;
   line-height: 1.2;
   overflow-wrap: anywhere;
   outline: none;
@@ -136,23 +158,23 @@ dialog.dialog {
 }
 .controls {
   margin: 24px 0 0;
-  background: #ffffff0a;
-  border-radius: 16px;
+  background: #f5f5f7;
+  border-radius: 11px;
   box-shadow: inset 0 1px #ffffff0b;
   text-align: left;
 }
 .permissions, .remember { display: flex; align-items: center; width: 100%; min-height: 52px; gap: 9px; padding: 14px; font-size: 13px; }
 .permissions { border-radius: inherit; }
-.permissions:enabled:hover { background: #ffffff08; }
+.permissions:enabled:hover { background: #efeff2; }
 .permissions svg { flex: none; color: var(--text-secondary); }
-.value { margin-left: auto; text-align: right; color: #bbb; }
+.value { margin-left: auto; text-align: right; color: #585a61; }
 .permissions svg:last-child { transition: transform 200ms var(--ease-out); }
 .permissions[aria-expanded="true"] svg:last-child { transform: rotate(180deg); }
 .choices { padding: 0 7px 9px; }
 .choices fieldset { margin: 0; font-family: inherit; }
 .choices p, .reset { display: block; margin: 0 auto; padding: 9px 6px 4px; color: var(--text-secondary); font-size: 12px; text-align: center; }
 .reset { text-decoration: underline; text-underline-offset: 3px; }
-.reset:hover { color: white; }
+.reset:hover { color: var(--ink); }
 .scope { margin: -7px 14px 5px; color: var(--text-secondary); font-size: 12px; }
 .remember { justify-content: space-between; cursor: pointer; padding-top: 9px; }
 .remember small { display: block; margin-top: 3px; color: var(--text-secondary); font-size: 12px; }
@@ -164,7 +186,7 @@ dialog.dialog {
   padding: 3px;
   border: none;
   border-radius: 12px;
-  background: #454545;
+  background: #c6c8cf;
   cursor: pointer;
   transition: background-color 160ms;
 }
@@ -177,8 +199,8 @@ dialog.dialog {
   background: white;
   transition: transform 190ms var(--ease-out);
 }
-.remember input:checked { background: #e6e6e6; }
-.remember input:checked::before { transform: translateX(14px); background: #171717; }
+.remember input:checked { background: #2b2c30; }
+.remember input:checked::before { transform: translateX(14px); }
 .primary, .secondary, .cancel {
   display: flex;
   justify-content: center;
@@ -186,15 +208,15 @@ dialog.dialog {
   width: 100%;
   min-height: 45px;
   margin-top: 22px;
-  border-radius: 14px;
+  border-radius: 9px;
   gap: 8px;
   font-weight: 530;
 }
-.primary { background: linear-gradient(white,#e5e5e5); color: #111; box-shadow: 0 2px 6px #0004; }
-.primary:enabled:hover { background: white; }
+.primary { background: var(--action-fill); color: white; box-shadow: var(--action-edge); }
+.primary:enabled:hover { filter: brightness(1.055); }
 .secondary { background: var(--surface-hover); box-shadow: var(--glass-edge); }
 .secondary:enabled:hover { background: var(--glass-fill); }
-.cancel { color: #ffb6b6; margin-top: 6px; }
+.cancel { color: #ae3a34; margin-top: 6px; }
 .cancel:enabled:hover { background: #ff979710; }
 .dialog :is(.primary,.secondary,.cancel):enabled:active { transform: scale(.982); }
 .dialog textarea {
@@ -203,16 +225,16 @@ dialog.dialog {
   padding: 13px;
   margin-top: 18px;
   min-height: 110px;
-  border-radius: 14px;
-  background: #0006;
+  border-radius: 9px;
+  background: #f4f4f6;
   resize: vertical;
   font: 12px/1.6 "Canter Mono", monospace;
-  color: #ddd;
+  color: var(--ink);
 }
-.error, .notice, .reauth { color: #ccc; margin: 18px 0 0; font-size: 13px; overflow-wrap: anywhere; }
-.reauth a { color: white; text-decoration: underline; text-underline-offset: 3px; }
+.error, .notice, .reauth { color: #5a5d67; margin: 18px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.reauth a { color: #2360bc; text-decoration: underline; text-underline-offset: 3px; }
 .reauth svg { display: inline; vertical-align: -2px; }
-.error { color: #ffb8b8; }
+.error { color: #ab3531; }
 @media (max-width: 460px) {
   .body { padding: 46px 18px 20px; }
   .intro p { padding-inline: 4px; }
@@ -236,4 +258,27 @@ dialog.dialog {
   .remember input { appearance: auto; }
   .remember input::before { display: none; }
   .dialog, .dialog button { outline: 1px solid ButtonText; }
+}
+
+.dialog[open] { display: flex; flex-direction: column; }
+.scrollBody { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.scrollBody .body { padding-bottom: 8px; }
+.actions { flex: none; padding: 12px 28px 26px; }
+.actions button:first-child { margin-top: 0; }
+.actions button:only-child { margin: 0; }
+@media (max-width: 460px) { .actions { padding: 10px 18px 20px; } }
+@media (max-height: 540px) {
+  .actions { padding-block: 6px 12px; }
+  .intro h2 { font-size: 21px; }
+  .controls { margin-top: 14px; }
+  .actions:has([data-keep]) { display: flex; align-items: center; gap: 10px; }
+  .actions .cancel { margin: 0; }
+}
+
+.choices fieldset, .choices label[data-selected] > svg { color: var(--ink); }
+.choices fieldset label { border-radius: 8px; }
+.choices fieldset label[data-selected] small, .choices fieldset label :is(small,svg) { color: var(--text-secondary); }
+.choices fieldset label[data-selected], .choices fieldset:enabled label:not([data-selected]):hover {
+  background: white;
+  box-shadow: inset 0 0 0 1px #e3e4e8, 0 1px 2px #17192506;
 }

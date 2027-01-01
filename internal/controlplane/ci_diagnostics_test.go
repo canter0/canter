@@ -347,13 +347,14 @@ func TestCIDiagnosticsRESTAndMCPExposure(t *testing.T) {
 func TestCIDiagnosticsPublishesOnlyAssignedPinnedTariff(t *testing.T) {
 	s, h, _, c, token, privID, pubID := ciMCPSession(t)
 	ctx := context.Background()
-	h.service.Store.SetCIRateV2Enabled(true) // Current catalog is v2 even for the v1 runner.
+	// A new catalog must not change either of the previously pinned job prices.
+	h.service.Store.SetCIRateV3Enabled(true)
 	for _, test := range []struct {
 		jobID, version string
 		rate           int64
 	}{
 		{pubID, pricing.CIRateVersionV1, 2000},
-		{privID, pricing.CIRateVersion, 1000},
+		{privID, pricing.CIRateVersionV2, 1000},
 	} {
 		path := "/v1/workspaces/" + c.WorkspaceID + "/ci/jobs/" + test.jobID
 		runner := ciDiagAttempt(t, s, ctx, c.WorkspaceID, test.jobID, time.Now())

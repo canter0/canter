@@ -3,6 +3,7 @@ package controlplane
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +17,16 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
+// Shared with Studio so Chat uses the same size names and minimums.
+//
+//go:embed vps_sizes.json
+var vpsSizes json.RawMessage
+
+type vpsDraftInput struct {
+	sdk.VPSRequest
+	Region string `json:"region,omitempty"`
+}
+
 type VPSEngine interface {
 	PlanVPS(context.Context, string, string, sdk.VPSRequest) (sdk.VPSPlan, error)
 	ApplyVPS(context.Context, sdk.VPSPlan) (sdk.State, error)
@@ -25,6 +36,7 @@ type VPSEngine interface {
 }
 
 type VPS struct {
+	Region             string         `json:"region,omitempty"`
 	CLIAccess          bool           `json:"cliAccess,omitempty"`
 	MonthlyCents       int64          `json:"monthlyCents"`
 	ProvisioningFailed bool           `json:"provisioningFailed,omitempty"`
@@ -51,20 +63,21 @@ func vpsDigest(v VPS) string {
 		Request      sdk.VPSRequest
 		Plan         sdk.VPSPlan
 		MonthlyCents int64
-		CLIAccess    bool `json:",omitempty"`
-	}{v.WorkspaceID, v.ID, v.Request, v.Plan, v.MonthlyCents, v.CLIAccess})
+		CLIAccess    bool   `json:",omitempty"`
+		Region       string `json:",omitempty"`
+	}{v.WorkspaceID, v.ID, v.Request, v.Plan, v.MonthlyCents, v.CLIAccess, v.Region})
 	return fmt.Sprintf("sha256:%x", sha256.Sum256(raw))
 }
 func publicVPS(v VPS) map[string]any {
 	if v.CLIAccess && v.Request.SSHPublicKey == "" {
-		return map[string]any{"id": v.ID, "name": v.Request.Name, "phase": v.Phase, "digest": v.Digest, "cliAccess": true, "needsDevice": true,
+		return map[string]any{"id": v.ID, "name": v.Request.Name, "phase": v.Phase, "digest": v.Digest, "cliAccess": true, "needsDevice": true, "region": v.Region, "createdAt": v.CreatedAt,
 			"vcpus": v.Request.VCPUs, "memoryMiB": v.Request.MemoryMiB, "diskGiB": v.Request.DiskGiB, "forSeconds": v.Request.ForSeconds}
 	}
 	monthly := v.MonthlyCents
 	if monthly == 0 {
 		monthly, _ = pricing.EstimateComputeMonthlyCents(v.Plan.Shape.VCPU, v.Plan.Shape.Memory)
 	}
-	result := map[string]any{"deleteRequested": v.DeleteRequested, "id": v.ID, "name": v.Request.Name, "phase": v.Phase, "digest": v.Digest, "vcpus": v.Plan.Shape.VCPU, "memoryMiB": v.Plan.Shape.Memory, "diskGiB": v.Plan.Shape.GB, "os": "Ubuntu 24.04 LTS", "monthlyCents": monthly, "forSeconds": v.Request.ForSeconds, "sshCidr": v.Request.SSHCIDR, "sshPublicKey": v.Request.SSHPublicKey, "createdAt": v.CreatedAt, "expiresAt": v.ExpiresAt, "address": v.Address, "hostFingerprint": v.HostFingerprint, "failure": v.Failure, "username": "canter"}
+	result := map[string]any{"region": v.Region, "deleteRequested": v.DeleteRequested, "id": v.ID, "name": v.Request.Name, "phase": v.Phase, "digest": v.Digest, "vcpus": v.Plan.Shape.VCPU, "memoryMiB": v.Plan.Shape.Memory, "diskGiB": v.Plan.Shape.GB, "os": "Ubuntu 24.04 LTS", "monthlyCents": monthly, "forSeconds": v.Request.ForSeconds, "sshCidr": v.Request.SSHCIDR, "createdAt": v.CreatedAt, "expiresAt": v.ExpiresAt, "address": v.Address, "hostFingerprint": v.HostFingerprint, "failure": v.Failure, "username": "canter"}
 	if v.Request.ForSeconds > 0 {
 		result["estimatedCents"] = float64(monthly) * float64(v.Request.ForSeconds) / (720 * 3600)
 	}
@@ -73,16 +86,28 @@ func publicVPS(v VPS) map[string]any {
 		if key, _, _, _, err := ssh.ParseAuthorizedKey([]byte(v.Request.SSHPublicKey)); err == nil {
 			result["deviceFingerprint"] = ssh.FingerprintSHA256(key)
 		}
+	} else {
+		result["sshPublicKey"] = v.Request.SSHPublicKey
 	}
 	return result
 }
 
 func (s *Service) DraftVPS(ctx context.Context, workspace string, input sdk.VPSRequest, actor sdk.ActorRef) (VPS, error) {
+	return s.draftVPS(ctx, workspace, input, actor, "")
+}
+
+func (s *Service) draftVPS(ctx context.Context, workspace string, input sdk.VPSRequest, actor sdk.ActorRef, code string) (VPS, error) {
+	location, err := s.vpsLocation(code)
+	if err != nil {
+		return VPS{}, err
+	}
 	id, err := newID("vps_")
 	if err != nil {
 		return VPS{}, err
 	}
-	v := VPS{ID: id, WorkspaceID: workspace, Request: input, Phase: "drafted", CreatedAt: s.Store.now()}
+	// Pin both names in the draft digest so reconfiguration cannot move a
+	// server between selection, device pairing, provisioning and deletion.
+	v := VPS{ID: id, WorkspaceID: workspace, Region: location.Code, Plan: sdk.VPSPlan{ComputeRegion: location.target}, Request: input, Phase: "drafted", CreatedAt: s.Store.now()}
 	if input.SSHPublicKey == "" && input.SSHCIDR == "" {
 		if err := input.ValidateDimensions(); err != nil {
 			return VPS{}, err
@@ -90,7 +115,7 @@ func (s *Service) DraftVPS(ctx context.Context, workspace string, input sdk.VPSR
 		if _, ok := s.Engine.(VPSEngine); !ok {
 			return VPS{}, fmt.Errorf("Canter VM provisioning is unavailable on this server")
 		}
-		// An unpaired draft contains only the requested dimensions. Never use
+		// An unpaired draft contains only location and dimensions. Never use
 		// a placeholder key or permissive network to construct a quote.
 		v.CLIAccess = true
 		v.Digest = vpsDigest(v)
@@ -117,11 +142,12 @@ func (s *Service) planVPS(ctx context.Context, v VPS) (VPS, error) {
 	if !ok {
 		return VPS{}, fmt.Errorf("Canter VM provisioning is unavailable on this server")
 	}
+	input.ComputeRegion = v.Plan.ComputeRegion
 	plan, err := engine.PlanVPS(ctx, v.WorkspaceID, v.ID, input)
 	if err != nil {
 		return VPS{}, fmt.Errorf("Canter could not find an available VM for this plan; retry or adjust the sizing")
 	}
-	if plan.Shape.VCPU < input.VCPUs || plan.Shape.Memory < input.MemoryMiB || plan.Shape.GB < input.DiskGiB || plan.Shape.VCPU > 32 || plan.Shape.Memory > 131072 || plan.Shape.GB > 2048 || len(plan.Networks) == 0 || plan.ImageID == "" || plan.Shape.ID == "" {
+	if plan.ComputeRegion != input.ComputeRegion || plan.Shape.VCPU < input.VCPUs || plan.Shape.Memory < input.MemoryMiB || plan.Shape.GB < input.DiskGiB || plan.Shape.VCPU > 32 || plan.Shape.Memory > 131072 || plan.Shape.GB > 2048 || len(plan.Networks) == 0 || plan.ImageID == "" || plan.Shape.ID == "" {
 		return VPS{}, fmt.Errorf("available VM allocation is outside supported bounds")
 	}
 	v.Request, v.Plan = input, plan
@@ -318,7 +344,7 @@ func (h *HTTPServer) workspaceVPS(w http.ResponseWriter, r *http.Request, p Prin
 		for _, v := range list {
 			out = append(out, publicVPS(v))
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"servers": out})
+		writeJSON(w, http.StatusOK, map[string]any{"servers": out, "cliPairingEnabled": h.config.CLIAuthEnabled, "regions": h.service.vpsRegionCodes()})
 		return
 	}
 	if len(parts) == 1 && r.Method == http.MethodGet {
@@ -343,7 +369,7 @@ func (h *HTTPServer) workspaceVPS(w http.ResponseWriter, r *http.Request, p Prin
 			writeStoreError(w, ErrForbidden)
 			return
 		}
-		var in sdk.VPSRequest
+		var in vpsDraftInput
 		if !decode(w, r, &in) {
 			return
 		}
@@ -351,7 +377,7 @@ func (h *HTTPServer) workspaceVPS(w http.ResponseWriter, r *http.Request, p Prin
 			writeStoreError(w, ErrForbidden)
 			return
 		}
-		v, err := h.service.DraftVPS(r.Context(), workspace, in, p.Actor)
+		v, err := h.service.draftVPS(r.Context(), workspace, in.VPSRequest, p.Actor, in.Region)
 		if err != nil {
 			writeStoreError(w, err)
 			return

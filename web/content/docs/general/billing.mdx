@@ -1,30 +1,32 @@
 ---
 title: Units & billing
-description: How Canter meters compute — per-unit rates, per-minute billing, and awake-time semantics.
+description: How Canter bills for sandboxes, VPS hosting and CI runners.
 ---
 
-Sandboxes and VPS hosting use capacity units. Personal-repository CI includes the first hour of each job.
+Sandboxes and virtual servers are priced by size and time. CI runners include the first hour of each job. Additional runtime is billed by the second when enabled.
 
 ## The unit
 
-Units = **max(vCPUs, GiB RAM)** of the size you pick. A 2 vCPU / 4 GiB shape is 4 units; a 4 vCPU / 16 GiB shape is 16 units.
+Canter uses the larger of the vCPU count and memory in GiB, rounded up to a whole unit. A 1 vCPU / 512 MiB server is 1 unit. A 2 vCPU / 4 GiB machine is 4 units.
 
 ## Rates
 
 | Product | Rate | Metered |
 | --- | --- | --- |
 | Sandboxes | $2.50–$3.00 per unit per 720 awake hours | Per minute, only while awake |
-| VPS hosting | $3 per unit per month | Flat monthly |
-| CI runners | First hour included, then $0.001 or $0.002 per minute with owner approval | Execution only, excluding queue time |
+| VPS hosting | $3 per unit per 720 hours | From approval until deletion is verified, including stopped time |
+| CI runners | $0.0009/min (2 vCPU, 8 GiB), $0.0018/min (4 vCPU, 16 GiB) | Per second after the first hour of each job |
 
 ## Worked examples
 
-**Sandbox, 2 vCPU / 4 GiB (4 units), 500 awake hours/month:** 4 × $2.50–$3.00 × 500/720 = **$6.94–$8.33**. At 120 awake hours: $1.67–$2.00. Sleeping sandboxes bill no compute — retained storage is separate.
+**Sandboxes** with 2 vCPUs and 4 GiB of RAM use 4 units. At [500 awake hours](/pricing/infra?workload=sandboxes&size=2x4&amount=30000), the estimate is 4 × $2.50–$3.00 × 500/720, or **$6.94–$8.33**. Sleeping pauses compute charges. Retained storage is separate.
 
-**VPS, 2 vCPU / 4 GiB (4 units):** 4 × $3 = **$12/month** flat.
+**A VPS** with 2 vCPUs and 4 GiB of RAM costs an estimated **$12 for 720 hours**. For [24 hours](/pricing/infra?workload=vps&size=2x4&amount=24), that comes to 4 × $3 × 24/720, or **$0.40**.
 
-**CI, two jobs in the same workflow:** A 45-minute build and a 38-minute test each cost **$0**. With paid overrun enabled, a separate 80-minute job costs $0.02 on Standard or $0.04 on Large. Without it, the job stops at one hour.
+**CI, two jobs in the same workflow:** A 45-minute build and a 38-minute test each cost **$0**. With paid overrun enabled, a separate 80-minute job costs $0.018 on Standard or $0.036 on Large. Without it, the job stops at one hour.
 
-<Callout title="Same arithmetic, public">
-The [infrastructure calculator](/pricing/infra) estimates the current offer. The [CI comparison](/compare/github-actions-runners) shows the rates for eligible workspaces that opt in. Storage, transfer, plan fees, and taxes are separate.
+**CI runners** with 2 vCPUs and 8 GiB of RAM cost **$18** for [20,000 paid minutes](/pricing/infra?workload=ci&size=2x8&amount=20000) at $0.0009 per minute. The same paid time costs **$36** on [4 vCPUs and 16 GiB](/pricing/infra?workload=ci&size=4x16&amount=20000). [See how a job is metered](/docs/ci/runners).
+
+<Callout title="Estimate your usage">
+Use [infrastructure pricing](/pricing/infra) or the [sandbox calculator](/sandboxes/cost) to estimate compute costs for your size and runtime. Your total depends on actual usage and the applicable rate. Storage, transfer, plan fees, and taxes are separate.
 </Callout>

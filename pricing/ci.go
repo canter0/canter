@@ -1,17 +1,42 @@
 package pricing
 
 import (
+	_ "embed"
+	"encoding/json"
 	"fmt"
 	"time"
 )
 
 const (
 	CIRateVersionV1            = "ci-free-hour-2026-11-v1"
-	CIRateVersion              = "ci-free-hour-2026-11-v2"
+	CIRateVersionV2            = "ci-free-hour-2026-11-v2"
+	CIRateVersion              = "ci-free-hour-2026-12-v3"
 	CIFreeSeconds        int64 = 3600
 	CIMaxRuntimeSeconds  int64 = 6 * 3600
 	CIChargeUnitsPerCent       = 600_000
 )
+
+// New runner contracts and the public calculators read the same rate sheet.
+// Never edit an admitted version in place. Preserve it in CICatalogForVersion
+// when publishing the next one, together with its database constraint.
+//
+//go:embed ci-rates.json
+var ciRateJSON []byte
+
+var currentCIRates = func() map[string]int64 {
+	var sheet CICatalog
+	if err := json.Unmarshal(ciRateJSON, &sheet); err != nil {
+		panic(err)
+	}
+	rates := make(map[string]int64, len(sheet.Sizes))
+	for _, size := range sheet.Sizes {
+		rates[size.ID] = size.MicrosPerMinute
+	}
+	if sheet.Version != CIRateVersion || rates["linux-x64-2"] <= 0 || rates["linux-x64-4"] <= 0 {
+		panic("invalid CI rate sheet")
+	}
+	return rates
+}()
 
 type CISize struct {
 	ID                        string `json:"id"`
@@ -59,8 +84,10 @@ func CICatalogForVersion(version string) (CICatalog, bool) {
 	switch version {
 	case CIRateVersionV1:
 		small, large = 2000, 4000
-	case CIRateVersion:
+	case CIRateVersionV2:
 		small, large = 1000, 2000
+	case CIRateVersion:
+		small, large = currentCIRates["linux-x64-2"], currentCIRates["linux-x64-4"]
 	default:
 		return CICatalog{}, false
 	}

@@ -1,12 +1,12 @@
 "use client";
 
 import Link from "next/link";
-import { ChevronRight, Plus, SlidersHorizontal } from "lucide-react";
+import { ChevronRight, Plus, SlidersHorizontal } from "@/components/ui-icons";
 import { AppShell } from "@/components/app-shell";
 import { AgentMark } from "@/components/agent-mark";
 import { ConnectAgentButton } from "@/components/connect-agent-button";
 import { useWorkspace } from "@/components/workspace-context";
-import { WorkspaceGlass } from "@/components/workspace-glass";
+import { ConnectionGraphic } from "@/components/agent-connection-dialog";
 import { WorkspaceIcon } from "@/components/workspace-icon";
 import { agentIsConnected, relativeTime, type Installation } from "@/lib/canter-api";
 import styles from "./agents.module.css";
@@ -51,7 +51,7 @@ function AgentRow({ agent }: { agent: Installation }) {
 
 export default function AgentsPage() {
   const { data, loading, error, retry } = useWorkspace();
-  const installations = data?.installations.filter(agent => agent.harness !== "canter-hosted") ?? [];
+  const installations = data?.installations?.filter(agent => agent.harness !== "canter-hosted") ?? [];
   const owner = data?.workspace.role === "owner";
 
   const actions = (
@@ -72,15 +72,9 @@ export default function AgentsPage() {
           </section>
         ) : (
           <section className={styles.center} data-motion="reveal">
-            <div className={styles.fan} aria-hidden>
-              <span><AgentMark harness="opencode" size={32} /></span>
-              <span><AgentMark harness="claude-code" size={32} /></span>
-              <span data-glass-host><WorkspaceGlass surface="selection" /><AgentMark canter size={46} /></span>
-              <span><AgentMark harness="codex" size={32} /></span>
-              <span><AgentMark harness="cursor" size={32} /></span>
-            </div>
+            <ConnectionGraphic stage="start" />
             <h1>{owner ? "Bring your own agent" : "No agents connected"}</h1>
-            <p>{owner ? "Deploy and manage apps in Canter from the coding agent you already use." : "An organization owner can connect a coding agent to this workspace."}</p>
+            <p>{owner ? "Choose what your coding agent can do in this workspace." : "An organization owner can connect a coding agent to this workspace."}</p>
             {actions}
           </section>
         )}

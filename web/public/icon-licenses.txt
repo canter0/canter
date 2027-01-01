@@ -1,7 +1,6 @@
 Canter UI icons
 
-Selected SVG artwork, adapted to JSX with unchanged geometry.
-Source distribution: https://github.com/iconify/icon-sets
+Canter uses @hugeicons/core-free-icons and @hugeicons/react.
 
 Hugeicons Stroke Rounded
 https://hugeicons.com/
@@ -28,10 +27,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
-
-Solar Linear by 480 Design
-https://www.figma.com/community/file/1166831539721848736
-Licensed under Creative Commons Attribution 4.0 International (CC BY 4.0).
-https://creativecommons.org/licenses/by/4.0/
-Changes: SVG attributes adapted to React JSX.

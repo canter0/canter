@@ -1,4 +1,5 @@
-import rates from "./ci-rates.json" with { type: "json" };
+import presets from "../../../internal/controlplane/vps_sizes.json" with { type: "json" };
+import rates from "../../../pricing/ci-rates.json" with { type: "json" };
 
 export const monthHours = 720;
 // Mirrors the two sandbox tariffs and the VPS rate in pricing/resource.go.
@@ -6,7 +7,7 @@ const vpsUnitMonth = 3;
 const sandboxUnitMonth = 2.5;
 
 type Size = { id: string; cpu: number; ram: number };
-type RunnerSize = Size & { perMinute: number; microsPerMinute: number };
+type RunnerSize = Size & { label: string; perMinute: number; microsPerMinute: number };
 type ProviderRate = { name: string; source: string; hourly: number; cap?: number };
 
 export type Estimate = { low: number; high: number };
@@ -18,9 +19,16 @@ function size(cpu: number, ram: number): Size {
 
 export const entrySandboxSize = size(1, 2);
 export const sandboxSizes = [size(2, 4), size(2, 8), size(4, 16)];
-export const vpsSizes = [size(1, 1), size(2, 2), size(2, 4), size(4, 8)];
+export const vpsPresets = presets.map(preset => ({
+  ...size(preset.vcpus, preset.memoryMiB / 1024), name: preset.name, disk: preset.diskGiB,
+}));
+// Comparisons use only the CPU/RAM pairs with like-for-like provider data.
+// A custom 2×2 server is still valid even though it isn’t a named preset.
+export const comparisonServers = [size(1, 1), size(2, 2), size(2, 4), size(4, 8)];
+export const vpsSizes = [...vpsPresets, { ...size(2, 2), name: "Custom", disk: null }];
 export const runnerSizes: RunnerSize[] = rates.sizes.map(runner => ({
   ...size(runner.vcpus, runner.memoryMiB / 1024),
+  label: runner.label,
   microsPerMinute: runner.microsPerMinute,
   perMinute: runner.microsPerMinute / 1_000_000,
 }));
@@ -28,7 +36,7 @@ export const ciIncludedMinutes = rates.freeSecondsPerRun / 60;
 export const ciMaxMinutes = rates.maxExecutionSeconds / 60;
 export const ciMaxJobs = 1_000_000;
 export const ciDefaults = { jobMinutes: 80, jobs: 1000 } as const;
-const formatCIUSD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 3 });
+const formatCIUSD = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", minimumFractionDigits: 2, maximumFractionDigits: 4 });
 export const ciMoney = (value: number) => formatCIUSD.format(value);
 export const ciRate = (runner: RunnerSize) => `${ciMoney(runner.perMinute)}/min`;
 export const ciAvailability = "Paid execution is limited access. Check CI settings before scheduling longer jobs.";
@@ -55,7 +63,7 @@ export function sandboxHourly(shape: Size): Estimate {
 }
 
 export function vpsMonthly(shape: Size): Estimate {
-  return fixed(vpsUnitMonth * Math.max(shape.cpu, shape.ram));
+  return fixed(vpsUnitMonth * Math.max(shape.cpu, Math.ceil(shape.ram)));
 }
 
 export function sandboxRuntimeCost(shape: Size, hours: number) {
@@ -64,6 +72,12 @@ export function sandboxRuntimeCost(shape: Size, hours: number) {
 
 export function vpsRuntimeCost(shape: Size, hours: number) {
   return scale(vpsMonthly(shape), hours / monthHours);
+}
+
+// CIFreeSeconds in pricing/ci.go applies to each job before aggregation.
+export const ciFreeMinutes = ciIncludedMinutes;
+export function ciPaidMinutes(minutesPerJob: number, jobs: number) {
+  return Math.max(0, minutesPerJob - ciFreeMinutes) * jobs;
 }
 
 export function ciRuntimeCost(shape: RunnerSize, paidMinutes: number) {
@@ -176,8 +190,6 @@ const runnerRates = [
   { name: "Blacksmith", source: "https://www.blacksmith.sh/pricing", small: 0.004, large: 0.008 },
   { name: "WarpBuild", source: "https://www.warpbuild.com/docs/ci/cloud-runners", small: 0.004, large: 0.008 },
   { name: "GitHub Actions", source: "https://docs.github.com/en/billing/reference/actions-runner-pricing", small: 0.006, large: 0.012 },
-  { name: "Depot", source: "https://depot.dev/pricing", small: 0.006, large: 0.012 },
-  { name: "Namespace", source: "https://namespace.so/pricing", small: 0.006, large: 0.012 },
 ];
 
 export function ciComparison(shape: RunnerSize, paidMinutes: number, otherMinutes = paidMinutes) {

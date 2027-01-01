@@ -22,7 +22,7 @@ import {
 	type SandboxTemplate,
 	type SandboxTemplateList,
 } from "@/lib/sandboxes";
-import { SandboxCopyDialog } from "@/components/sandbox-copy-dialog";
+import { SandboxCreateDialog } from "@/components/sandbox-create-dialog";
 
 type Dialog =
 	| { kind: "rename"; snapshot: SandboxSnapshot }
@@ -49,7 +49,8 @@ export function SandboxSavedEnvironments({ workspaceId, writer, sandbox, onResto
 	const [notice, setNotice] = useState("");
 	const [busy, setBusy] = useState("");
 	const [dialog, setDialog] = useState<Dialog | null>(null);
-	const [expanded, setExpanded] = useState<Record<string, SandboxTemplate>>({});
+	const [expanded, setExpanded] = useState<Record<string, SandboxTemplate | null>>({});
+	const openedBy = useRef<HTMLButtonElement | null>(null);
 	const loadSequence = useRef(0);
 	const detailSequence = useRef<Record<string, number>>({});
 	const expandedIDs = useRef(new Set<string>());
@@ -61,7 +62,7 @@ export function SandboxSavedEnvironments({ workspaceId, writer, sandbox, onResto
 	const sizes = list?.sizes ?? [];
 	const machines = list?.sandboxes ?? [];
 
-	const loadTemplate = useCallback(async (id: string): Promise<boolean> => {
+	const loadTemplate = useCallback(async (id: string, initial = false): Promise<boolean> => {
 		const signal = requestSignal();
 		if (signal.aborted || !expandedIDs.current.has(id)) return false;
 		detailSequence.current[id] = (detailSequence.current[id] ?? 0) + 1;
@@ -73,6 +74,14 @@ export function SandboxSavedEnvironments({ workspaceId, writer, sandbox, onResto
 			return true;
 		} catch (cause) {
 			if (!signal.aborted && sequence === detailSequence.current[id] && expandedIDs.current.has(id)) {
+				if (initial) {
+					expandedIDs.current.delete(id);
+					setExpanded(current => {
+						const next = { ...current };
+						delete next[id];
+						return next;
+					});
+				}
 				setError(cause instanceof Error ? cause.message : "Couldn't load that template.");
 			}
 			return false;
@@ -88,6 +97,28 @@ export function SandboxSavedEnvironments({ workspaceId, writer, sandbox, onResto
 			return next;
 		});
 	}, []);
+
+	function toggleVersions(id: string, button: HTMLButtonElement) {
+		if (expandedIDs.current.has(id)) {
+			if (openedBy.current === button) openedBy.current = null;
+			closeExpanded(id);
+			return;
+		}
+		openedBy.current = button;
+		expandedIDs.current.add(id);
+		setExpanded(current => ({ ...current, [id]: null }));
+		void loadTemplate(id, true);
+	}
+
+	useEffect(() => {
+		const button = openedBy.current;
+		if (!button || !button.dataset.template || expanded[button.dataset.template] === null) return;
+		openedBy.current = null;
+		if (!button.isConnected || document.activeElement !== button) return;
+		const panel = document.getElementById(button.getAttribute("aria-controls") ?? "");
+		const firstRows = panel?.querySelector("li:nth-child(3)") ?? panel?.lastElementChild;
+		firstRows?.scrollIntoView({ block: "nearest", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
+	}, [expanded]);
 
 	// The read lock stops same-tick Refresh/Load-more overlap; mutations hold a
 	// separate lock so a mutation's own refresh can still run.
@@ -132,7 +163,7 @@ export function SandboxSavedEnvironments({ workspaceId, writer, sandbox, onResto
 			const remaining = [...expandedIDs.current];
 			const results = await Promise.all(remaining.map(id => loadTemplate(id)));
 			if (signal.aborted || sequence !== loadSequence.current) return false;
-			const complete = results.every(Boolean);
+			const complete = results.every((ok, index) => ok || !expandedIDs.current.has(remaining[index]));
 			if (complete) setError("");
 			else setError("Some template versions couldn't refresh. Try again before using them.");
 			return complete;
@@ -261,20 +292,20 @@ export function SandboxSavedEnvironments({ workspaceId, writer, sandbox, onResto
 		</div>
 		{empty && <SandboxStart kind="save" available={enabled} />}
 		{loaded && enabled && <details className={library.disclosure}>
-			<summary>What gets saved and billed?</summary>
+			<summary><WorkspaceIcon name="chevron" width="15" height="15" />What gets saved and billed?</summary>
 			<p>Saves include files and supported package setup. Running processes and browser sessions end when the computer sleeps.</p>
 			<p>Free sandboxes include their current save. Extra saves and templates require <Link href="/app/billing">billing</Link> and incur storage charges. Shared saves count once.</p>
 		</details>}
 		{notice ? <p role="status" className={styles.loading}>{notice}</p> : null}
 		{error ? <div role="alert" className={styles.error}>{error} <button onClick={() => void load("refresh")} disabled={reading || busy !== ""}>Try again</button></div> : null}
 		{!loaded && !error ? <p role="status" className={styles.loading}>Loading saved environments…</p> : null}
-		{sandbox && loaded && !enabled ? <p className={styles.status}>Enable Sandboxes in <Link href="/app/products">Products</Link> to manage saved environments.</p> : null}
+		{sandbox && loaded && !enabled ? <p className={styles.status}>Enable Sandboxes in <Link href="/app/settings/products">Settings → Products</Link> to manage saved environments.</p> : null}
 		{loaded && enabled && !empty ? <>
 			<h3>Saves</h3>
-			{snapshots.length === 0 ? <p className={styles.status}>Sleep a sandbox to save its environment.</p> : <div className={styles.cardGrid}>{snapshots.map(snapshot => <div key={snapshot.id} className={styles.resourceCard} data-motion-card>
-				<div className={styles.resourceCardHeader}><div><WorkspaceIcon name="folder" /><h2>{snapshotLabel(snapshot)}</h2></div>
-					<span className={styles.status} data-phase="succeeded">{snapshot.readyAt ? relativeTime(snapshot.readyAt) : relativeTime(snapshot.createdAt)}</span></div>
-				<p>{formatBytes(snapshot.storedBytes)} · {snapshot.sourceSize} · needs at least {snapshot.sourceDiskGiB} GiB disk</p>
+			{snapshots.length === 0 ? <p className={styles.status}>Sleep a sandbox to save its environment.</p> : <div className={library.saves}>{snapshots.map(snapshot => <div key={snapshot.id} className={library.save} data-motion-card>
+				<div className={library.saveHeading}><div><WorkspaceIcon name="folder" /><h2>{snapshotLabel(snapshot)}</h2></div>
+					<span>{snapshot.readyAt ? relativeTime(snapshot.readyAt) : relativeTime(snapshot.createdAt)}</span></div>
+				<p>{formatBytes(snapshot.storedBytes)} · {snapshot.sourceSize} · {snapshot.sourceDiskGiB} GiB minimum disk</p>
 				<p className={styles.status}>
 					{snapshot.retained ? "Kept" : "Not kept"}
 					{sandbox?.snapshotId === snapshot.id ? " · Current save" : ""}
@@ -292,36 +323,40 @@ export function SandboxSavedEnvironments({ workspaceId, writer, sandbox, onResto
 			{nextCursor ? <button className={styles.secondaryButton} disabled={reading || busy !== ""} onClick={() => void load("more")}>Load more</button> : null}
 
 			<h3 style={{ marginTop: 24 }}>Templates</h3>
-			{templates.length === 0 ? <p className={styles.status}>No templates yet. Save an environment as a template to reuse it across sandboxes.</p> : <div className={styles.cardGrid}>{templates.map(template => {
+			{templates.length === 0 ? <p className={styles.status}>No templates yet. Save an environment as a template to reuse it across sandboxes.</p> : <div className={library.saves}>{templates.map(template => {
 				const detail = expanded[template.id];
 				const latest = template.latest;
-				return <div key={template.id} className={styles.resourceCard} data-motion-card>
-					<div className={styles.resourceCardHeader}><div><WorkspaceIcon name="folder" /><h2>{template.name}</h2></div>
-						{latest ? <span className={styles.status}>v{latest.version} · {latest.sourceSize}</span> : <span className={styles.status}>no versions</span>}</div>
-					{latest ? <p>{formatBytes(latest.storedBytes)} · needs at least {latest.sourceDiskGiB} GiB disk</p> : <p className={styles.status}>This template has no saved versions.</p>}
+				return <div key={template.id} className={library.save} data-motion-card>
+					<div className={library.saveHeading}><div><WorkspaceIcon name="stack" /><h2>{template.name}</h2></div>
+						{latest && <span>v{latest.version}</span>}</div>
+					{latest ? <p>{formatBytes(latest.storedBytes)} · {latest.sourceSize} · {latest.sourceDiskGiB} GiB minimum disk</p> : <p className={styles.status}>This template has no saved versions.</p>}
 					<div className={styles.resourceCardFooter} style={{ gap: 8, flexWrap: "wrap", justifyContent: "flex-start" }}>
-						<button className={styles.secondaryButton} disabled={reading || busy !== ""} onClick={() => {
-							if (detail) { closeExpanded(template.id); return; }
-							expandedIDs.current.add(template.id);
-							void loadTemplate(template.id);
-						}}>{detail ? "Hide versions" : "Versions"}</button>
+						<button type="button" className={library.versionsButton} data-template={template.id}
+							aria-expanded={detail !== undefined} aria-controls={`versions-${template.id}`}
+							disabled={reading || busy !== ""}
+							onClick={event => toggleVersions(template.id, event.currentTarget)}>
+							{detail !== undefined ? "Hide versions" : "Versions"}<WorkspaceIcon name="chevron" width="14" height="14" />
+						</button>
 						{writer && latest && historyEnabled && compatibleSandboxSizes(sizes, latest.sourceDiskGiB).length > 0 ? <button className={styles.secondaryButton} disabled={writesOff} onClick={() => setDialog({ kind: "copy", source: { label: `${template.name} v${latest.version}`, diskGiB: latest.sourceDiskGiB, sourceSize: latest.sourceSize, templateId: template.id, templateVersion: latest.version } })}>Create sandbox</button> : null}
 						{writer ? <button className={styles.secondaryButton} disabled={writesOff} onClick={() => void deleteTemplate(template)}>Delete template</button> : null}
 					</div>
-					{detail ? <ul style={{ listStyle: "none", padding: 0, margin: "8px 0 0" }}>
-						{(detail.versions ?? []).map(version => <li key={version.version} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0", flexWrap: "wrap" }}>
-							<span className={styles.status}>v{version.version} · {relativeTime(version.createdAt)} · {version.sourceDiskGiB} GiB · {formatBytes(version.storedBytes)}</span>
+					<ul id={`versions-${template.id}`} className={library.versions} hidden={detail === undefined} aria-label={`${template.name} versions`}>
+						{detail === null && <li role="status">Loading versions…</li>}
+						{detail && <>
+						{(detail.versions ?? []).map(version => <li key={version.version}>
+							<strong>v{version.version}</strong><span>{relativeTime(version.createdAt)}</span><span>{version.sourceDiskGiB} GiB · {formatBytes(version.storedBytes)}</span>
 							{writer ? <button className={styles.secondaryButton} disabled={writesOff || !historyEnabled || compatibleSandboxSizes(sizes, version.sourceDiskGiB).length === 0} onClick={() => setDialog({ kind: "copy", source: { label: `${template.name} v${version.version}`, diskGiB: version.sourceDiskGiB, sourceSize: version.sourceSize, templateId: template.id, templateVersion: version.version } })}>Create sandbox</button> : null}
 							{writer ? <button className={styles.secondaryButton} disabled={writesOff} onClick={() => void deleteVersion(detail, version.version)}>Delete</button> : null}
 						</li>)}
 						{(detail.versions ?? []).length === 0 ? <li className={styles.status}>No saved versions.</li> : null}
-					</ul> : null}
+						</>}
+					</ul>
 				</div>;
 			})}</div>}
 		</> : null}
 		{dialog?.kind === "rename" && writer && enabled ? <RenameDialog snapshot={dialog.snapshot} pending={busy !== ""} error={error} onSubmit={async name => { const signal = requestSignal(); if (await rename(dialog.snapshot, name) && !signal.aborted) setDialog(null); }} onClose={() => setDialog(null)} /> : null}
 		{dialog?.kind === "template" && writer && enabled ? <TemplateDialog snapshot={dialog.snapshot} templates={templates} pending={busy !== ""} error={error} onSubmit={async (templateId, name) => { const signal = requestSignal(); if (await saveAsTemplate(dialog.snapshot, templateId, name) && !signal.aborted) setDialog(null); }} onClose={() => setDialog(null)} /> : null}
-		{dialog?.kind === "copy" && writer && enabled ? <SandboxCopyDialog workspaceId={workspaceId} source={dialog.source} sizes={sizes} unlimitedHours={list?.freeUsage.unlimited} onClose={() => setDialog(null)} /> : null}
+		{dialog?.kind === "copy" && writer && enabled && list ? <SandboxCreateDialog workspaceId={workspaceId} source={dialog.source} catalog={list} onClose={() => setDialog(null)} /> : null}
 	</section>;
 }
 

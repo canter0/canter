@@ -1,4 +1,5 @@
 "use client";
+import { Mic } from "./ui-icons";
 import type { useWrenDictation } from "./use-wren-dictation";
 import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./wren-dictation.module.css";
@@ -55,20 +56,7 @@ export function WrenDictationControl({ dictation }: { dictation: Dictation }) {
         ) : pending ? (
           <span className={styles.spinner} />
         ) : (
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.5"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <rect x="8.5" y="2.5" width="7" height="12" rx="3.5" />
-            <path d="M5.5 10.5v1a6.5 6.5 0 0 0 13 0v-1M12 18v3.5M8.5 21.5h7" />
-          </svg>
+          <Mic size={18} />
         )}
       </button>
     </span>

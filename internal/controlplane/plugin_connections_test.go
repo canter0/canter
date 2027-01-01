@@ -431,3 +431,29 @@ func TestPluginToolSearchIsBoundedAndRevocable(t *testing.T) {
 		t.Fatalf("stale discovered tool survived revocation: %d %v", len(exposed), err)
 	}
 }
+
+func TestPluginIconRequiresBundledArtwork(t *testing.T) {
+	var snapshot pluginSnapshot
+	if err := json.Unmarshal(pluginMarketplaceSnapshot, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Manifests["plugins/new-arrival"] = json.RawMessage(`{"name":"New Arrival","logo":"logo.png"}`)
+	catalog, err := parsePluginSnapshot(snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen, packaged bool
+	for _, plugin := range catalog.Plugins {
+		if plugin.Slug == "new-arrival" {
+			seen = true
+			if plugin.Icon != "" {
+				t.Errorf("new plugin advertised missing artwork %q", plugin.Icon)
+			}
+		} else if plugin.Icon != "" {
+			packaged = true
+		}
+	}
+	if !seen || !packaged {
+		t.Fatal("expected both an unbundled plugin and existing artwork")
+	}
+}

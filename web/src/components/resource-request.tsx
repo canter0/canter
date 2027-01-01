@@ -1,6 +1,7 @@
 "use client";
 
 import { useId, useState, type FormEvent } from "react";
+import { serverSizes, serverSpecs } from "@/lib/studio-create";
 import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./resource-request.module.css";
 
@@ -9,7 +10,7 @@ export function ResourceRequest({ kind, busy, onContinue, onGitHub }: { kind: Re
   const id = useId();
   const [name, setName] = useState("");
   const [purpose, setPurpose] = useState("");
-  const [size, setSize] = useState("small");
+  const [size, setSize] = useState("Medium");
   const [access, setAccess] = useState("private");
   const [submitted, setSubmitted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -32,7 +33,7 @@ export function ResourceRequest({ kind, busy, onContinue, onGitHub }: { kind: Re
       <input id={`${id}-name`} value={name} onChange={event => { setName(event.target.value); setSubmitted(false); }} placeholder={compute ? "my-server" : "app-uploads"} pattern="[a-z0-9][a-z0-9-]{1,61}[a-z0-9]" title="3–63 lowercase letters, numbers or hyphens; start and end with a letter or number." required maxLength={63} autoComplete="off" />
       <label htmlFor={`${id}-purpose`}>{compute ? "What will it run?" : "What will you store?"}</label>
       <input id={`${id}-purpose`} value={purpose} onChange={event => { setPurpose(event.target.value); setSubmitted(false); }} placeholder={compute ? "A website, an API, a background worker…" : "Photos, backups, app uploads…"} required maxLength={400} />
-      {compute ? <fieldset><legend>Starting size</legend><div className={styles.options}>{([['small', 'Small', 'A lightweight workload'], ['medium', 'Medium', 'Room for a growing app'], ['large', 'Large', 'A heavier workload']] as const).map(([value, label, hint]) => <label key={value} className={styles.option} data-selected={size === value}><input type="radio" name={`${id}-size`} value={value} checked={size === value} onChange={() => { setSize(value); setSubmitted(false); }} /><strong>{label}</strong><small>{hint}</small></label>)}</div></fieldset> : <fieldset><legend>File access</legend><div className={styles.options}>{([['private', 'Private', 'Only authorized access'], ['public-read', 'Public read', 'Anyone could read files']] as const).map(([value, label, hint]) => <label key={value} className={styles.option} data-selected={access === value}><input type="radio" name={`${id}-access`} value={value} checked={access === value} onChange={() => { setAccess(value); setSubmitted(false); }} /><strong>{label}</strong><small>{hint}</small></label>)}</div></fieldset>}
+      {compute ? <fieldset><legend>Starting size</legend><div className={styles.options}>{serverSizes.map(machine => <label key={machine.name} className={styles.option} data-selected={size === machine.name}><input type="radio" name={`${id}-size`} value={machine.name} checked={size === machine.name} onChange={() => { setSize(machine.name); setSubmitted(false); }} /><strong>{machine.name}</strong><small>{serverSpecs(machine)}</small></label>)}</div></fieldset> : <fieldset><legend>File access</legend><div className={styles.options}>{([['private', 'Private', 'Only authorized access'], ['public-read', 'Public read', 'Anyone could read files']] as const).map(([value, label, hint]) => <label key={value} className={styles.option} data-selected={access === value}><input type="radio" name={`${id}-access`} value={value} checked={access === value} onChange={() => { setAccess(value); setSubmitted(false); }} /><strong>{label}</strong><small>{hint}</small></label>)}</div></fieldset>}
       <p className={styles.limit}>{compute ? "Choose a server in chat, pair your computer with the Canter CLI, then review the price and expiry before approving." : "Standalone bucket creation isn’t available yet. These details help plan your request; no bucket or access permissions will be created."}</p>
       <footer><button type="submit" className={styles.primary} disabled={busy || submitting || submitted}>{submitting ? "Sending…" : submitted ? "Request sent" : "Discuss with Canter"}<WorkspaceIcon name="arrow" width="15" height="15" /></button>{compute ? <button type="button" className={styles.secondary} onClick={onGitHub}>Deploy from GitHub</button> : null}</footer>
       {submitted ? <p className={styles.status} role="status">Your requirements were sent to the conversation. Nothing has been provisioned.</p> : null}

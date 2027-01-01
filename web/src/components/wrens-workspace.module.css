@@ -58,7 +58,7 @@
 .form[data-inspector=true] .colors { gap: 10px; padding-top: 8px; }
 .form[data-inspector=true] .shapePicker { gap: 1px; }
 .form[data-inspector=true] .organization > summary { margin-top: 25px; }
-.error { color: #df9f91; font-size: 12px; }
+.error { color: var(--tone-bad); font-size: 12px; }
 @media(max-width:600px) { .setup { padding: 28px 22px 50px; }.colors { gap: 12px; }.shapePicker { gap: 3px; }.form[data-inspector=true] { padding-inline: 15px; } }
 @media(prefers-reduced-motion:reduce) { .rosterRow,.groupHeading > svg { transition: none; } }
 .creationMenu { position: relative; }
@@ -148,10 +148,10 @@ button.newWren { border: 0; background: transparent; cursor: pointer; }
 .transferSecondary:disabled { opacity:.4;cursor:default; }
 
 /* Identity and preview retain the same columns in selected and unselected rows. */
-.overviewLink { display:flex; align-items:center; gap:10px; min-height:38px; margin:0 2px 12px; padding:8px 10px; border-radius:7px; color:#b8b8b8; font-size:12px; text-decoration:none; }
+.overviewLink { display:flex; align-items:center; gap:10px; min-height:38px; margin:0 2px 12px; padding:8px 10px; border-radius:7px; color:var(--text-secondary); font-size:12px; text-decoration:none; }
 .overviewLink>svg { width:18px; height:18px; flex:none; }
 .overviewLink>svg:last-child { margin-left:auto; width:14px; height:14px; }
-.overviewLink:hover,.overviewLink[aria-current=page] { color:#eee; background:rgb(var(--ui-tint-secondary)); }
+.overviewLink:hover,.overviewLink[aria-current=page] { color:var(--ink); background:rgb(var(--ui-tint-secondary)); }
 .overviewLink:focus-visible,.rosterRow:focus-visible,.groupHeading:focus-visible,.groupCreate:focus-visible { outline:2px solid var(--focus); outline-offset:-2px; }
 .roster { padding-top:12px; }
 .rosterSearchRow { padding:0 2px 18px; gap:6px; }
@@ -160,11 +160,11 @@ button.newWren { border: 0; background: transparent; cursor: pointer; }
 .rosterIdentity { gap:5px; }
 .rowHeading { gap:8px; }
 .rowHeading strong { flex:1; font-weight:500; }
-.rowHeading time { color:#a1a1a1; }
-.previewText { color:#a5a5a5; line-height:1.5; }
+.rowHeading time { color:var(--text-subtle); }
+.previewText { color:var(--text-secondary); line-height:1.5; }
 .groupHeader { padding:0 4px 4px; }
 .group+.group { margin-top:20px; }
-.groupHeading { min-height:28px; color:#a1a1a1; }
+.groupHeading { min-height:28px; color:var(--text-subtle); }
 .groupCreate { width:28px; height:28px; }
 .roster[data-compact=true] .overviewLink { padding-inline:0; justify-content:center; }
 .roster[data-compact=true] .overviewLink>span,.roster[data-compact=true] .overviewLink>svg:last-child { display:none; }

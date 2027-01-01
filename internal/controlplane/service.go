@@ -22,6 +22,7 @@ type Engine interface {
 }
 
 type Service struct {
+	VPSRegions     []VPSRegion
 	Store          *Store
 	Engine         Engine
 	NodeGateway    NodeGatewayEngine

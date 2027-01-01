@@ -3,9 +3,12 @@
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { startTransition, useState } from "react";
+import { Activity, Search } from "@/components/ui-icons";
+import { CanterSelect } from "./canter-select";
+import { WorkspaceStart } from "./workspace-start";
 import { ConnectAgentButton } from "@/components/connect-agent-button";
 import { WorkspaceIcon } from "@/components/workspace-icon";
-import { MotionNav } from "@/components/motion-nav";
+import { StatusFilters } from "./status-filters";
 import { activityLabel } from "@/lib/workspace-overview";
 import { actionHref, actionTitle } from "@/lib/workspace-actions";
 import { relativeTime, type WorkspaceAction } from "@/lib/canter-api";
@@ -42,7 +45,7 @@ function HistoryRow({ entry }: { entry: TimelineEntry }) {
       {entry.at ? <time className={activity.historyTime} dateTime={entry.at} title={new Date(entry.at).toLocaleString()}>{relativeTime(entry.at)}</time> : null}
       {entry.events.length ? <button type="button" className={activity.expandButton} aria-expanded={open} aria-controls={timelineId} aria-label={open ? "Hide events" : "Show events"} onClick={() => setOpen(value => !value)}><WorkspaceIcon name="chevron" width="14" height="14" /></button> : null}
     </div>
-    {entry.events.length ? <div className={activity.timeline} id={timelineId} hidden={!open}>{entry.events.map(action => <EventRow key={action.id} action={action} />)}</div> : null}
+    {entry.events.length ? <div className={activity.reveal} id={timelineId} inert={!open} data-open={open}><div className={activity.timeline}>{entry.events.map(action => <EventRow key={action.id} action={action} />)}</div></div> : null}
   </>;
 }
 
@@ -81,17 +84,26 @@ export function ActivityView({ data }: { data: Pick<WorkspaceOverview, "changes"
 
   return <>
     <div className={activity.filterBar}>
-      <MotionNav name="activity-status" className={styles.filters} role="group" label="Filter activity">
-        {activityStatuses.map(item => <button key={item} type="button" aria-pressed={status === item} onClick={() => update({ status: item })}>{statusLabels[item]}</button>)}
-      </MotionNav>
-      {timeline.systems.length > 1 ? <select className={activity.appSelect} aria-label="Filter by app" value={system} onChange={event => update({ system: event.target.value })}>
-        <option value="">All apps</option>
-        {timeline.systems.map(name => <option key={name} value={name}>{name}</option>)}
-      </select> : null}
-      <button type="button" className={activity.readToggle} aria-pressed={reads} onClick={() => update({ reads: !reads })}>Show agent reads</button>
+      <div className={activity.statuses}>
+        <StatusFilters label="Filter activity" value={status} onChange={status => update({ status })}
+          options={activityStatuses.map(value => ({
+            value, label: statusLabels[value], count: timeline.byStatus[value],
+            tone: value === "failed" ? "bad" : value === "active" ? "live" : value === "attention" ? "waiting" : value === "completed" ? "good" : undefined,
+          }))} />
+      </div>
+      {timeline.systems.length > 1 ? <CanterSelect className={activity.appSelect} ariaLabel="Filter by app" value={system}
+        onChange={system => update({system})}
+        options={[{value: "", label: "All apps"}, ...timeline.systems.map(value=>({value, label: value}))]}/> : null}
+      <button type="button" className={activity.readToggle} aria-pressed={reads} onClick={() => update({ reads: !reads, status: reads ? status : "all" })}><span aria-hidden="true" />Show agent reads</button>
     </div>
-    {timeline.counts.total === 0 ? <div className={styles.emptyState}><span className={styles.emptyIcon}><WorkspaceIcon name="activity" width="24" height="24" /></span><h2>No activity yet</h2><p>When your agent prepares a deployment or a change, you can follow it here.</p><ConnectAgentButton className={styles.secondaryButton}>Bring your agent</ConnectAgentButton></div>
-    : timeline.counts.shown === 0 ? <div className={styles.emptyState}><span className={styles.emptyIcon}><WorkspaceIcon name="search" width="24" height="24" /></span><h2>No matching activity</h2><p>Nothing matches these filters.</p><button type="button" className={styles.secondaryButton} onClick={() => update({ status: "all", system: "", reads: false })}>Clear filters</button></div>
+    {timeline.counts.total === 0 ? <WorkspaceStart icon={Activity} title="No activity yet"
+      description="Deployments, changes and approval requests will appear here.">
+      <ConnectAgentButton className={styles.primaryButton}>Connect your agent</ConnectAgentButton>
+    </WorkspaceStart>
+    : timeline.counts.shown === 0 ? <WorkspaceStart icon={Search} title="No matching activity"
+      description="Try another app or status.">
+      <button type="button" className={styles.secondaryButton} onClick={() => update({ status: "all", system: "", reads: false })}>Clear filters</button>
+    </WorkspaceStart>
     : <>
       {timeline.attention.length ? <section className={activity.section} aria-labelledby="activity-review">
         <div className={activity.sectionHeading}><h2 id="activity-review">Needs your review</h2><small>{timeline.attention.length}</small></div>

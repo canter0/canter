@@ -8,7 +8,8 @@
 .card form > input { width: 100%; border: 1px solid #3c3c3c; background: #232323; border-radius: 9px; padding: 11px 12px; font-size: 13px; color: var(--ink); }
 .card input::placeholder { color: #828282; }
 .card fieldset { border: 0; padding: 0; min-width: 0; }
-.options { display: flex; gap: 8px; }
+.options { display: flex; gap: 8px; flex-wrap: wrap; }
+.options:has(:nth-child(3)) .option { flex-basis: 30%; }
 .option { flex: 1; min-width: 0; position: relative; cursor: pointer; padding: 13px 10px; background: #222; border: 1px solid #3b3b3b; border-radius: 10px; }
 .option[data-selected="true"] { border-color: #999; background: #2b2b2b; }
 .option:focus-within { outline: 2px solid #bbb; outline-offset: 2px; }

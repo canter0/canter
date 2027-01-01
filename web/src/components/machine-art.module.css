@@ -1,0 +1,162 @@
+/* The paper, outlines and etched marks share one ink. Only working parts
+   take the colour of their product. Keep the line weight in screen pixels. */
+.art, .icon { --accent: #3565c8; }
+[data-device=sandboxes]:is(.art,.icon) { --accent: #267d71; }
+[data-device=ci]:is(.art,.icon) { --accent: #8460ac; }
+svg.art[aria-hidden] {
+  --ink: #263049;
+  --top: #fff;
+  --left: #f6f7fa;
+  --right: #e9ebf0;
+  display: block;
+  width: 100%;
+  height: auto;
+  pointer-events: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke: color-mix(in srgb,var(--ink) 54%,white);
+  stroke-width: .96;
+}
+.art :is(path,rect,circle) { vector-effect: non-scaling-stroke; }
+.etch { stroke: color-mix(in srgb,var(--ink) 26%,white); }
+.tray { fill: var(--top); }
+.chip {
+  --top: color-mix(in srgb,var(--accent) 16%,white);
+  --left: color-mix(in srgb,var(--accent) 18%,white);
+  --right: color-mix(in srgb,var(--accent) 28%,white);
+  stroke: var(--accent);
+}
+.insert { stroke: var(--accent); fill: color-mix(in srgb,var(--accent) 21%,white); }
+.live, .route { stroke: var(--accent); }
+.light { fill: white; }
+@container machine (max-width: 674px) {
+  svg.art[aria-hidden] { stroke-width: .75; }
+  .art .etch { display: none; }
+}
+/* The demonstrations live only on product cards and interactive examples.
+   Server status, power lights and size indicators still come from the data. */
+.vents, .rotor, .socket, .keys rect, .trace, .scan, .check, .output { opacity: 0; }
+.surface .art { overflow: visible; }
+@media (prefers-reduced-motion: reduce) {
+  /* Cancel a transition already in flight if the preference changes. */
+  .surface .art, .surface .art * { transition-property: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .screen { transition: opacity .36s var(--ease-out); }
+  .surface {
+    --open: 0;
+    --lift: .48s cubic-bezier(.22,.82,.25,1.11);
+  }
+  .surface:not([data-sleeping]):active,
+  :is(a:focus-visible,[role=group]:has(:focus-visible)) > .surface:not([data-sleeping]) {
+    --open: 1;
+  }
+  @media (hover: hover) {
+    .surface:not([data-sleeping]):hover, a:hover > .surface { --open: 1; }
+  }
+  .surface > svg.art {
+    translate: calc(var(--open) * var(--pointer-x,0) * 6%) calc(var(--open) * (var(--pointer-y,0) * 4% - 1.25%));
+    transition: translate .28s var(--ease-out);
+  }
+  .surface :is(.command,.prompt,.keyboard,.mouse,.chip,.runner,.lower,.upper) {
+    transition: transform var(--lift);
+  }
+  .surface :is(.check,.output,.trace,.scan) {
+    opacity: var(--open);
+    stroke-dasharray: 1;
+    stroke-dashoffset: calc(1 - var(--open));
+    transition: stroke-dashoffset .36s ease-out, opacity .2s;
+    transition-delay: calc(var(--open) * .16s);
+    stroke-width: 1.8;
+    stroke: var(--accent);
+  }
+  .surface .check { transition-delay: calc(var(--open) * .44s); }
+
+  /* Boot a terminal, type, then show the result. */
+  .surface .keyboard { transform: translate(calc(var(--open) * -10px),calc(var(--open) * 5.77px)); }
+  .surface .mouse { transform: translate(calc(var(--open) * (7px + var(--pointer-x,0) * 15px)),calc(var(--open) * (6px + var(--pointer-y,0) * 12px))); }
+  .surface .command {
+    transform-origin: center;
+    transform-box: fill-box;
+    transform: scale(calc(1 + var(--open) * .27));
+  }
+  .surface .prompt { transform: translate(calc(var(--open) * -4px),calc(var(--open) * -4px)); }
+  .surface .output { stroke: #b9d7de; stroke-width: 1.3; }
+  .surface [data-device=sandboxes] .check { stroke: #7ce6bd; }
+  .surface .keys rect {
+    fill: var(--accent);
+    stroke: var(--accent);
+    opacity: calc(var(--open) * .66);
+    transition: opacity .16s;
+  }
+  .surface .keys rect:nth-child(2) { transition-delay: calc(var(--open) * .11s); }
+  .surface .keys rect:nth-child(3) { transition-delay: calc(var(--open) * .21s); }
+  .surface .keys rect:nth-child(4) { transition-delay: calc(var(--open) * .32s); }
+
+  /* One branch splits into two jobs. Seat the chips again on exit. */
+  .surface .chip { transform: translateY(calc(var(--open) * (-23px + var(--pointer-x,0) * 16px))); }
+  .surface .runner {
+    transform: translateY(calc(var(--open) * -15px));
+    translate: 0 calc(var(--open) * var(--pointer-x,0) * -12px);
+    transition: transform var(--lift) calc(var(--open) * .23s), translate .29s var(--ease-out);
+  }
+  .surface .socket, .surface .vents {
+    opacity: calc(var(--open) * .72);
+    fill: color-mix(in srgb,var(--accent) 24%,white);
+    stroke: var(--accent);
+    transition: opacity .25s;
+  }
+  .surface .socket path { stroke-width: 1.6; }
+  .surface .trace { stroke-width: 2.2; transition-delay: calc(var(--open) * .06s); }
+
+  /* Lift the lid, spin up the fans, then light the drive slots. */
+  .surface .upper { transform: translateY(calc(var(--open) * (-14px + var(--pointer-y,0) * 16px))); }
+  .surface .lower { transform: translateY(calc(var(--open) * 10px)); }
+  .surface .vents { fill: none; }
+  .surface .rotor {
+    fill: #adc5f5;
+    stroke: var(--accent);
+    opacity: var(--open);
+    transform: rotate(calc(var(--open) * 435deg));
+    rotate: calc(var(--open) * var(--pointer-x,0) * 210deg);
+    transition: opacity .35s, transform 1.3s cubic-bezier(.24,.01,.15,1), rotate .42s var(--ease-out);
+  }
+  .surface .scan { stroke-width: 2.5; }
+  .surface .lower .scan { transition-delay: calc(var(--open) * .28s); }
+}
+.art[data-active] .light { fill: #5eb28b; stroke: #33775c; }
+.icon { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 9px; background: color-mix(in srgb,var(--accent) 9%,white); color: var(--accent); }
+.icon svg { width: 18px; height: 18px; }
+@media (prefers-reduced-motion: no-preference) {
+  .art :is(.light, .insert, .tray, .etch, .live) { transition: fill .26s, stroke .26s; }
+  /* At menu size, animate the lid, branch and paired racks of the Hugeicons glyphs. */
+  .icon svg { overflow: visible; }
+  .icon path { transition: translate .32s cubic-bezier(.2,.82,.34,1.21); }
+  :is(a,button[role=menuitem]):is(:hover,:focus-visible) .icon[data-device=sandboxes] path:is(:nth-child(2),:last-child) { translate: 0 -3px; }
+  :is(a,button[role=menuitem]):is(:hover,:focus-visible) .icon[data-device=ci] path:first-child { animation: branch .43s var(--ease-out); }
+  @keyframes branch { from { stroke-dasharray: 0 48; } to { stroke-dasharray: 48 48; } }
+  :is(a,button[role=menuitem]):is(:hover,:focus-visible) .icon[data-device=vps] path { translate: 0 2px; }
+  :is(a,button[role=menuitem]):is(:hover,:focus-visible) .icon[data-device=vps] path:is(:first-child,:nth-child(3),:nth-child(4)) { translate: 0 -2px; }
+}
+.scene {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: min(100%,520px);
+  height: clamp(150px,24vh,204px);
+}
+.scene svg.art[aria-hidden] { position: relative; width: clamp(154px,24vh,220px); }
+.scene[data-kind=sandboxes] svg.art[aria-hidden] { width: clamp(142px,21vh,192px); }
+@media (prefers-reduced-motion: no-preference) {
+  .scene svg.art { animation: arrive .55s cubic-bezier(.2,.75,.28,1) both; }
+  @keyframes arrive { from { opacity: 0; transform: translateY(6px); } }
+}
+.worker { position: absolute; left: 50%; width: clamp(89px, 26%, 126px); transform: translate(-135%,-16%); }
+.worker + .worker { transform: translate(35%,-16%); }
+.scene[data-variant] .worker > svg.art[aria-hidden] { width: 100%; }
+.scene[data-kind][data-variant=batch] > svg.art[aria-hidden] { width: clamp(111px,32%,149px); translate: 0 15%; }
+.bookmark { position: absolute; left: calc(50% + 23px); top: 55%; padding: 10px; border-radius: 12px; background: white; color: #0b8684; box-shadow: 0 5px 18px #09425421, inset 0 0 0 1px #137d8a20; }
+@media (prefers-reduced-motion: no-preference) {
+  .worker + .worker > svg.art { animation-delay: .09s; }
+  .scene[data-kind][data-variant=batch] > svg.art { animation-delay: .18s; }
+}

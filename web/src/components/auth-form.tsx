@@ -12,12 +12,10 @@ import { pullControl } from "./control-pull";
 import { AuthBotCheck } from "./auth-bot-check";
 import { MorphLabel } from "./conversation-motion";
 import { MotionHeight } from "./motion-height";
-import { ArrowRight, Fingerprint } from "lucide-react";
-import { WorkspaceGlass } from "./workspace-glass";
+import { Fingerprint } from "@/components/ui-icons";
 import styles from "./login-shell.module.css";
 
-const inputClass =
-  "h-11 w-full rounded-lg border border-[#444] bg-[#202020] px-3 text-[16px] outline-none transition-colors placeholder:text-[#999] focus:border-[#bacbc0] focus:ring-1 focus:ring-[#bacbc0]";
+const inputClass = styles.field;
 type Stage =
   | "start"
   | "password"
@@ -61,6 +59,7 @@ export function AuthForm({
   const create = mode === "create-account",
     reset = mode === "reset-password";
   const destination = authDestination(next, create ? "/app?welcome=1" : "/app");
+  const returnQuery = next ? `?next=${encodeURIComponent(destination)}` : "";
   const finishSignIn = useCallback(() => {
     if (destination.startsWith("/api/canter/auth/oauth/")) {
       window.location.assign(destination);
@@ -281,14 +280,14 @@ export function AuthForm({
           Your password has been changed and previous sessions have been signed
           out.
         </p>
-        <Link className="underline" href="/sign-in">
+        <Link className="underline" href={`/sign-in${returnQuery}`}>
           Return to sign in
         </Link>
       </div>
     );
   return (
-    <MotionHeight className="text-[14px]">
-      {!reset && entry ? (
+    <MotionHeight className={styles.controls}>
+      {!reset && stage === "start" && (providers?.providers.some(({ id, enabled }) => enabled && ["google", "github"].includes(id)) || (!create && config?.passkeys)) ? (
         <>
           <div className="grid gap-2" onPointerDownCapture={pullControl}>
             {(["github", "google"] as const).map((provider) => {
@@ -296,6 +295,7 @@ export function AuthForm({
                 providers?.providers.some(
                   (item) => item.id === provider && item.enabled,
                 ) ?? false;
+              if (!enabled) return null;
               const query = new URLSearchParams({ mode, next: destination });
               return (
                 <a
@@ -309,9 +309,8 @@ export function AuthForm({
                   aria-disabled={pending || !enabled}
                   tabIndex={pending || !enabled ? -1 : 0}
                   className={styles.provider}
-                  data-pull draggable={false} data-glass-host
+                  data-pull draggable={false}
                 >
-                  {enabled && <WorkspaceGlass />}
                   <ProviderIcon provider={provider} />
                   Continue with {provider === "github" ? "GitHub" : "Google"}
                 </a>
@@ -323,9 +322,8 @@ export function AuthForm({
                 disabled={pending}
                 onClick={() => void passkeyLogin()}
                 className={styles.provider}
-                data-glass-host
+
               >
-                <WorkspaceGlass />
                 <Fingerprint size={18} aria-hidden />
                 Sign in with a passkey
               </button>
@@ -335,7 +333,7 @@ export function AuthForm({
         </>
       ) : null}
       {loadError ? (
-        <p role="alert" className="mb-4 text-[#f2b4b4]">
+        <p role="alert" className="mb-4">
           Canter couldn’t be reached.{" "}
           <button
             type="button"
@@ -347,12 +345,12 @@ export function AuthForm({
         </p>
       ) : null}
       {(create || reset) && config && !config.email ? (
-        <p role="status" className="mb-4 text-[#ccc]">
+        <p role="status" className="mb-4">
           Email verification is temporarily unavailable. Please try again later.
         </p>
       ) : null}
       {emailCode ? (
-        <p className="mb-4 leading-6 text-[#ccc]">
+        <p className="mb-4 leading-6">
           Enter the code sent to {email}.{" "}
           {stage === "verify"
             ? "To secure your existing account, choose a new password after verifying your email."
@@ -365,12 +363,12 @@ export function AuthForm({
       <form onPointerDownCapture={pullControl}
         ref={formRef}
         onSubmit={submit}
-        className="grid gap-3"
+        className={styles.fields}
         aria-busy={pending}
       >
         {entry ? (
           <>
-            <label htmlFor={emailId} className="text-[#bcbcbc]">
+            <label htmlFor={emailId} className={stage === "start" && !reset ? "sr-only" : undefined}>
               Email address
             </label>
             <input
@@ -380,7 +378,7 @@ export function AuthForm({
               autoComplete={create || reset ? "email" : "username webauthn"}
               autoCapitalize="none"
               spellCheck={false}
-              placeholder="you@example.com"
+              placeholder="Enter your email address"
               required
               disabled={!config}
               value={email}
@@ -416,7 +414,7 @@ export function AuthForm({
           <>
             <div className={styles.passwordLabel}>
               <label htmlFor={passwordId}>{newPassword ? "New password" : "Password"}</label>
-              {!newPassword && <Link href="/reset-password">Forgot password?</Link>}
+              {!newPassword && <Link href={`/reset-password${returnQuery}`}>Forgot password?</Link>}
             </div>
             <div className="relative" data-motion="fade">
               <input
@@ -431,7 +429,7 @@ export function AuthForm({
               />
               <button
                 type="button"
-                className="absolute right-1 top-1.5 h-9 rounded-md px-2 text-[#bcbcbc] hover:bg-[#333]"
+                className={styles.reveal}
                 aria-label={showPassword ? "Hide password" : "Show password"}
                 aria-pressed={showPassword}
                 onClick={() => setShowPassword(!showPassword)}
@@ -440,9 +438,8 @@ export function AuthForm({
               </button>
             </div>
             {newPassword ? (
-              <p className="text-xs text-[#aaa]">
-                Use at least 15 characters. A long, unique passphrase works
-                well.
+              <p className="text-xs">
+                Use at least 15 characters.
               </p>
             ) : null}
           </>
@@ -457,7 +454,7 @@ export function AuthForm({
           <>
             <label htmlFor={factorId}>
               Authenticator or recovery code{" "}
-              <span className="text-xs text-[#aaa]">if enabled</span>
+              <span className="text-xs">if enabled</span>
             </label>
             <input
               id={factorId}
@@ -466,7 +463,7 @@ export function AuthForm({
               maxLength={30}
               className={inputClass}
             />
-            <p className="text-xs text-[#aaa]">
+            <p className="text-xs">
               Resetting your password keeps two-factor authentication enabled.
             </p>
           </>
@@ -478,9 +475,9 @@ export function AuthForm({
             attempt={botAttempt}
           />
         ) : null}
-        {accountDeleted ? <p role="status" className="py-2 leading-5 text-[#b8c9bd]">Your account has been deleted and all sessions have been signed out.</p> : null}
+        {accountDeleted ? <p role="status" className="py-2 leading-5">Your account has been deleted and all sessions have been signed out.</p> : null}
         {error ? (
-          <p role="alert" className="py-2 leading-5 text-[#f2a5a5]">
+          <p role="alert" className="py-2 leading-5">
             {error}
           </p>
         ) : null}
@@ -492,27 +489,25 @@ export function AuthForm({
             (needsBot && !botToken)
           }
           className={styles.submit}
-          data-glass-host
+
         >
-          <WorkspaceGlass />
           <MorphLabel shimmer={pending} text={pending
             ? "Please wait…"
             : stage === "start"
               ? reset || create
                 ? "Send verification code"
-                : "Continue with email"
+                : "Continue"
               : stage === "signup"
                 ? "Create account"
                 : stage === "reset"
                   ? "Reset password"
                   : stage === "mfa" || stage === "verify"
                     ? "Verify and continue"
-                    : "Log in"} />
-          <ArrowRight size={17} aria-hidden />
+                    : "Sign in"} />
         </button>
       </form>
       {emailCode ? (
-        <div className="mt-4 text-xs text-[#aaa]">
+        <div className="mt-4 text-xs">
           <button
             type="button"
             disabled={pending || cooldown > 0}
@@ -529,19 +524,19 @@ export function AuthForm({
         </div>
       ) : null}
       {stage === "mfa" ? (
-        <p className="mt-4 text-xs text-[#aaa]">
+        <p className="mt-4 text-xs">
           Lost your authenticator? Use a saved recovery code, or return to sign
           in with a passkey.
         </p>
       ) : null}
-      <p className="mt-6 text-center text-[#aaa]">
+      <p className={styles.alternate}>
         {create
           ? "Already have an account? "
           : reset || !entry
             ? ""
             : "Don't have an account? "}
         <Link
-          href={`${create || reset || !entry ? "/sign-in" : "/create-account"}${next ? `?next=${encodeURIComponent(destination)}` : ""}`}
+          href={`${create || reset || !entry ? "/sign-in" : "/create-account"}${returnQuery}`}
           className="hover:underline"
           onClick={() => {
             setStage("start");

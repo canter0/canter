@@ -125,10 +125,16 @@
 .toolIcon { display: flex; width: 12px; justify-content: center; color: #898f89; flex-shrink: 0; }
 .toolIcon > svg { display: block; }
 .toolRow .pulse { margin: 0 3px; flex-shrink: 0; }
-.promptCard { position: relative; border-radius: 28px; }
-.promptCard textarea { display: block; min-height: 28px; max-height: 220px; resize: none; width: 100%; padding: 2px 0; background: none; border: 0; border-radius: 0; outline: none !important; box-shadow: none; color: var(--ink); font: inherit; font-size: 15px; line-height: 24px; }
+.promptCard {
+  position: relative;
+  border-radius: 28px;
+  /* Keep the menu above the input until a tall draft would push it behind
+     the header. Then let it overlap the text, leaving the controls exposed. */
+  --picker-offset: min(calc(100% + 8px), max(58px, calc(var(--main-viewport-height, 100dvh) - 420px)));
+}
+.promptCard > [id="context-mention-picker"] { bottom: var(--picker-offset); }
+.promptCard textarea { display: block; min-height: 28px; max-height: min(220px, 32dvh); resize: none; width: 100%; padding: 2px 0; background: none; border: 0; border-radius: 0; outline: none !important; box-shadow: none; color: var(--ink); font: inherit; font-size: 15px; line-height: 24px; }
 .promptCard textarea::placeholder { color: #969696; }
-.menuAnchor { position: relative; }
 .composerMenu { top: auto !important; bottom: calc(100% + 12px); }
 .configuredModel { display: flex; align-items: center; gap: 8px; padding: 8px; font-size: 12px; }
 .modelNote { padding: 4px 8px 10px; color: var(--muted); font-size: 11px; line-height: 1.6; }
@@ -146,10 +152,28 @@
 @media (min-width: 1500px) { .workspace[data-has-surface="true"] { grid-template-columns: minmax(0,.72fr) minmax(0,1.28fr); } }
 @media (prefers-reduced-motion: reduce) { .workspace, .surface { transition: none; } .surface { transform: none; } }
 
-/* Keep the wordmark anchored where it sat above the greeting and shortcuts. */
-.conversationWelcome { position: absolute; inset: 0 24px 112px; padding-block-end: 91.5px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; opacity: 0; visibility: hidden; filter: blur(5px); transform: translateY(-6px); pointer-events: none; transition: opacity 220ms ease, filter 280ms var(--ease-out), transform 280ms var(--ease-out), visibility 0s 280ms; }
-.conversationWelcome[data-visible="true"] { opacity: 1; visibility: visible; filter: none; transform: none; transition-delay: 0s; }
-.startBrand { margin: 0; font-size: 36px; color: #fff; }
+/* Share the transcript’s available height. The composer can grow without
+   covering the last row, including with the mobile keyboard open. */
+.composeIntro, .emptySession { flex: none; display: grid; justify-items: center; text-align: center; gap: 12px; }
+.composeIntro { margin: auto 0 36px; padding: 16px; }
+.composeIntro > span { font-size: clamp(32px, 5vw, 44px); }
+.composeIntro p, .emptySession p { font-size: 14px; color: var(--text-secondary); }
+.conversation[data-compose-only] .composerArea { margin-bottom: auto; }
+.emptySession { margin: clamp(40px, 31dvh, 360px) auto 0; }
+.emptySession > svg { color: var(--text-secondary); }
+.emptySession h2 { font-size: clamp(22px, 3.2vw, 30px); font-weight: 500; letter-spacing: -.035em; max-width: min(24em,100%); overflow-wrap: anywhere; }
+@media (max-height: 600px) {
+  .composeIntro { display: none; }
+  .conversation[data-compose-only] .composerArea { margin-block: auto 0; }
+}
+.conversationWelcome {
+  flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; padding: clamp(24px, 7vh, 72px) 36px 32px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .conversationWelcome { animation: homeEnter 260ms var(--ease-out) both; }
+  @keyframes homeEnter { from { opacity: 0; transform: translateY(5px); } }
+}
 .turn[data-live="true"] > .message, .message[data-arriving="true"] { animation: messageArrive 340ms cubic-bezier(0.22,1,0.36,1) both; }
 @keyframes messageArrive { from { opacity: 0; filter: blur(5px); transform: translateY(7px); } to { opacity: 1; filter: none; transform: none; } }
 
@@ -157,7 +181,7 @@
 .composerAdd[aria-expanded="true"] { background: #262626; color: #eee; }
 .composerAdd > svg { transition: transform 220ms var(--ease-out); }
 .composerAdd[aria-expanded="true"] > svg { transform: rotate(45deg); }
-.contextPicker.contextPicker { left: 6px; bottom: calc(100% + 8px); width: 244px; max-width: calc(100% - 12px); padding: var(--menu-inset); border-radius: var(--radius-menu); border-color: #424242; box-shadow: 0 16px 40px #0005; transform-origin: 18px 100%; }
+.contextPicker.contextPicker { left: 6px; bottom: var(--picker-offset); width: 244px; max-width: calc(100% - 12px); padding: var(--menu-inset); border-radius: var(--radius-menu); border-color: #424242; box-shadow: 0 16px 40px #0005; transform-origin: 18px 100%; }
 .contextPicker [role="menuitem"] { display: flex; width: 100%; align-items: center; min-height: 36px; padding: 7px 9px; gap: 9px; border: 0; border-radius: var(--radius-menu-item); background: transparent; color: #d0d0d0; text-align: left; font-size: 13px; line-height: 18px; white-space: nowrap; transition: background 90ms ease, color 90ms ease; }
 .contextPicker [role="menuitem"] > svg { flex-shrink: 0; width: 16px; height: 16px; color: #979797; transition: color 90ms ease; }
 .contextPicker [role="menuitem"]:is(:hover, :focus-visible) { background: #2f2f2f; color: #f4f4f4; outline: none; }
@@ -177,7 +201,7 @@
 .workspace[data-empty="true"] .promptCard > [id="context-mention-picker"] { max-height: min(240px, 36dvh); }
 
 /* Reference-led composer and persistent workspace tabs. */
-.promptForm { position: relative; display: grid; grid-template-columns: 32px minmax(0,1fr) auto; align-items: end; column-gap: 10px; padding: 10px 12px; border: 1px solid rgb(var(--ui-border-primary)); border-radius: 28px; background: rgb(var(--ui-bg-elevated)); box-shadow: 0 2px 5px #0002; transition: border-color 200ms var(--ease-out), box-shadow 200ms var(--ease-out); }
+.promptForm { position: relative; display: grid; grid-template-columns: max-content minmax(0,1fr) auto; align-items: end; column-gap: 10px; padding: 10px 12px; border: 1px solid rgb(var(--ui-border-primary)); border-radius: 28px; background: rgb(var(--ui-bg-elevated)); box-shadow: 0 2px 5px #0002; transition: border-color 200ms var(--ease-out), box-shadow 200ms var(--ease-out); }
 .composerInput { grid-column: 2; grid-row: 1; min-width: 0; padding-bottom: 3px; }
 .promptToolbar { display: contents; }
 .promptControls { display: flex; align-items: center; gap: 3px; min-width: 0; }
@@ -221,9 +245,9 @@
 .attachmentDialog::backdrop { background: #000a; backdrop-filter: blur(5px); }
 .attachmentDialog header { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 15px 18px; border-bottom: 1px solid #333; font-size: 13px; }
 .attachmentDialog header span { overflow-wrap: anywhere; }
-.attachmentDialog header button { padding: 5px; border-radius: 6px; }
+.attachmentDialog header button { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 8px; }
 .attachmentDialog > img { display: block; width: 100%; max-height: calc(100dvh - 135px); object-fit: contain; }
-.attachmentDialog pre { padding: 20px; overflow: auto; max-height: calc(100dvh - 135px); font: 12px/1.8 monospace; }
+.attachmentDialog pre { padding: 20px; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; max-height: calc(100dvh - 135px); font: 12px/1.8 monospace; }
 .dropOverlay { position: absolute; inset: 0; z-index: 3; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 10px; border: 1px dashed #aaa; border-radius: inherit; background: #252525ed; font-size: 13px; pointer-events: none; }
 .dropOverlay svg { flex: none; }
 .contextPill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: 9px 0 1px; padding: 5px 10px; color: #ccc; background: #ffffff06; border: 1px solid #ffffff0a; border-radius: 999px; font-size: 11px; overflow-wrap: anywhere; text-align: left; }
@@ -261,7 +285,13 @@
 @media (prefers-reduced-motion: reduce) { .composerMenu { animation: none; } }
 
 /* Images stay recognizable; text files retain their filename cards. */
-.promptForm > .attachments { margin: 0 0 14px; }
+.promptForm > .attachments { grid-column: 1 / -1; grid-row: 1; min-width: 0; }
+.promptForm:has(> .attachments) :is(.composerInput, .promptControls) { grid-row: 2; }
+@media (max-width: 480px) {
+  .promptForm[data-expanded-draft] .composerInput { grid-column: 1 / -1; padding: 3px 7px 7px; }
+  .promptForm[data-expanded-draft] .promptControls { grid-row: 2; }
+  .promptForm[data-expanded-draft]:has(> .attachments) .promptControls { grid-row: 3; }
+}
 .attachment[data-image="true"] { width: 88px; height: 88px; flex-shrink: 0; }
 .attachment[data-image="true"] .attachmentPreview { width: 100%; height: 100%; padding: 4px; }
 .attachment[data-image="true"] .attachmentPreview img { width: 100%; height: 100%; object-fit: contain; }
@@ -286,16 +316,16 @@
 @keyframes conversationEnter { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
   .conversation::before, .promptCard, .promptToolbar button, .workChevron, .workLogReveal, .composerHintReveal { transition: none; }
-  .promptCard[data-sending="true"], .startBrand, .turn { animation: none; }
+  .promptCard[data-sending="true"], .turn { animation: none; }
   .operations, .toolRow, .toolIcon > svg { animation: none; }
   .promptToolbar button:active:not(:disabled) { transform: none; }
 }
 
-@media(pointer: coarse) { .surfaceTool, .panelClose, .closeTab, .stopCircle { min-width: 36px; min-height: 36px; } .conversationWelcome { padding-block-end: 95.5px; } }
+@media(pointer: coarse) { .surfaceTool, .panelClose, .closeTab, .stopCircle { min-width: 36px; min-height: 36px; } }
 @media(max-width: 600px) {
   .composerHint > span[aria-hidden] { display: none; }
   .composerMeta[data-managed-model="true"] { justify-content: center; }
-  .startBrand { font-size: 32px; }
+  .conversationWelcome { padding-inline: 20px; }
 }
 @media (max-width: 760px) {
   .transcript { padding-inline: 20px; }
@@ -309,7 +339,7 @@
 
 
 /* First-run uses the same conversation, composer, and workspace shell. */
-.workspace[data-onboarding="true"] { isolation: isolate; background: #000; }
+.workspace[data-onboarding="true"] { isolation: isolate; background: #f5f5f5; --paper: #f5f5f5; }
 .workspace[data-onboarding="true"] .conversationPane {
   position: relative;
   background: transparent;
@@ -618,41 +648,6 @@
   .repositoryBean button:last-child { width: 36px; }
 }
 
-/* The starter drafts an ordinary message in the existing composer. */
-.freeStarter {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
-  max-width: 100%;
-  min-height: 48px;
-  border: 1px solid color-mix(in srgb, currentColor 15%, transparent);
-  border-radius: 14px;
-  background: color-mix(in srgb, currentColor 4%, transparent);
-  color: inherit;
-  text-align: left;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.4;
-  cursor: pointer;
-  pointer-events: auto;
-}
-.freeStarter > svg { flex: none; }
-.freeStarter > span { min-width: 0; }
-.freeStarter small { display: block; margin-top: 3px; font-size: 12px; line-height: 1.45; font-weight: 400; color: rgb(var(--ui-text-secondary)); text-wrap: balance; }
-.freeStarter:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
-.freeStarter:focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
-.conversationWelcome .freeStarter { position: relative; margin-top: 22px; }
-@media (max-width: 480px) {
-  .freeStarter { gap: 9px; padding: 11px 12px; }
-  .conversationWelcome:has(.freeStarter) { padding-block-end: 32px; }
-}
-@media (max-height: 440px) {
-  .conversationWelcome:has(.freeStarter) { padding-block-end: 0; inset-block-start: 0; }
-  .conversationWelcome:has(.freeStarter) .startBrand { display: none; }
-  .conversationWelcome .freeStarter { margin-top: 0; }
-}
-
 @media (pointer: coarse) {
   /* Expand the hit area without squeezing the message field on narrow screens. */
   .stopCircle { position: relative; }
@@ -660,9 +655,125 @@
 }
 
 .workspace .composerMenu[data-glass-popup] {
-  max-height: min(440px, calc(100dvh - 162px));
+  max-height: min(344px, max(90px, calc(var(--main-viewport-height, 100dvh) - 134px)));
   border: none;
   border-radius: 18px;
   padding: 6px;
   animation: none;
 }
+.contextPicker.contextPicker[role=dialog] { width: 326px; }
+.workspace .contextPicker[role=dialog][data-glass-popup] {
+  max-height: min(450px, max(110px, calc(var(--main-viewport-height, 100dvh) - 146px)));
+  display: flex;
+  flex-direction: column;
+  bottom: min(var(--picker-offset), max(84px, calc(var(--main-viewport-height, 100dvh) - 530px)));
+}
+/* Reveal the extra space without reflowing names as the pane grows. */
+@media (prefers-reduced-motion: no-preference) {
+  .workspace .contextPicker[role=dialog][data-open]:not([data-glass-off]) {
+    animation: extendPicker .3s var(--ease-out);
+  }
+}
+@keyframes extendPicker {
+  from { clip-path: inset(12% 22% 0 0 round 18px); }
+  to { clip-path: inset(0 round 18px); }
+}
+
+/* The reading column, composer and activity share a single measure. */
+.workspace:not([data-wren],[data-onboarding]) .conversation {
+  --paper: #fff;
+  --ink: #24252a;
+  --muted: #72747c;
+  --text-secondary: #666870;
+  --measure: 728px;
+  --inset: max(24px, calc((100% - var(--measure)) / 2));
+  color: var(--ink);
+  background: var(--paper);
+  color-scheme: light;
+}
+.conversation[data-chat-home] {
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-block: clamp(48px, 13dvh, 168px) 64px;
+  scroll-padding: 50px;
+}
+.conversation[data-chat-home]:has([data-starting]), .conversation[data-chat-home][data-compose-only] {
+  padding-top: clamp(72px, 26dvh, 380px);
+}
+.chatHeading {
+  flex: none;
+  padding-inline: var(--inset);
+  font: 555 clamp(27px,2.55vw,38px)/1.2 var(--font-interface);
+  letter-spacing: -.048em;
+  text-wrap: balance;
+  margin-bottom: 26px;
+}
+.conversation[data-chat-home] .conversationWelcome { flex: none; display: block; padding: 0 var(--inset); overflow: visible; }
+.workspace:not([data-wren],[data-onboarding]) .composerArea {
+  padding: 0 var(--inset) 22px;
+  flex: none;
+  margin: 0;
+  z-index: 4;
+}
+.conversation[data-chat-home] .composerArea { padding-bottom: 17px; }
+.workspace:not([data-wren],[data-onboarding]) .transcript { padding-inline: var(--inset); }
+.workspace:not([data-wren],[data-onboarding]) .promptForm {
+  grid-template-columns: auto minmax(0,1fr) auto;
+  row-gap: 14px;
+  padding: 14px;
+  border-radius: 20px;
+  background: #fff;
+  border: 1px solid #dce1eb;
+  box-shadow: 0 2px 4px #18234006, 0 10px 32px -9px #213b7416;
+  transition: box-shadow .2s,border-color .2s;
+}
+.workspace:not([data-wren],[data-onboarding]) .promptForm::after { display: none; }
+.workspace:not([data-wren],[data-onboarding]) .promptForm:focus-within { border-color: #8da9f0; box-shadow: 0 0 0 3px #396cf30f, 0 10px 32px -9px #213b741c; }
+.workspace:not([data-wren],[data-onboarding]) .promptForm .composerInput { grid-column: 1/-1; padding: 1px 5px; }
+.workspace:not([data-wren],[data-onboarding]) .promptForm .promptControls { grid-row: 2; }
+.workspace:not([data-wren],[data-onboarding]) .promptForm:has(> .attachments) .promptControls { grid-row: 3; }
+.conversation[data-chat-home] .promptCard textarea { min-height: 52px; }
+.workspace:not([data-wren],[data-onboarding]) .promptCard textarea { font: 415 16px/24px var(--font-interface); color: #282a30; letter-spacing: -.016em; }
+.workspace:not([data-wren],[data-onboarding]) .promptCard textarea::placeholder { color: #858790; }
+.workspace:not([data-wren],[data-onboarding]) .promptControls :is(.composerAdd,button[aria-label*="dictation"]) { color: #53565d; border-radius: 8px; }
+.workspace:not([data-wren],[data-onboarding]) .promptControls .composerAdd:hover { color: #25262a; background: #f2f2f5; }
+.workspace:not([data-wren],[data-onboarding]) .promptControls .primaryAction {
+  border: none;
+  box-shadow: var(--action-edge);
+  color: #fff;
+  background: var(--action-fill);
+  border-radius: 11px;
+}
+.workspace:not([data-wren],[data-onboarding]) .primaryAction:disabled { opacity: 1; transform: none; color: #fafbfe; background: #aebbd2; box-shadow: inset 0 0 0 1px #1e366414; }
+.workspace:not([data-wren],[data-onboarding]) .composerHintReveal:not([data-status]) { display:none; }
+.workspace:not([data-wren],[data-onboarding]) .composerMeta[data-managed-model]:not(:has([data-status])) { min-height:0; padding:0; }
+.conversation[data-chat-home] .composerMenu[data-glass-popup] { bottom: auto; top: calc(100% + 8px) !important; max-height: min(340px,36dvh); transform-origin: 22px top; }
+.workspace:not([data-wren],[data-onboarding]) .composerMenu:not([data-light]) { --ink: #f4f4f5; color: #f4f4f5; --paper: #151516; color-scheme:dark; }
+.workspace:not([data-wren],[data-onboarding]) .message[data-role=user] { color: #202b3f; border-radius: 17px 17px 5px 17px; background: #edf3ff; }
+.workspace:not([data-wren],[data-onboarding]) .markdown :is(pre,code) { color: #f2f2f3; }
+.workspace:not([data-wren],[data-onboarding]) .messageContext { border-color: #e2e3e6; color: #52545a; }
+.workspace:not([data-wren],[data-onboarding]) .error { color: #a34341; }
+.offline { margin-top: 10px; color: #72747c; font-size: 12px; }
+@media (max-width: 760px) {
+  .workspace:not([data-wren],[data-onboarding]) .conversation { --inset: 18px; }
+  .conversation[data-chat-home] { padding-block: 52px; }
+  .conversation[data-chat-home]:has([data-starting]), .conversation[data-chat-home][data-compose-only] { padding-top: 18dvh; }
+  .chatHeading { margin-bottom: 20px; }
+  .workspace:not([data-wren],[data-onboarding]) .promptForm { padding: 11px; row-gap: 10px; }
+}
+
+.workspace .contextPicker[data-light] [role=menuitem] { color: #292a30; border-radius: 7px; }
+.workspace .contextPicker[data-light] [role=menuitem]:is(:hover,:focus-visible) { color: #17181c; background: #f2f2f5; }
+.workspace .contextPicker[data-light] [role=menuitem] > svg,
+.workspace .contextPicker[data-light] :is(.contextLabel,small,kbd) { color: #666871; }
+.workspace .contextPicker[data-light] .menuDivider { background: #ededf0; }
+.workspace:not([data-wren],[data-onboarding]) .composerAdd[aria-expanded=true] { background: #eeeef1; }
+
+
+.workspace:not([data-wren],[data-onboarding]) :is(.contextPill,.repositoryBean) {
+  color: #292b30;
+  background: #f6f6f8;
+  box-shadow: inset 0 0 0 1px #e6e7ec;
+  border-radius: 8px;
+}
+.workspace:not([data-wren],[data-onboarding]) .repositoryBean button:hover { background: #e8e8ec; color: #17181b; }

@@ -1,5 +1,6 @@
+import { useId } from "react";
 import Link from "next/link";
-import { ArrowUpRight, Check, ChevronDown } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown } from "@/components/ui-icons";
 import { billingStarted, money, periodLabel, usageDate, type BillingAction, type BillingState } from "@/lib/billing";
 import { dollars, pricingCatalog, type PlanID } from "@/lib/pricing";
 import { BillingStatement, PaymentMethod, PlanStatus, Renewal, planName } from "./billing-overview";
@@ -17,13 +18,26 @@ type PlansProps = {
 };
 
 function PlanMark({ pro }: { pro: boolean }) {
-  const layers = pro ? [24, 12, 0] : [12];
-  return <svg width="82" height="70" viewBox="0 0 82 70" className={styles.planMark} aria-hidden="true" fill="none" stroke="currentColor" strokeLinejoin="round">
+  const id = useId();
+  const layers = pro ? [26, 13, 0] : [12];
+  const top = "M6 21Q2 23 7 26L36 41Q40 43 45 41L75 26Q80 23 75 21L45 6Q41 4 36 6Z";
+  return <svg width="84" height="78" viewBox="0 0 82 78" className={styles.planMark} aria-hidden="true" fill="none" strokeLinejoin="round">
+    <defs>
+      <linearGradient id={id+"face"} x1=".25" y1="0" x2=".7" y2="1">
+        <stop stopColor={pro ? "#abbdff" : "#fff"} /><stop offset=".6" stopColor={pro ? "#4c75ff" : "#e8efff"} />
+        <stop offset="1" stopColor={pro ? "#1842d8" : "#c3cff0"} />
+      </linearGradient>
+      <linearGradient id={id+"edge"}>
+        <stop stopColor="#a6b4d0" /><stop offset=".3" stopColor="#f1f6ff" /><stop offset=".49" stopColor="#cad6ea" />
+        <stop offset=".57" stopColor="#8192b4" /><stop offset="1" stopColor="#c7d6ef" />
+      </linearGradient>
+    </defs>
     {layers.map(y => <g key={y} transform={`translate(0 ${y})`}>
-      <path d="M4 22 41 3 78 22v5L41 46 4 27Z" fill="var(--plane)" />
-      <path d="M4 22 41 41 78 22M41 41v5" />
-      <path d="M4 22 41 3 78 22 41 41Z" fill="currentColor" opacity=".13" />
-      <path d="M13 22 41 8 69 22 41 36Z" strokeDasharray="1.7 2.5" opacity=".65" />
+      <path d="M4.4 23V29Q4 31 8 33L36 47Q41 49 45 47L74 33Q77.6 31 77.6 29V23Z" fill={`url(#${id}edge)`} stroke="#94a4bf" strokeWidth=".55" />
+      <path d={top} fill={`url(#${id}face)`} stroke="#7495db" strokeWidth=".6" />
+      <path d={top} transform="translate(2.2 1.35) scale(.945)" stroke="#fff" opacity=".72" strokeWidth=".7" />
+      <path d="M18 22 39 11" stroke="white" strokeWidth="1.4" strokeLinecap="round" opacity=".65" />
+      <path d="m33 22 7 4 10-5" stroke={pro ? "white" : "#617cae"} strokeWidth="2.4" strokeLinecap="round" />
     </g>)}
   </svg>;
 }
@@ -70,7 +84,7 @@ export function BillingPlans({ state, selected, canManage, action, onSelect, onC
           {" "}Prices in USD, before tax.
         </p>
       </div>
-      <Link className={styles.textLink} href="/pricing">Resource pricing <ArrowUpRight size={14} aria-hidden="true" /></Link>
+      <Link className={styles.textLink} href="/pricing/infra">Resource pricing <ArrowUpRight size={14} aria-hidden="true" /></Link>
     </div>
     {started && <section className={styles.section} aria-label="Current subscription">
       <h2>Subscription</h2>

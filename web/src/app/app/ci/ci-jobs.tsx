@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { Ban, BookMarked, Check, ChevronRight, CircleDashed, LockKeyhole, CircleHelp, Clock3, GitBranch, ListFilter, LoaderCircle, Search, Server, Settings2, Workflow, X } from "lucide-react";
+import { Ban, BookMarked, Check, ChevronRight, CircleDashed, LockKeyhole, CircleHelp, Clock3, GitBranch, LoaderCircle, Search, Server, Settings2, Workflow, X } from "@/components/ui-icons";
+import { StatusFilters } from "@/components/status-filters";
 import { CanterSelect } from "@/components/canter-select";
 import { MotionNav } from "@/components/motion-nav";
 import { relativeTime } from "@/lib/canter-api";
@@ -25,6 +26,7 @@ function statusKind(state: string) {
   }
 }
 
+const outcomeTones = { failure: "bad", running: "live", queued: "waiting", success: "good", cancelled: undefined, skipped: undefined, unknown: undefined } as const;
 const stateIcons = { success: Check, failure: X, running: LoaderCircle, queued: Clock3, cancelled: Ban, skipped: CircleDashed, unknown: CircleHelp };
 
 export function StatusIcon({ state }: { state: string }) {
@@ -86,7 +88,15 @@ export function CiJobList({ jobs, currency, query, onSearch, repository, status,
 }) {
   const repositories = [...new Set([repository, ...jobs.map(job => job.repository)].filter(Boolean))].sort();
   const statuses = [...new Set([status, ...jobs.map(job => job.conclusion || job.status)].filter(Boolean))].sort();
-  const visible = filterCIFJobs(jobs, query).filter(job => (!repository || job.repository === repository) && (!status || (job.conclusion || job.status) === status));
+  const matches = filterCIFJobs(jobs, query).filter(job => !repository || job.repository === repository);
+  const visible = matches.filter(job => !status || (job.conclusion || job.status) === status);
+  const counts = new Map<string, number>();
+  for (const job of matches) {
+    const state = job.conclusion || job.status;
+    counts.set(state, (counts.get(state) ?? 0) + 1);
+  }
+  const priority = ["failure", "running", "queued", "success", "cancelled", "skipped", "unknown"];
+  statuses.sort((a, b) => priority.indexOf(statusKind(a)) - priority.indexOf(statusKind(b)));
   return <>
     <header className={ci.jobsHeader}>
       <h1>Recent jobs</h1>
@@ -98,11 +108,16 @@ export function CiJobList({ jobs, currency, query, onSearch, repository, status,
         <CanterSelect ariaLabel="Repository" value={repository} onChange={repository => onFilter({ repository })}
           options={[{ value: "", label: <span className={ci.option}><BookMarked size={14} />All repositories</span> },
             ...repositories.map(name => ({ value: name, label: name }))]} />
-        <CanterSelect ariaLabel="Status" value={status} onChange={status => onFilter({ status })}
-          options={[{ value: "", label: <span className={ci.option}><ListFilter size={15} />All statuses</span> },
-            ...statuses.map(state => ({ value: state, label: <span className={ci.option}><span aria-hidden="true"><StatusIcon state={state} /></span>{ciStateText(state)}</span> }))]} />
       </div>
     </header>
+    {repository && <div className={ci.scope}>
+      <BookMarked size={14} aria-hidden="true" /><strong>{repository}</strong>
+      <button type="button" aria-label="Show all repositories" onClick={() => onFilter({ repository: "" })}><X size={14} /></button>
+    </div>}
+    <StatusFilters label="Filter by job status" value={status} onChange={status => onFilter({ status })}
+      options={[{ value: "", label: "All", count: matches.length }, ...statuses.map(state => ({
+        value: state, label: ciStateText(state), count: counts.get(state) ?? 0, tone: outcomeTones[statusKind(state)],
+      }))]} />
     {visible.length > 0 ? <>
       <div className={ci.columns} aria-hidden="true">
         <span>Job</span><span>Repository</span><span>Branch</span><span>Duration</span><span>Created</span>

@@ -1,7 +1,8 @@
 import "server-only";
 import {workspaceFromPreference,workspacePreferenceCookie} from "./workspace-selection";
 
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
+import { expiredSessionDestination } from "./auth";
 import { redirect } from "next/navigation";
 import { cache } from "react";
 import { CanterAPIError, type Me } from "./canter-api";
@@ -38,7 +39,11 @@ export async function redirectAuthenticated(destination = "/app") {
 
 export async function requireAuthenticated() {
   const me = await authenticated();
-  if (!me) redirect("/sign-in?next=/app");
+  if (!me) {
+    const pathname = (await headers()).get("x-canter-app-path") ?? "/app";
+    const next = expiredSessionDestination(pathname);
+    redirect("/sign-in?next=" + encodeURIComponent(next));
+  }
   return me;
 }
 

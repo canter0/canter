@@ -1,0 +1,23 @@
+.empty {
+  display: grid;
+  justify-items: center;
+  gap: 18px;
+  padding: clamp(36px, 17dvh, 172px) 16px 36px;
+  text-align: center;
+  color: var(--muted);
+}
+.empty h1 { margin: 0; color: var(--ink); font-size: 22px; font-weight: 530; letter-spacing: -.03em; }
+.empty p { margin: 7px 0 0; font-size: 14px; line-height: 1.5; max-width: 36ch; }
+.empty a {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 14px;
+  background: var(--glass-popover);
+  box-shadow: var(--glass-edge);
+  color: var(--ink);
+  font-size: 14px;
+}
+.empty a:hover { background: rgb(var(--ui-bg-elevated)); }

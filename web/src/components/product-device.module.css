@@ -1,0 +1,7 @@
+.device { width:100%; height:auto; display:block; font-family:var(--site-mono); }
+@media (prefers-reduced-motion:no-preference) {
+  .unit { animation:slide-in 520ms var(--ease-out) both; transition:translate 360ms var(--ease-out); }
+  .device:hover > g:nth-last-child(1) .unit { translate:0 -11px; }
+  .device:hover > g:nth-last-child(2) .unit { translate:0 -5px; }
+  @keyframes slide-in { from { opacity:0; transform:translateY(22px); } }
+}

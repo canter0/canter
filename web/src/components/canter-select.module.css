@@ -1,5 +1,5 @@
 .root { display:inline-flex;position:relative;min-width:0;max-width:100%;vertical-align:middle; }
-.root button.trigger { position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-width:0;min-height:32px;padding:7px 9px;border:1px solid rgb(var(--ui-border-primary));border-radius:var(--radius-control,6px);background:#151515;box-shadow:var(--glass-edge);color:var(--ink);font:inherit;font-size:12px;text-align:start;cursor:pointer; }
+.root button.trigger { position:relative;display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;min-width:0;min-height:32px;padding:7px 9px;border:1px solid rgb(var(--ui-border-primary));border-radius:var(--radius-control,6px);background:rgb(var(--ui-bg-elevated));box-shadow:var(--glass-edge);color:var(--ink);font:inherit;font-size:12px;text-align:start;cursor:pointer; }
 .trigger>span { overflow:hidden;text-overflow:ellipsis;white-space:nowrap; }
 .trigger>svg { flex-shrink:0;color:var(--text-secondary); }
 .root button.trigger:hover:not(:disabled) { background:rgb(var(--ui-tint-secondary)); }
@@ -58,7 +58,7 @@
 .root[data-detailed] .menu > button[aria-checked=true] { background: #ffffff0b; }
 .root[data-detailed] .menu > button:is(:hover,:focus-visible):enabled { background: #ffffff15; }
 .root[data-detailed] .menu > button > svg { color: #d5d5d5; }
-.root[data-detailed] .menu > button > svg:last-child { color: white; }
+.root[data-detailed]:where(:not([data-inline])) .menu > button > svg:last-child { color: white; }
 .root[data-detailed] .menu small {
   display: block;
   margin-top: 2px;
@@ -71,3 +71,40 @@
   .root[data-detailed] .trigger { min-height: 44px; }
 }
 @media (max-width: 600px) { .root[data-detailed] .menu { width: 100%; } }
+
+/* Compact heading for a filter that controls the list directly below it. */
+.root[data-inline] .trigger {
+  margin-left: -8px;
+  width: auto;
+  padding: 6px 8px;
+  gap: 5px;
+  border: 0;
+  border-radius: 7px;
+  color: var(--desk-ink);
+  background: transparent;
+  box-shadow: none;
+  font-size: 14px;
+  font-weight: 525;
+}
+.root[data-inline] .trigger:is(:hover,[aria-expanded=true]):enabled { background: var(--desk-hover); }
+.root[data-inline] .trigger > svg { color: var(--desk-muted); width: 16px; height: 16px; }
+.root[data-inline] .trigger[aria-expanded=true] > svg { transform: rotate(180deg); }
+.root[data-inline] .menu {
+  min-width: 172px;
+  left: -8px;
+  border: 1px solid var(--desk-line);
+  background: var(--desk-bg);
+  border-radius: 12px;
+  padding: 5px;
+  box-shadow: 0 12px 26px -6px #1017241a, 0 2px 6px #14182a0c;
+}
+.root[data-inline] .menu > button { color: var(--desk-ink); min-height: 36px; font-size: 13px; border-radius: 7px; }
+.root[data-inline] .menu > button > svg { color: currentColor; }
+.root[data-inline] .menu > button[aria-checked=true] { background: var(--desk-side); }
+.root[data-inline] .menu > button:enabled:is(:hover,:focus-visible) { background: var(--desk-selected); }
+@media (prefers-reduced-motion:no-preference) {
+  .root[data-inline] .trigger > svg { transition: transform .25s var(--ease-out); }
+}
+@media (pointer:coarse) {
+  .root[data-inline] .trigger, .root[data-inline] .menu > button { min-height: 42px; }
+}

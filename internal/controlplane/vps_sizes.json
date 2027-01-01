@@ -1,0 +1,8 @@
+[
+  { "name": "Nano", "vcpus": 1, "memoryMiB": 512, "diskGiB": 10 },
+  { "name": "Micro", "vcpus": 1, "memoryMiB": 1024, "diskGiB": 15 },
+  { "name": "Small", "vcpus": 1, "memoryMiB": 2048, "diskGiB": 20 },
+  { "name": "Medium", "vcpus": 2, "memoryMiB": 4096, "diskGiB": 40 },
+  { "name": "Large", "vcpus": 4, "memoryMiB": 8192, "diskGiB": 80 },
+  { "name": "XLarge", "vcpus": 8, "memoryMiB": 16384, "diskGiB": 160 }
+]

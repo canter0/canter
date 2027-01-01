@@ -103,7 +103,7 @@ func (s *Store) WorkspaceMemory(ctx context.Context, workspace, account string) 
 		return nil, err
 	}
 	defer rows.Close()
-	var out []WorkspaceMemoryEntry
+	out := []WorkspaceMemoryEntry{}
 	for rows.Next() {
 		var e WorkspaceMemoryEntry
 		if err = rows.Scan(&e.ID, &e.Title, &e.Content, &e.Revision, &e.CreatedAt, &e.UpdatedAt); err != nil {

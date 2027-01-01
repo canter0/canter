@@ -5,6 +5,8 @@ import { SettingsShell } from "./settings-shell";
 import { WorkspaceIcon } from "./workspace-icon";
 import { useWorkspace } from "./workspace-context";
 import { canterFetch } from "@/lib/canter-api";
+import { CanterSelect } from "./canter-select";
+import { pullControl } from "./control-pull";
 import { useDialog } from "./use-dialog";
 import styles from "./settings.module.css";
 
@@ -66,12 +68,20 @@ function SecretDialog({ workspace, editing, hasOpenRouter, onClose, onSaved }: {
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not save the secret."); setBusy(false); }
   }
   const remove = editing.mode === "revoke";
-  return <dialog ref={dialog} className={styles.dialog} aria-labelledby="secret-dialog-title" onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
+  return <dialog ref={dialog} onPointerDownCapture={pullControl} className={`${styles.dialog} ${styles.secretDialog}`} aria-labelledby="secret-dialog-title" onCancel={event => { event.preventDefault(); if (!busy) close(); }}>
     <header><h2 id="secret-dialog-title">{editing.mode === "create" ? "New organization secret" : `${remove ? "Remove" : "Rotate"} ${editing.secret.name}`}</h2><button disabled={busy} onClick={close} aria-label="Close secret dialog"><WorkspaceIcon name="close" /></button></header>
     <p className={styles.muted}>{remove ? "Canter will delete its stored value and stop using it for future requests. Requests already sent may finish." : "Only organization owners can manage this value. It won’t be shown again after saving."}</p>
     <form className={styles.form} onSubmit={event => void save(event)}>
       {editing.mode === "create" ? <><label>Secret name<input required autoFocus autoComplete="off" spellCheck={false} maxLength={80} pattern="[A-Z][A-Z0-9_]{1,79}" placeholder="SERVICE_API_KEY" value={name} onChange={event => setName(event.target.value.toUpperCase())} /></label>
-        <label>Use this secret for<select value={purpose} onChange={event => setPurpose(event.target.value)}><option value="stored">Store for later</option><option value="openrouter" disabled={hasOpenRouter}>OpenRouter · Canter hosted agent{hasOpenRouter ? " (already connected)" : ""}</option></select><small>{purpose === "openrouter" ? "All organization users’ hosted conversations will use this key. OpenRouter charges apply to its account. Set a spending limit with OpenRouter before connecting." : "Encrypted storage only. This value won’t be injected into agents, prompts, or apps."}</small></label></> : null}
+        <div className={styles.purpose}>
+          Use this secret for
+          <CanterSelect ariaLabel="Use this secret for" value={purpose} onChange={setPurpose} disabled={busy}
+            options={[
+              {value: "stored", label: "Store for later", description: "Keep this secret out of conversations."},
+              {value: "openrouter", label: "OpenRouter", description: hasOpenRouter ? "Already connected" : "Use with the Canter hosted agent.", disabled: hasOpenRouter},
+            ]}/>
+          <small aria-live="polite">{purpose === "openrouter" ? "All organization users’ hosted conversations will use this key. OpenRouter charges apply to its account. Set a spending limit with OpenRouter before connecting." : "Encrypted storage only. This value won’t be injected into agents, prompts, or apps."}</small>
+        </div></> : null}
       {!remove ? <label>{editing.mode === "rotate" ? "New secret value" : "Secret value"}<input required type="password" autoFocus={editing.mode === "rotate"} autoComplete="new-password" spellCheck={false} maxLength={8192} placeholder="Paste your key" value={value} onChange={event => setValue(event.target.value)} /><small>Enter credentials here, never in a conversation.</small></label> : null}
       {editing.mode === "create" ? <label>Note <textarea maxLength={500} placeholder="What is this used for? Don’t include credentials." value={note} onChange={event => setNote(event.target.value)} /><small>Notes and names are visible to organization members and authorized agents.</small></label> : null}
       {remove && editing.secret.purpose === "openrouter" ? <p className={styles.notice}>Future conversations will return to the server’s default model connection, if one is configured.</p> : null}

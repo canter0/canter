@@ -1,39 +1,40 @@
 "use client";
 
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { ArrowLeft, ArrowRight, Check, ChevronRight, Maximize2, Mic, Minimize2, ShieldCheck, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronRight, Maximize2, Mic, Minimize2, ShieldCheck } from "@/components/ui-icons";
 import type { Account, Authority, Installation, Product } from "@/lib/canter-api";
+import { suggestions } from "@/lib/workspace-suggestions";
 import { presenceLabels } from "@/lib/account-profile";
 import { quicknavItems, quicknavWorkspaceItems, type QuicknavItem } from "@/lib/quicknav-items";
 import { AccountAvatar } from "./account-avatar";
 import { ConnectionGraphic } from "./agent-connection-dialog";
 import { permissionLevel, permissionName } from "./agent-permissions";
-import { DitherBackground } from "./dither-background";
 import { PricingPreview, type Example } from "./setup-pricing";
 import type { SetupStep } from "./workspace-setup";
 import { WorkspaceIcon, type WorkspaceIconName } from "./workspace-icon";
+import { WorkspaceEdge } from "./workspace-edge";
 import styles from "./setup-workspace-preview.module.css";
 
 type Pane = SetupStep | "home" | "search" | "inbox";
 // Focus rectangles in the same coordinate space as the workspace below.
-// Products and Connect use a compact workspace so both edges stay in view.
+// Keep the full workspace in frame while the central example changes.
 const frames: Record<Pane, number[]> = {
   home: [400, 300, 880, 690],
   profile: [400, 300, 880, 690],
-  photo: [151, 522, 380, 210],
-  products: [240, 202, 606, 568],
-  agents: [422, 300, 510, 360],
-  connect: [268, 228, 585, 560],
-  pricing: [422, 300, 495, 390],
+  photo: [173, 511, 425, 260],
+  products: [320, 255, 732, 632],
+  agents: [320, 255, 732, 632],
+  connect: [320, 255, 732, 632],
+  pricing: [320, 255, 732, 632],
   ready: [400, 300, 880, 690],
   search: [422, 210, 505, 420],
   inbox: [629, 108, 420, 294],
 };
 const icons = { agents: "settings", connect: "agent", products: "stack", pricing: "usage" } as const;
 const titles = { agents: "Permissions", connect: "Agents", products: "Products", pricing: "Usage" };
-const searchPages: Record<string, Pane> = { Home: "home", Profile: "photo", Agents: "connect", Products: "products", Usage: "pricing" };
+const searchPages: Record<string, Pane> = { Home: "home", Profile: "photo", Agents: "connect", Settings: "products", Usage: "pricing" };
 const panes: Record<string, Pane> = {
-  "/app": "home", "/app/products": "products", "/app/agents": "connect", "/app/billing": "pricing",
+  "/app": "home", "/app/agents": "connect", "/app/billing": "pricing",
 };
 
 function AccessExample({ value }: { value: Authority }) {
@@ -128,6 +129,7 @@ export function SetupWorkspacePreview({ step, account, photo, authority, product
 }) {
   const container = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<{ scene: string; pane: Pane; wide: boolean }>();
+  const [examplePrompt, setExamplePrompt] = useState("");
   const [filter, setFilter] = useState("");
   const [position, setPosition] = useState({ x: 0, y: 0 });
   const [extent, setExtent] = useState({ w: 0, h: 0 });
@@ -143,9 +145,10 @@ export function SetupWorkspacePreview({ step, account, photo, authority, product
   const scene = step === "products" ? nav.filter(item => item.enabled).map(item => item.href).join("|") : step;
   const pane = view?.scene === scene ? view.pane : step;
   const wide = view?.scene === scene && view.wide;
-  const compact = (pane === "products" || pane === "connect") && !wide;
+  const compact = !wide && ["products", "connect", "agents", "pricing"].includes(pane);
   const full = wide || pane === "profile" || pane === "home" || pane === "ready";
-  const [cx, cy, w, h] = frames[wide ? "home" : pane];
+  const compactChart = pane === "pricing" && !wide && extent.h < 300;
+  const [cx, cy, w, h] = compactChart ? [408, 255, 420, 230] : frames[wide ? "home" : pane];
   const scale = Math.min(extent.w / w, extent.h / h, 1.95);
   const menu = pane === "photo" || (pane === "profile" && (account.profile?.username || photo));
   const active = pane === "agents" || pane === "connect" || pane === "products" || pane === "pricing" ? pane : undefined;
@@ -163,9 +166,14 @@ export function SetupWorkspacePreview({ step, account, photo, authority, product
   }, []);
   if (view && view.scene !== scene) { setView(undefined); setPosition({ x: 0, y: 0 }); }
 
-  function iconButton(name: WorkspaceIconName, label: string, next: Pane) {
-    return <button type="button" title={label} aria-label={label + " preview"} onClick={() => open(next)}>
-      <WorkspaceIcon name={name} width={19} height={19} />
+  const profile = account.profile?.username ? "@" + account.profile.username : account.profile?.nickname || "Your profile";
+  function iconButton(name: WorkspaceIconName, label: string, next: Pane, selected = false) {
+    return <button type="button" title={label} data-label={label} aria-label={label + " preview"}
+      className={styles.shortcut} aria-current={selected ? "page" : undefined} onClick={() => {
+        if (name === "newChat") setExamplePrompt("");
+        open(next);
+      }}>
+      <WorkspaceIcon name={name} width={19} height={19} /><span>{label}</span>
     </button>;
   }
   return (<>
@@ -185,7 +193,7 @@ export function SetupWorkspacePreview({ step, account, photo, authority, product
         if (!view) setView({ scene, pane, wide });
         setPosition({ x: clamp(event.clientX - drag.current.x, extent.w), y: clamp(event.clientY - drag.current.y, extent.h) });
       }}>
-      <DitherBackground className={styles.field} night />
+      <div aria-hidden="true" className={styles.field} />
       <div className={styles.desk} data-pane={pane} data-compact={compact || undefined}
         onFocus={event => {
           if (!event.target.matches(":focus-visible")) return;
@@ -201,24 +209,22 @@ export function SetupWorkspacePreview({ step, account, photo, authority, product
         <div className={styles.toolbar}>
           <span className="wordmark">canter</span>
           <span className={styles.history}><ArrowLeft size={16} /><ArrowRight size={16} /></span>
-          <button type="button" className={styles.tab} onClick={() => open("home")} aria-label="Return preview to Home">
+          <button type="button" className={styles.location} onClick={() => open("home")} aria-label="Return preview to Home">
             <WorkspaceIcon name={active ? icons[active] : "home"} width={15} height={15} />
-            {active ? titles[active] : "Home"}<X size={12} />
+            {active ? titles[active] : "Home"}
           </button>
-          {iconButton("plus", "New tab", "home")}
+          <WorkspaceEdge />
           <div className={styles.tools}>
             {iconButton("search", "Search", "search")}
             {iconButton("inbox", "Notifications", "inbox")}
-            {iconButton("gear", "Settings", "agents")}
+            {iconButton("gear", "Settings", "products", active === "products")}
           </div>
         </div>
-        <svg className={styles.outline} width="100%" height="100%" aria-hidden>
-          <path d="M48 157 Q48 148 56 140 L71 125 Q79 117 79 107 V96 Q79 84 91 84 H334 Q344 84 351 77 L374 54 Q381 47 393 47 H637 Q646 47 653 54 L675 76 Q683 84 693 84 H781 Q793 84 793 96 V580 Q793 593 780 593 H60 Q48 593 48 581 Z" transform="translate(0 -37) scale(1 1.062)" />
-          <path d="M48 130 Q48 120 56 112 L71 97 Q79 89 79 79 V64 Q79 52 91 52 H493 Q505 52 505 64 V436 Q505 449 492 449 H60 Q48 449 48 437 Z" />
-        </svg>
         <div className={styles.rail}>
-          <div className={styles.home}>{iconButton("home", "Home", "home")}{iconButton("plus", "New conversation", "home")}</div>
-          {nav.slice(1).map(item => <button type="button" key={item.href} title={item.label} aria-label={item.label + " navigation preview"}
+          {iconButton("home", "Home", "home", !active)}
+          {pane !== "products" && iconButton("newChat", "New chat", "home")}
+          {nav.slice(1).filter(item => pane === "products" || item.wren).map(item => <button type="button" key={item.href} data-label={item.label} title={item.label}
+            className={styles.shortcut} aria-label={item.label + " navigation preview"}
             inert={!item.enabled} aria-hidden={!item.enabled || undefined}
             data-product-icon={pane === "products" && item.preview === "product" ? item.href : undefined}
             onClick={() => {
@@ -227,22 +233,21 @@ export function SetupWorkspacePreview({ step, account, photo, authority, product
                 container.current?.parentElement?.querySelector<HTMLElement>(`[data-product-choice="${item.href}"]`)?.focus();
               }
             }}>
-            <WorkspaceIcon name={item.icon ?? "agent"} width={20} height={20} />
+            <WorkspaceIcon name={item.wren ? "wrens" : item.icon ?? "agent"} width={20} height={20} /><span>{item.label}</span>
           </button>)}
           <hr />
-          {quicknavWorkspaceItems.map(item => panes[item.href] ? <div key={item.href}>{iconButton(item.icon!, item.label, panes[item.href])}</div>
-            : <span key={item.href}><WorkspaceIcon name={item.icon!} width={19} height={19} /></span>)}
+          {quicknavWorkspaceItems.map(item => panes[item.href] ? <div key={item.href}>{iconButton(item.icon!, item.label, panes[item.href], panes[item.href] === active || (active === "agents" && item.href === "/app/agents"))}</div>
+            : <span key={item.href} data-label={item.label}><WorkspaceIcon name={item.icon!} width={19} height={19} /></span>)}
           <div className={styles.account}>
-            {iconButton("customize", "Customize", "products")}
             <button type="button" title="Profile" aria-label="Profile preview" onClick={step === "photo" && menu ? onPhoto : () => open(pane === "photo" ? "home" : "photo")}>
-              <AccountAvatar account={account} size={31} status preview={photo} />
+              <AccountAvatar account={account} size={28} preview={photo} /><span>{profile}</span>
             </button>
           </div>
         </div>
         {menu && <button type="button" className={styles.identity} onClick={step === "photo" ? onPhoto : () => open("photo")}
           aria-label={step === "photo" ? "Choose a profile photo" : "Zoom in on profile"} disabled={disabled}>
           <AccountAvatar account={account} size={45} status preview={photo} />
-          <span><strong>{account.profile?.username ? "@" + account.profile.username : account.profile?.nickname || "Your profile"}</strong>
+          <span><strong>{profile}</strong>
             <small>{presenceLabels[account.profile?.presence ?? "online"]}</small></span><ChevronRight size={17} />
         </button>}
         <div className={styles.center} key={pane}>
@@ -255,8 +260,22 @@ export function SetupWorkspacePreview({ step, account, photo, authority, product
                 {connected ? "Connect another" : "Get connection prompt"}<ArrowRight size={15} />
               </button>}
             </div>
-            : pane === "pricing" ? <PricingPreview example={example} />
-            : <span className="wordmark">canter</span>}
+            : pane === "products" ? <div className={styles.productList}>
+              <strong>Studio</strong>
+              {nav.filter(item => item.preview === "product" && !item.wren).map(item =>
+                <div key={item.href} data-enabled={item.enabled}>
+                  <WorkspaceIcon name={item.icon!} width={19} height={19} />{item.label}
+                  {item.enabled && <Check size={16} />}
+                </div>)}
+            </div>
+            : pane === "pricing" ? <PricingPreview example={example} compact={compactChart} />
+            : pane === "home" || pane === "profile" || pane === "ready" ? <div className={styles.shortcuts}>
+              <strong>What are we working on?</strong>
+              {suggestions.map(item => <button key={item.name} type="button" aria-pressed={examplePrompt === item.text}
+                onClick={() => setExamplePrompt(current => current === item.text ? "" : item.text)}>
+                <WorkspaceIcon name={item.icon} width={17} height={17} />{item.name}<ArrowRight size={15} />
+              </button>)}
+            </div> : null}
         </div>
         {pane === "search" && <div className={styles.search}>
           <input placeholder="Search workspace" aria-label="Search preview" value={filter} onChange={event => setFilter(event.target.value)} />
@@ -264,8 +283,10 @@ export function SetupWorkspacePreview({ step, account, photo, authority, product
             <button type="button" key={label} onClick={() => open(searchPages[label])}>{label}</button>)}
         </div>}
         {pane === "inbox" && <button type="button" className={styles.inbox} onClick={reset}><Check size={17} />You’re all caught up.</button>}
-        <button type="button" className={styles.composer} inert={pane === "photo" && !wide} aria-label="Preview agent conversation" onClick={() => open(pane === "agents" ? "home" : "agents")}>
-          <WorkspaceIcon name="plus" width={18} height={18} />Ask Canter anything…<Mic size={16} /><WorkspaceIcon name="arrow" width={18} height={18} />
+        <button type="button" className={styles.composer} inert={!["home","profile","ready"].includes(pane)} aria-label="Preview agent conversation" onClick={() => open(pane === "agents" ? "home" : "agents")}>
+          <WorkspaceIcon name="plus" width={18} height={18} />
+          <span>{["home", "profile", "ready"].includes(pane) && examplePrompt || "Ask Canter anything…"}</span>
+          <Mic size={16} /><WorkspaceIcon name="arrow" width={18} height={18} />
         </button>
       </div>
       <button type="button" className={styles.fit} aria-label={full ? "Zoom in" : "Show full workspace"} onClick={() => {

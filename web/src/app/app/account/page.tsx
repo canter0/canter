@@ -5,7 +5,6 @@ import { useState } from "react";
 import { SettingsShell, SettingRow } from "@/components/settings-shell";
 import { CopyValue } from "@/components/copy-value";
 import { AccountDeletion } from "@/components/account-deletion";
-import { WorkspaceGlass } from "@/components/workspace-glass";
 import { WorkspaceIcon } from "@/components/workspace-icon";
 import { AccountAvatar } from "@/components/account-avatar";
 import { pullControl } from "@/components/control-pull";
@@ -20,7 +19,7 @@ export default function AccountPage() {
   const { data, error: loadError } = useWorkspace();
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [editing, setEditing] = useState<"photo" | "details" | null>(null);
   async function signOut() {
     if (busy) return;
     setBusy(true);
@@ -37,15 +36,15 @@ export default function AccountPage() {
   return <SettingsShell active="Profile" title="Profile">
     {error || loadError ? <p className={`${styles.notice} ${styles.error}`} role="alert">{error || String(loadError)}</p> : null}
     {account && <section className={profileStyles.identity} aria-label="Your profile" onPointerDownCapture={pullControl}>
-      <button type="button" className={profileStyles.photoButton} aria-label="Edit profile photo" aria-haspopup="dialog" onClick={() => setEditing(true)}>
+      <button type="button" className={profileStyles.photoButton} aria-label="Edit profile photo" aria-haspopup="dialog" onClick={() => setEditing("photo")}>
         <AccountAvatar account={account} size={68} status />
       </button>
       <div className={profileStyles.identityText}>
         <h2>{profileName(account)}</h2>
         <p>{profile?.username && <span>@{profile.username}</span>}{presenceLabels[profile?.presence ?? "online"]}</p>
       </div>
-      <button type="button" className={profileStyles.editButton} aria-haspopup="dialog" data-glass-host onClick={() => setEditing(true)}>
-        <WorkspaceGlass /><WorkspaceIcon name="edit" width="16" height="16" />Edit profile
+      <button type="button" className={profileStyles.editButton} aria-haspopup="dialog" onClick={() => setEditing("details")}>
+        <WorkspaceIcon name="edit" width="16" height="16" />Edit profile
       </button>
       {(profile?.status || profile?.bio) && <div className={profileStyles.details}>
         {profile.status && <p><WorkspaceIcon name="message" width="16" height="16" /><span>{profile.status}</span></p>}
@@ -70,6 +69,6 @@ export default function AccountPage() {
         <SettingRow title="Delete account" description="Permanently remove your account and private data."><AccountDeletion disabled={busy || !account?.id} /></SettingRow>
       </div>
     </section>
-    {editing && account && <ProfileEditDialog account={account} onClose={() => setEditing(false)} />}
+    {editing && account && <ProfileEditDialog account={account} focusPhoto={editing === "photo"} onClose={() => setEditing(null)} />}
   </SettingsShell>;
 }

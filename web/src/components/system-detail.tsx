@@ -1,4 +1,5 @@
 "use client";
+import { UnavailableResource } from "@/components/unavailable-resource";
 import {getSelectedWorkspace} from "@/lib/workspace-selection";
 
 import { useEffect, useState } from "react";
@@ -8,10 +9,15 @@ import { AppShell } from "@/components/app-shell";
 import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./detail-page.module.css";
 import { phaseTone } from "@/lib/workspace-overview";
-import { canterFetch, type SystemView } from "@/lib/canter-api";
+import { CanterAPIError, canterFetch, type SystemView } from "@/lib/canter-api";
 
 export function SystemDetail({ name }: { name: string }) {
   const scopedWorkspace = useSurfaceWorkspace();
+  return <SystemViewPage key={JSON.stringify([scopedWorkspace, name])} name={name} scopedWorkspace={scopedWorkspace} />;
+}
+
+function SystemViewPage({ name, scopedWorkspace }: { name: string; scopedWorkspace: ReturnType<typeof useSurfaceWorkspace> }) {
+  const [missing, setMissing] = useState(false);
   const [view, setView] = useState<SystemView | null>(null);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
@@ -25,11 +31,15 @@ export function SystemDetail({ name }: { name: string }) {
         const result = await canterFetch<SystemView>(`/workspaces/${workspace.id}/systems/${encodeURIComponent(name)}`);
         if (!cancelled) { setView(result); setError(""); }
       } catch (cause) {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : "Canter could not inspect this System.");
+        if (cancelled) return;
+        if (cause instanceof CanterAPIError && cause.status === 404) setMissing(true);
+        else setError(cause instanceof Error ? cause.message : "Couldn’t load this app.");
       }
     })();
     return () => { cancelled = true; };
   }, [name, scopedWorkspace, attempt]);
+
+  if (missing) return <AppShell active="System" pageTitle="App unavailable"><UnavailableResource kind="App" /></AppShell>;
 
   const contract = view?.contract;
   const host = contract?.spec.constraints?.host;
@@ -37,7 +47,7 @@ export function SystemDetail({ name }: { name: string }) {
   const phase = view?.host?.phase ?? (view ? "declared" : "loading");
 	const capacity = view?.applicationCapacity;
 
-  const tone = error ? "bad" : phaseTone(phase === "running" ? "ready" : phase);
+  const tone = phaseTone(phase === "running" ? "ready" : phase);
   const contractRows: Array<[string, string]> = [["Intent", contract?.spec.intent ?? "—"], ["Host class", host?.class ?? "—"], ["Host count", String(host?.count ?? "—")], ["Host memory", host?.memoryMiB ? `${host.memoryMiB} MiB` : "—"], ["M1 prefix", contract?.spec.m1?.prefix ?? "—"]];
 
   return (
@@ -45,9 +55,9 @@ export function SystemDetail({ name }: { name: string }) {
       <section className={styles.page}><div className={styles.inner}>
         <header className={styles.header}>
           <div><div className={styles.eyebrow}>App</div><h1>{name}</h1></div>
-          <span className={styles.status} data-tone={tone}><span />{phase.charAt(0).toUpperCase() + phase.slice(1)}</span>
+          {!error && <span className={styles.status} data-tone={tone}><span />{phase.charAt(0).toUpperCase() + phase.slice(1)}</span>}
         </header>
-        {error ? <div role="alert" className={styles.error}>{error} <button onClick={() => setAttempt(value => value + 1)}>Try again</button></div> : null}
+        {error ? <div role="alert" className={styles.error}>{error} <button onClick={() => { setError(""); setAttempt(value => value + 1); }}>Try again</button></div> : !view ? null : <>
         <div className={styles.metrics}>
           <div><span>Ready replicas</span><strong>{capacity?.readyReplicas ?? "—"}</strong></div>
           <div><span>Maximum</span><strong>{capacity?.maximumReplicas ?? "—"}</strong></div>
@@ -71,6 +81,7 @@ export function SystemDetail({ name }: { name: string }) {
           {view?.issues?.length ? <section className={styles.section}><h2>Issues<small>{view.issues.length}</small></h2><ul className={styles.list}>{view.issues.map((issue) => <li key={issue}>{issue}</li>)}</ul></section> : null}
         </div>
         <div className={styles.actions}><Link href={`/app/system/${encodeURIComponent(name)}/policies`} className={styles.link}>Standing policies<WorkspaceIcon name="right" width="14" height="14" /></Link></div>
+        </>}
       </div></section>
     </AppShell>
   );

@@ -1,5 +1,6 @@
 "use client";
 
+import { Download } from "./ui-icons";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { SettingsShell, SettingRow } from "./settings-shell";
@@ -360,7 +361,7 @@ export function AccountSecurity() {
           {dialog.kind === "codes" ? <>
             <p className={security.description}>Each code can replace an authenticator code once. Save them somewhere private. Canter cannot show these codes again.</p>
             <ul className={security.codes} aria-label="Single-use recovery codes">{dialog.codes.map(code => <li key={code}>{code}</li>)}</ul>
-            <div className={security.recoveryActions}><button className={styles.primary} onClick={() => downloadRecoveryCodes(dialog.codes)}><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5" /></svg>Download codes</button><button className={styles.button} disabled={busy} onClick={closeDialog}>I saved these codes</button></div>
+            <div className={security.recoveryActions}><button className={styles.primary} onClick={() => downloadRecoveryCodes(dialog.codes)}><Download size={16} />Download codes</button><button className={styles.button} disabled={busy} onClick={closeDialog}>I saved these codes</button></div>
           </> : null}
         </div>
         {error ? <p role="alert" className={`${styles.notice} ${styles.error} ${security.dialogError}`}>{error}</p> : null}

@@ -1,6 +1,7 @@
-import { useState, type FormEvent, type ReactNode } from "react";
-import { Check, Copy, ExternalLink, Server, TriangleAlert } from "lucide-react";
+import { useState, useRef, useEffect, type FormEvent, type ReactNode } from "react";
+import { Check, Copy, Server, TriangleAlert } from "@/components/ui-icons";
 import { CanterSelect } from "@/components/canter-select";
+import { MachineArt } from "@/components/machine-art";
 import { ProviderIcon } from "@/components/provider-icon";
 import { SettingRow } from "@/components/settings-shell";
 import { useRequestScope } from "@/components/use-request-scope";
@@ -19,6 +20,7 @@ export function CiRunners({ overview, loadError = "" }: { overview: CIOverview; 
   const { pool, pricing, features } = overview;
   const stale = Boolean(loadError);
   const overrunAvailable = features.some(feature => feature.id === "paid-overrun" && feature.status === "available");
+  const [copied, setCopied] = useState("");
   return <div className={ci.narrow}>
     <header className={ci.jobsHeader}><h1>Runners</h1>
       <span className={ci.pool} data-ready={!stale && pool.ready}>{stale ? "Status unavailable" : poolStateText(pool)}</span>
@@ -36,7 +38,7 @@ export function CiRunners({ overview, loadError = "" }: { overview: CIOverview; 
           <Server size={18} />
           <div><code>{runsOnLabel(size)}</code><p>{sizeSummary(size)}{inPool ? "" : " · Not in the active pool"}</p></div>
           {overrunAvailable && <span>{formatRatePerMinute(size.microsPerMinute, pricing.currency)} overrun</span>}
-          <CopyLabel label={runsOnLabel(size)} disabled={!pool.ready || stale || !inPool} />
+          <CopyValue value={runsOnLabel(size)} label={`Copy runs-on label for ${runsOnLabel(size)}`} action="Copy" selected={copied} onSelect={setCopied} disabled={!pool.ready || stale || !inPool} />
         </div>;
       })}
     </section>
@@ -45,8 +47,6 @@ export function CiRunners({ overview, loadError = "" }: { overview: CIOverview; 
       <p>Each job includes {freePeriodText(pricing.freeSecondsPerRun)} free. {monthlyQuotaText(pricing.monthlyMinuteLimit)}</p>
       {overrunAvailable ? <>
         <p>After that, usage is billed by the second if an owner enables paid overrun with pay-as-you-go billing and a monthly cap.</p>
-        {pricing.sizes.map(size => <p key={size.id}>{sizeSummary(size)} · Canter {formatRatePerMinute(size.microsPerMinute, pricing.currency)} · Blacksmith {formatRatePerMinute(size.blacksmithMicrosPerMinute, pricing.currency)}</p>)}
-        {pricing.referenceUrl?.startsWith("https://") && <a className={ci.back} href={pricing.referenceUrl} target="_blank" rel="noreferrer">Blacksmith pricing <ExternalLink size={13} /></a>}
       </> : <p>Jobs stop at the free limit. Queue time does not count.</p>}
     </details>
     {features.length > 0 && <details className={ci.disclosure}><summary>Feature availability</summary>
@@ -68,23 +68,26 @@ export function CIStarter({ overview }: { overview: CIOverview }) {
   </div>;
 }
 
-function CopyValue({ value, label, disabled, action }: { value: string; label: string; disabled: boolean; action: string }) {
+function CopyValue({ value, label, disabled, action, selected, onSelect }: {
+  value: string; label: string; disabled: boolean; action: string; selected?: string; onSelect?: (label: string) => void;
+}) {
   const [result, setResult] = useState("");
+  const timer = useRef<number>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const visible = selected == null || selected === label ? result : "";
   async function copy() {
+    window.clearTimeout(timer.current);
+    onSelect?.(label);
     try {
       await navigator.clipboard.writeText(value);
       setResult("Copied");
     } catch { setResult("Copy failed"); }
-    window.setTimeout(() => setResult(""), 1800);
+    timer.current = window.setTimeout(() => setResult(""), 1800);
   }
   return <button type="button" className={ci.copyButton} aria-label={label} disabled={disabled}
     title={disabled ? "Available when the runner pool is ready" : undefined} onClick={copy}>
-    {result === "Copied" ? <Check size={14} /> : <Copy size={14} />}<span aria-live="polite">{result || action}</span>
+    {visible === "Copied" ? <Check size={14} /> : <Copy size={14} />}<span aria-live="polite">{visible || action}</span>
   </button>;
-}
-
-function CopyLabel({ label, disabled }: { label: string; disabled: boolean }) {
-  return <CopyValue value={label} label={`Copy runs-on label for ${label}`} disabled={disabled} action="Copy" />;
 }
 
 type SettingsProps = {
@@ -100,14 +103,18 @@ export function CiSettings({ overview, owner, connection, ...props }: SettingsPr
   const { settings, pricing, installations } = overview;
   return <div className={ci.narrow}>
     <h1>CI settings</h1>
-    <section className={ci.section}>
-      <h2>GitHub</h2>
-      {installations.map(install => <div className={ci.installRow} key={install.id}>
-        <ProviderIcon provider="github" /><strong>{install.owner}</strong>
-        <span>{install.repositoryCount} {install.repositoryCount === 1 ? "repository" : "repositories"}</span>
-        <span>{ciStateText(install.status)}</span>
-      </div>)}
-      {connection}
+    <section className={ci.integration}>
+      <div className={ci.badge}><MachineArt kind="ci" active={!!installations.length} /></div>
+      <div>
+        <h2>GitHub Actions</h2>
+        {!installations.length && <p>Connect GitHub to choose which repositories can use Canter runners.</p>}
+        {installations.map(install => <div className={ci.installRow} key={install.id}>
+          <ProviderIcon provider="github" /><strong>{install.owner}</strong>
+          <span>{install.repositoryCount} {install.repositoryCount === 1 ? "repository" : "repositories"}</span>
+          <span>{ciStateText(install.status)}</span>
+        </div>)}
+        {connection}
+      </div>
     </section>
     {owner && (settings.paidOverrunEnabled || (overview.enabled && installations.length > 0)) && <SettingsForm {...props} overview={overview} settings={settings} pricing={pricing} />}
     {!owner && <section className={ci.section}>
@@ -139,6 +146,7 @@ function SettingsForm({ base, overview, settings, pricing, overrunReady, cacheRe
   const paidOverrunEnabled = draft.paidOverrunEnabled ?? settings.paidOverrunEnabled;
   const paidUnavailable = paidOverrunEnabled && (!overrunReady || paused);
   const spendCap = draft.spendCap ?? spendCapText(settings.monthlySpendLimitCents);
+  const capInvalid = parseSpendCapCents(spendCap) == null;
   const cacheEnabled = draft.cacheEnabled ?? settings.cacheEnabled;
   const retainFailedMinutes = String(settings.retainFailedMinutes);
   const defaultSize = draft.defaultSize ?? settings.defaultSize;
@@ -152,7 +160,7 @@ function SettingsForm({ base, overview, settings, pricing, overrunReady, cacheRe
       return;
     }
     const capCents = parseSpendCapCents(spendCap);
-    if (capCents == null) { setError("Spend cap must be a dollar amount from $0.01 to $1000.00."); return; }
+    if (capCents == null) return;
     const retain = parseCount(retainFailedMinutes);
     if (retain == null) { setError("Retain failed minutes must be a whole number of minutes."); return; }
     setPending(true);
@@ -203,13 +211,14 @@ function SettingsForm({ base, overview, settings, pricing, overrunReady, cacheRe
             onChange={() => { setDraft(current => ({ ...current, paidOverrunEnabled: !paidOverrunEnabled })); setSaved(false); }} />
         </SettingRow>
         <SettingRow title="Monthly spend cap (USD)" description={!overrunReady ? "This cap does not enable charges." : undefined}>
-          <input className={ci.cap} aria-label="Monthly spend cap (USD)" inputMode="decimal" value={spendCap} disabled={pending}
-            onChange={event => { const spendCap = event.target.value; setDraft(current => ({ ...current, spendCap })); setSaved(false); }} />
+          <input aria-invalid={capInvalid} aria-describedby={capInvalid ? "cap-error" : undefined} className={ci.cap} aria-label="Monthly spend cap (USD)" inputMode="decimal" value={spendCap} disabled={pending}
+            onChange={event => { const spendCap = event.target.value; setDraft(current => ({ ...current, spendCap })); setError(""); setSaved(false); }} />
         </SettingRow>
+        {capInvalid && <p role="alert" id="cap-error" className={ci.capError}>Enter a monthly cap between $0.01 and $1,000.00.</p>}
       </div>
     </section>
     <div className={ci.detailActions}>
-      <button type="submit" className={styles.primaryButton} disabled={pending || !Object.keys(draft).length || paidUnavailable}>{pending ? "Saving…" : "Save settings"}</button>
+      <button type="submit" className={styles.primaryButton} disabled={pending || capInvalid || !Object.keys(draft).length || paidUnavailable}>{pending ? "Saving…" : "Save settings"}</button>
       {saved && <span role="status">Saved</span>}
       {error && <p role="alert" className={styles.error}>{error}</p>}
     </div>

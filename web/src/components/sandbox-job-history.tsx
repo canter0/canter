@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { CanterAPIError, canterFetch } from "@/lib/canter-api";
 import { formatBytes } from "@/lib/sandboxes";
 import { sandboxLogBytes } from "@/lib/sandbox-client";
@@ -39,6 +39,15 @@ export function SandboxJobHistory({ base, workspaceId, sandboxId, owner, selecte
   const [refresh, setRefresh] = useState(0);
   const [saving, setSaving] = useState(false);
   const [copyStatus, setCopyStatus] = useState("");
+  const output = useRef<HTMLElement>(null);
+  const requestedJob = useRef("");
+  useEffect(() => {
+    if (requestedJob.current !== selected || !selected || !output.current) return;
+    requestedJob.current = "";
+    output.current.focus({ preventScroll: true });
+    output.current.scrollIntoView({ block: "start" });
+  }, [selected]);
+
   const job = loaded?.job.jobId === selected ? loaded.job : null;
 
   const loadList = useCallback(async (signal: AbortSignal) => {
@@ -159,14 +168,22 @@ export function SandboxJobHistory({ base, workspaceId, sandboxId, owner, selecte
     </p> : null}
     {listError ? <p role="alert" className={styles.error}>{history ? "Showing the last loaded list. " : ""}{listError} <button onClick={() => setRefresh(value => value + 1)}>Retry</button></p> : null}
     {history?.jobs.length ? <ul className={consoleStyles.historyList}>{history.jobs.map(item => <li key={item.jobId}>
-      <button type="button" className={consoleStyles.historyRow} aria-pressed={selected === item.jobId} onClick={() => { setCopyStatus(""); setOutputError(""); onSelect(item.jobId); }}>
-        <span>{item.kind === "setup" ? "Initial setup" : "Command job"}<small>{item.jobId}</small></span>
+      <button type="button" className={consoleStyles.historyRow} aria-pressed={selected === item.jobId} onClick={() => { setCopyStatus(""); setOutputError(""); if (selected === item.jobId) {
+          output.current?.focus({ preventScroll: true });
+          output.current?.scrollIntoView({ block: "start" });
+        } else {
+          requestedJob.current = item.jobId;
+          onSelect(item.jobId);
+        } }}>
+        <span>{item.kind === "setup" ? "Initial setup" : "Command job"}<small>{item.jobId}</small>
+          <time dateTime={item.startedAt}>{new Date(item.startedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time></span>
         <span>{result(item)}</span>
         <span>{outputLabels[item.outputState] ?? item.outputState}</span>
       </button>
     </li>)}</ul> : <p className={styles.status}>{history ? "No recorded jobs." : listError ? "" : "Loading job history…"}</p>}
     {history?.more ? <p className={consoleStyles.historyNotice}>Showing the 100 most recent jobs. Older jobs can still be opened by link.</p> : null}
-    {selected ? <section className={consoleStyles.historyDetail} aria-label="Selected job">
+    {selected ? <section ref={output} tabIndex={-1} className={consoleStyles.historyDetail} aria-label="Selected job">
+      <button className={styles.secondaryButton} onClick={() => output.current?.parentElement?.querySelector<HTMLElement>('button[aria-pressed="true"]')?.focus()}>↑ Back to jobs</button>
       {outputError ? <p role="alert" className={styles.error}>{job ? "Showing the last loaded output. " : ""}{outputError} <button onClick={() => setRefresh(value => value + 1)}>Retry</button></p> : null}
       {job ? <>
         <h3>{job.kind === "setup" ? "Initial setup" : "Command job"}</h3>

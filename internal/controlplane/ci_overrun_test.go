@@ -72,11 +72,11 @@ func TestCIOverrunSettings(t *testing.T) {
 	if st, err := s.CISettings(ctx, c.WorkspaceID); err != nil || st.PaidOverrunEnabled || s.ciPaidAvailable("") {
 		t.Fatalf("rollout granted consent or accepted an empty workspace: %+v %v", st, err)
 	}
-	s.SetCIRateV2Enabled(false)
+	s.SetCIRateV3Enabled(false)
 	if code, body := ciPatchSettings(t, h, c.WorkspaceID, token, enabledBody); code != http.StatusConflict {
 		t.Fatalf("legacy contract allowed paid CI: %d %s", code, body)
 	}
-	s.SetCIRateV2Enabled(true)
+	s.SetCIRateV3Enabled(true)
 	for _, test := range []struct {
 		name   string
 		mutate func(*Principal)

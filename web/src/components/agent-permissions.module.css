@@ -50,3 +50,16 @@
 }
 @media (prefers-reduced-motion: reduce) { .check { animation: none; } .choice { transition: none; } }
 @media (forced-colors: active) { .choice[data-selected] { outline: 1px solid Highlight; } }
+
+@media (max-height: 530px), (max-width: 760px) and (max-height: 660px) {
+  :global([data-setup-thread]) .choice { min-height: 44px; padding: 5px 8px; gap: 7px; }
+  :global([data-setup-thread]) .choice strong { line-height: 17px; }
+  :global([data-setup-thread]) .choice small { margin-top: 1px; font-size: 12px; line-height: 16px; }
+}
+
+:global([data-desk=day]) .fieldset { color: var(--ink); font-family: inherit; }
+:global([data-desk=day]) .choice > svg,
+:global([data-desk=day]) .choice small { color: var(--text-secondary); }
+:global([data-desk=day]) .choice:hover { background: var(--surface); }
+:global([data-desk=day]) .choice[data-selected] { background: var(--surface-hover); box-shadow: var(--glass-edge); }
+:global([data-desk=day]) .choice[data-selected] > svg { color: var(--ink); }

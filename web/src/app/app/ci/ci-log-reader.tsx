@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronUp, Link2, Search } from "lucide-react";
+import { Check, ChevronDown, ChevronUp, Link2, Search } from "@/components/ui-icons";
 import { CanterAPIError, canterFetch } from "@/lib/canter-api";
 import { ciLogCollectionNotice, type CILogCollection } from "@/lib/ci";
 import ci from "./ci.module.css";
@@ -28,13 +28,21 @@ export function CiLogReader({ workspaceId, endpoint, anchor, active, collection,
   const [page, setPage] = useState<LogPage | null>(null);
   const [query, setQuery] = useState("");
   const [match, setMatch] = useState(0);
-  const [error, setError] = useState("");
-  const [copied, setCopied] = useState(false);
+  const [resolved, setResolved] = useState("");
+  const [failure, setFailure] = useState({ key: "", message: "" });
+  const [copied, setCopied] = useState("");
   const [retry, setRetry] = useState(0);
   const scrollBox = useRef<HTMLDivElement>(null);
   const queryTooLong = new TextEncoder().encode(query).length > 256;
   const collectionState = collection?.state;
   const collectionTruncated = collection?.truncated === true;
+
+  const key = JSON.stringify([endpoint, anchor, query, match, retry, collectionState, collectionTruncated]);
+  const error = failure.key === key ? failure.message : "";
+  const pending = resolved !== key && !error && !queryTooLong;
+  const ready = resolved === key && !queryTooLong;
+  const hasMatch = ready && page?.match != null;
+  const canCopy = ready && Boolean(page?.lines.length) && (!query || hasMatch);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -48,80 +56,97 @@ export function CiLogReader({ workspaceId, endpoint, anchor, active, collection,
       void canterFetch<LogPage>(`${endpoint}?${params}`, { signal: controller.signal }).then(result => {
         if (controller.signal.aborted) return;
         setPage(result);
-        setError("");
+        setResolved(key);
+        setFailure({ key: "", message: "" });
       }).catch(cause => {
         if (controller.signal.aborted) return;
         if (cause instanceof CanterAPIError && [401, 403, 404].includes(cause.status)) {
           setPage(null);
         }
-        setError(cause instanceof Error ? cause.message : "Couldn’t load retained output.");
+        setFailure({ key, message: cause instanceof Error ? cause.message : "Couldn’t load retained output." });
       });
     }, query ? 180 : 0);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [endpoint, anchor, query, match, queryTooLong, retry, collectionState, collectionTruncated]);
+  }, [endpoint, anchor, query, match, queryTooLong, retry, collectionState, collectionTruncated, key]);
 
-  const highlighted = page?.matchOffset ?? anchor;
+  const highlighted = ready ? (query ? page?.matchOffset : anchor) : undefined;
   useEffect(() => {
     const box = scrollBox.current;
+    if (!ready) return;
     const row = box?.querySelector<HTMLElement>(`[data-offset="${highlighted}"]`);
     if (box && row && (row.offsetTop < box.scrollTop || row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight)) {
       box.scrollTop = row.offsetTop;
     }
-  }, [highlighted]);
+  }, [highlighted, ready]);
 
   function movePage(target: number) {
+    scrollBox.current?.focus({ preventScroll: true });
     setQuery("");
     setMatch(0);
-    setCopied(false);
+    setCopied("");
     onAnchor(target);
     if (scrollBox.current) scrollBox.current.scrollTop = 0;
   }
 
-  function copyLink() {
+  async function copyLink() {
+    if (!canCopy) return;
     const url = new URL(window.location.href);
     url.searchParams.set("workspace", workspaceId);
     const line = highlighted ?? page?.lines[0]?.offset;
     if (line != null) url.searchParams.set("line", String(line));
-    void navigator.clipboard.writeText(url.href).then(() => setCopied(true)).catch(() => {
-      setError("Couldn’t copy the link.");
-    });
+    try {
+      await navigator.clipboard.writeText(url.href);
+      setCopied(key);
+      setFailure({ key: "", message: "" });
+    } catch {
+      setFailure({ key, message: "Couldn’t copy the link." });
+    }
   }
 
   const notice = ciLogCollectionNotice(collection);
   return <section className={ci.detailSection} aria-label="CI logs">
-    <div className={ci.logToolbar}>
+    <div className={ci.searchBar}>
       <h2>Logs</h2>
       <label className={ci.search}>
         <Search size={14} aria-hidden="true" />
         <input type="search" aria-label="Search retained output" placeholder="Search logs…" value={query} maxLength={256} onChange={event => {
           setQuery(event.target.value);
           setMatch(0);
-          setCopied(false);
+          setCopied("");
         }} />
       </label>
-      {query && !queryTooLong && <>
-        <span className={ci.logCount} role="status">{page?.match == null ? "No matches" : `${page.match + 1} of ${page.matches}`}</span>
-        <button type="button" className={ci.copyButton} aria-label="Previous match" disabled={!page?.match} onClick={() => { setMatch(match - 1); setCopied(false); }}><ChevronUp size={15} /></button>
-        <button type="button" className={ci.copyButton} aria-label="Next match" disabled={page?.match == null || page.match + 1 >= page.matches} onClick={() => { setMatch(match + 1); setCopied(false); }}><ChevronDown size={15} /></button>
-      </>}
-      <button type="button" className={ci.copyButton} onClick={copyLink}>{copied ? <Check size={14} /> : <Link2 size={14} />}{copied ? "Copied" : "Copy link"}</button>
+      <div className={ci.results}>
+        <span className={ci.logCount} role="status">{query && !queryTooLong
+          ? pending ? "Searching…" : !ready ? "" : page?.match == null ? "No matches" : `${page.match + 1} of ${page.matches}`
+          : page?.lines.length ? `${page.lines.length} lines` : ""}</span>
+        <button type="button" className={ci.copyButton} aria-label="Previous match" disabled={!hasMatch || !page?.match} onClick={() => { setMatch(match - 1); setCopied(""); }}><ChevronUp size={15} /></button>
+        <button type="button" className={ci.copyButton} aria-label="Next match" disabled={!hasMatch || page?.match == null || page.match + 1 >= page.matches} onClick={() => { setMatch(match + 1); setCopied(""); }}><ChevronDown size={15} /></button>
+      </div>
+      <button type="button" className={ci.copyButton} disabled={!canCopy} onClick={copyLink}>{copied === key ? <Check size={14} /> : <Link2 size={14} />}{copied === key ? "Copied" : "Copy link"}</button>
     </div>
     {queryTooLong && <p role="status" className={ci.logNotice}>Use a search of at most 256 bytes.</p>}
-    {error && <p role="alert" className={ci.logNotice}>{page ? "Showing previously loaded output. " : ""}{error} <button type="button" className={ci.copyButton} onClick={() => setRetry(retry + 1)}>Retry</button></p>}
+    {error && <p role="alert" className={ci.logNotice}>{page && !ready ? "Showing previously loaded output. " : ""}{error} <button type="button" className={ci.copyButton} onClick={() => setRetry(retry + 1)}>Retry</button></p>}
     {page?.lines.length ? <>
-      <div ref={scrollBox} className={`${ci.log} ${ci.logViewport}`} tabIndex={0} aria-label="Recorded log text">
+      <div ref={scrollBox} className={`${ci.log} ${ci.logViewport}`} data-offsets={page.lines[0].offset !== 0} tabIndex={0} role="region" aria-busy={pending} aria-label="Recorded log text. Use arrow keys to select a line." onKeyDown={event => {
+        if (!ready || !["ArrowDown", "ArrowUp"].includes(event.key) || event.altKey || event.ctrlKey || event.metaKey) return;
+        const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
+        const current = buttons.findIndex(row => row === event.target);
+        const next = current < 0 ? (event.key === "ArrowDown" ? 0 : buttons.length - 1) : current + (event.key === "ArrowDown" ? 1 : -1);
+        event.preventDefault();
+        buttons[next]?.focus();
+      }}>
         {page.lines.map((line, index) => <div key={line.offset} className={ci.logLine} data-offset={line.offset} data-current={highlighted === line.offset} data-stream={line.stream}>
-          <button type="button" className={ci.lineAnchor} aria-label={`Select ${line.stream} line at byte ${line.offset}`} title={`${line.stream} · byte ${line.offset}`} onClick={() => movePage(line.offset)}>
-            {page.lines[0].offset === 0 ? index + 1 : <Link2 size={12} aria-hidden="true" />}
+          <button type="button" className={ci.lineAnchor} tabIndex={-1} disabled={!ready} aria-label={`Select ${line.stream} line at byte ${line.offset}`} title={`${line.stream} · byte ${line.offset}`} onClick={() => movePage(line.offset)}>
+            {page.lines[0].offset === 0 ? index + 1 : `+${line.offset}`}
           </button><span>{line.text.replace(/\n$/, "") || " "}</span>
         </div>)}
       </div>
       {(page.previous != null || page.next != null) && <div className={ci.logToolbar}>
-        <button type="button" className={ci.copyButton} disabled={page.previous == null} onClick={() => movePage(page.previous!)}>Earlier output</button>
-        <button type="button" className={ci.copyButton} disabled={page.next == null} onClick={() => movePage(page.next!)}>Later output</button>
+        <button type="button" className={ci.copyButton} disabled={!ready || page.previous == null} onClick={() => movePage(page.previous!)}>Earlier output</button>
+        <button type="button" className={ci.copyButton} disabled={!ready || page.next == null} onClick={() => movePage(page.next!)}>Later output</button>
       </div>}
     </> : null}
     {collectionTruncated || page?.truncated ? <p role="status" className={ci.logNotice}>Canter retains up to 1 MiB of job output. {githubURL ? <a href={githubURL} target="_blank" rel="noreferrer">Open the job on GitHub</a> : null}</p> :

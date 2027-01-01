@@ -1,6 +1,5 @@
 "use client";
 
-import { WorkspaceGlass } from "./workspace-glass";
 import Link from "next/link";
 import {useRef,useState,type KeyboardEvent} from "react";
 import type {GitHubConnection} from "@/lib/github-connection";
@@ -14,7 +13,6 @@ import type {Wren,WrenRoom} from "@/lib/wrens";
 import {useWorkspace} from "./workspace-context";
 import {ProviderIcon} from "./provider-icon";
 import {WorkspaceIcon} from "./workspace-icon";
-import shared from "./workspace.module.css";
 import styles from "./wren-apps-menu.module.css";
 
 export function useChatApps(workspaceId?:string,conversationId?:string){
@@ -46,7 +44,7 @@ export function AppTile({name,origin,tools}:{name:string;origin?:string;tools?:{
  return provider?<ProviderIcon provider={provider}/>:<>{appMonogram(name)}</>;
 }
 
-export function WrenAppsMenu({workspaceId,conversationId,onClose}:{workspaceId:string;conversationId?:string;onClose:()=>void}){
+export function WrenAppsMenu({workspaceId,conversationId,onClose,onBack}:{workspaceId:string;conversationId?:string;onClose:()=>void;onBack:()=>void}){
  const {data}=useWorkspace();
  const base=`${workBase(workspaceId)}/wren-extensions`;
  const {target,installations,error,loading,refresh}=useChatApps(workspaceId,conversationId);
@@ -76,35 +74,37 @@ export function WrenAppsMenu({workspaceId,conversationId,onClose}:{workspaceId:s
    await addCatalogConnector(base,target,entry,attempt.current.id);refresh();notifyWorkUpdate(workspaceId,conversationId);
   }catch(cause){setProblem(cause instanceof Error?cause.message:"Couldn’t add this app.");}finally{setBusy("");}
  }
- return <div data-glass-host className={`${shared.contextMenu} ${styles.menu}`} role="dialog" aria-label={room?"Apps for this room":"Apps for this chat"} onKeyDown={moveFocus}>
-    <WorkspaceGlass surface="frost" />
-  <p className={styles.heading}>{room?"In this room":"In this chat"}</p>
+ return <div className={styles.menu} onKeyDown={moveFocus}>
+  <button type="button" className={styles.back} autoFocus onClick={onBack}>
+    <WorkspaceIcon name="right" width="15" height="15" style={{transform:"rotate(180deg)"}}/>Apps and connections
+  </button>
+  {!!added.length && <p className={styles.heading}>{room?"In this room":"In this chat"}</p>}
   {loading&&!installations?<p className={styles.note} role="status">Loading apps…</p>:null}
   {error?<p className={styles.note} role="alert">{error} <button type="button" onClick={refresh}>Retry</button></p>:null}
-  {installations&&!added.length?<p className={styles.note}>No apps yet.</p>:null}
   {added.map(item=>{
    const signIn=item.extension.manifest.auth==="bearer"&&!item.credentialConfigured;
    return <div className={styles.row} key={item.id}>
     <span className={styles.tile} aria-hidden="true"><AppTile name={item.extension.manifest.name} origin={item.extension.manifest.origin} tools={item.extension.manifest.tools}/></span>
-    <span className={styles.meta}><strong>{item.extension.manifest.name}</strong><small>{extensionInstallationLabel(item)}</small></span>
+    <span className={styles.meta}><strong>{item.extension.manifest.name}</strong>{manage(item)&&!item.extension.disabled&&<small>{extensionInstallationLabel(item)}</small>}</span>
     {manage(item)&&!item.extension.disabled?signIn?<Link className={styles.rowLink} href={appsPageHref(conversationId,{installation:item.id})} onClick={onClose}>Sign in</Link>:<button type="button" role="switch" aria-checked={item.enabled} aria-label={`${item.enabled?"Pause":"Resume"} ${item.extension.manifest.name} in this ${room?"room":"chat"}`} className={styles.switch} disabled={busy===item.id} onClick={()=>void toggle(item)}><span aria-hidden="true"/></button>:<small className={styles.status}>{extensionInstallationLabel(item)}</small>}
    </div>;
   })}
-  {target?<><p className={styles.heading}>Add to this {room?"room":"chat"}</p>
+  {target?<>{writer && available.length > 0 && <p className={styles.heading}>Add to this {room?"room":"chat"}</p>}
   {writer?available.map(entry=><div className={styles.row} key={entry.slug}>
     <span className={styles.tile} aria-hidden="true"><AppTile name={entry.manifest.name} origin={entry.manifest.origin} tools={entry.manifest.tools}/></span>
     <span className={styles.meta}><strong>{entry.manifest.name}</strong><small>{entry.category} · No sign-in</small></span>
-    <button type="button" className={styles.addButton} disabled={busy===entry.slug} onClick={()=>void add(entry)}>{busy===entry.slug?"Adding…":"Add"}</button>
+    <button type="button" className={styles.addButton} aria-label={`Add ${entry.manifest.name}`} disabled={!!busy} onClick={()=>void add(entry)}>{busy===entry.slug?"Adding…":"Add"}</button>
    </div>):null}
+  {(github.data || accounts.data?.enabled || !!accounts.data?.accounts.length) && <p className={styles.heading}>Accounts</p>}
   {github.data?<div className={styles.row}>
    <span className={styles.tile} aria-hidden="true"><ProviderIcon provider="github"/></span>
    <span className={styles.meta}><strong>GitHub</strong><small>{github.data.connected?`Connected as ${github.data.login}`:github.data.reconnect?"Reconnect needed":"Your account"}</small></span>
-   <Link className={styles.rowLink} href={appsPageHref(conversationId,{app:"github"})} onClick={onClose}>{github.data.connected?"Manage":"Connect"}</Link>
+   <Link className={styles.rowLink} aria-label={`${github.data.connected?"Manage":"Connect"} GitHub`} href={appsPageHref(conversationId,{app:"github"})} onClick={onClose}>{github.data.connected?"Manage":"Connect"}</Link>
   </div>:null}
   {accounts.data&&(accounts.data.enabled||accounts.data.accounts.length)?<div className={styles.row}>
    <span className={styles.tile} aria-hidden="true"><ProviderIcon provider="linear"/></span>
    <span className={styles.meta}><strong>Linear</strong><small>{linearAccounts.length?`${linearAccounts.length} saved ${linearAccounts.length===1?"account":"accounts"}`:accounts.data.accounts.length?"Reconnect needed":"Your account"}</small></span>
-   <Link className={styles.rowLink} href={appsPageHref(conversationId,{app:"linear"})} onClick={onClose}>{linearAccounts.length?"Choose tools":"Connect"}</Link>
+   <Link className={styles.rowLink} aria-label={linearAccounts.length?"Choose tools for Linear":"Connect Linear"} href={appsPageHref(conversationId,{app:"linear"})} onClick={onClose}>{linearAccounts.length?"Choose tools":"Connect"}</Link>
   </div>:null}</>:null}
   {problem?<p className={styles.note} role="alert">{problem}</p>:null}
   <Link className={styles.manage} href={appsPageHref(conversationId)} onClick={onClose}><span>Manage apps</span><WorkspaceIcon name="right" width="14" height="14"/></Link>

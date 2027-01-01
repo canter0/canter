@@ -53,13 +53,13 @@ func TestCIEveryRunnerGetsFreeHourWithoutMonthlyQuota(t *testing.T) {
 	}
 }
 
-func TestCIV2RatesAreOneQuarterMatchedBlacksmithRate(t *testing.T) {
+func TestCICurrentRatesAndLabels(t *testing.T) {
 	catalog := CurrentCI()
 	if catalog.Version != CIRateVersion || catalog.Currency != "USD" {
 		t.Fatalf("invalid catalog: %+v", catalog)
 	}
 	for _, size := range catalog.Sizes {
-		if size.MicrosPerMinute*4 != size.BlacksmithMicrosPerMinute || size.VCPUs > catalog.MaxVCPUs {
+		if size.MicrosPerMinute != map[string]int64{"linux-x64-2": 900, "linux-x64-4": 1800}[size.ID] || size.VCPUs > catalog.MaxVCPUs {
 			t.Fatalf("invalid rate: %+v", size)
 		}
 		byLabel, ok := FindCI(size.Label)
@@ -68,14 +68,43 @@ func TestCIV2RatesAreOneQuarterMatchedBlacksmithRate(t *testing.T) {
 		}
 	}
 	catalog.Sizes[0].MicrosPerMinute = 1
-	if CurrentCI().Sizes[0].MicrosPerMinute != 1000 {
+	if CurrentCI().Sizes[0].MicrosPerMinute != 900 {
 		t.Fatal("catalog mutation escaped the caller")
+	}
+}
+
+// Mirror the examples in the public runner guide through the billing path.
+func TestCIRunnerGuideExamples(t *testing.T) {
+	for _, test := range []struct {
+		size         string
+		singleMicros int64
+		monthlyCents int64
+	}{
+		{"linux-x64-2", 13500, 1800},
+		{"linux-x64-4", 27000, 3600},
+	} {
+		t.Run(test.size, func(t *testing.T) {
+			job, err := CalculateCI(test.size, 75*60)
+			if err != nil || job.BillableSeconds != 15*60 || job.CostMicros != test.singleMicros {
+				t.Fatalf("75-minute job: usage=%+v error=%v", job, err)
+			}
+
+			// 200 jobs with 100 paid minutes each, after each job's own free hour.
+			longJob, err := CalculateCI(test.size, 160*60)
+			if err != nil {
+				t.Fatal(err)
+			}
+			cents, remainder, err := CIChargeCents(200 * longJob.ChargeUnits)
+			if err != nil || cents != test.monthlyCents || remainder != 0 {
+				t.Fatalf("20,000 paid minutes: cents=%d remainder=%d error=%v", cents, remainder, err)
+			}
+		})
 	}
 }
 
 func TestCIFractionalChargesSurviveAggregation(t *testing.T) {
 	var total int64
-	for run := 0; run < 600; run++ {
+	for run := 0; run < 2000; run++ {
 		usage, err := CalculateCI("linux-x64-2", 3601)
 		if err != nil {
 			t.Fatal(err)
@@ -83,7 +112,7 @@ func TestCIFractionalChargesSurviveAggregation(t *testing.T) {
 		total += usage.ChargeUnits
 	}
 	cents, remainder, err := CIChargeCents(total)
-	if err != nil || cents != 1 || remainder != 0 {
+	if err != nil || cents != 3 || remainder != 0 {
 		t.Fatalf("lost fractional charges: cents=%d remainder=%d error=%v", cents, remainder, err)
 	}
 	cents, remainder, err = CIChargeCents(599999)
@@ -125,7 +154,7 @@ func TestCICatalogIncludesExplicitUnlimitedMonthlyMinutes(t *testing.T) {
 }
 
 func TestCIVersionsCoexist(t *testing.T) {
-	for version, cost := range map[string]int64{CIRateVersionV1: 120000, CIRateVersion: 60000} {
+	for version, cost := range map[string]int64{CIRateVersionV1: 120000, CIRateVersionV2: 60000, CIRateVersion: 54000} {
 		free, err := CalculateCIForVersion(version, "linux-x64-2", 3600)
 		if err != nil || free.CostMicros != 0 {
 			t.Fatalf("%s free hour: %+v %v", version, free, err)
@@ -138,7 +167,7 @@ func TestCIVersionsCoexist(t *testing.T) {
 }
 
 func TestWebCIRatesMatchCatalog(t *testing.T) {
-	raw, err := os.ReadFile("../web/src/lib/ci-rates.json")
+	raw, err := os.ReadFile("ci-rates.json")
 	if err != nil {
 		t.Fatal(err)
 	}

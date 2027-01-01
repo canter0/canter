@@ -60,6 +60,24 @@ export function createSessionTabs(id: string): SessionTabsState {
   return { active: id, tabs: [createSessionTab(id)] };
 }
 
+// The catalog can change between browser sessions. Omit hidden destinations
+// from both the tab strip and Back/Forward without mutating the saved state.
+export function visibleSessionTabs(state: SessionTabsState | null, wrensEnabled: boolean) {
+  if (!state || wrensEnabled) return state;
+  const hidden = (entry: SessionTabEntry) => /^\/app\/wrens(?:[/?#]|$)/.test(entry.href);
+  if (!state.tabs.some(tab => tab.entries.some(hidden))) return state;
+
+  const tabs: SessionTab[] = [];
+  for (const tab of state.tabs) {
+    const entries = tab.entries.filter(entry => !hidden(entry));
+    if (!entries.length) continue;
+    const before = tab.entries.slice(0, tab.index + 1).filter(entry => !hidden(entry));
+    tabs.push({ ...tab, entries, index: Math.max(0, before.length - 1) });
+  }
+  if (!tabs.length) return createSessionTabs(state.active);
+  return { active: tabs.some(tab => tab.id === state.active) ? state.active : tabs[0].id, tabs };
+}
+
 export function activeSessionTab(state: SessionTabsState): SessionTab | undefined {
   return state.tabs.find(tab => tab.id === state.active);
 }
@@ -67,6 +85,25 @@ export function activeSessionTab(state: SessionTabsState): SessionTab | undefine
 export function currentSessionEntry(state: SessionTabsState): SessionTabEntry | undefined {
   const tab = activeSessionTab(state);
   return tab?.entries[tab.index];
+}
+
+// Keep a draft's number while it moves through history or a neighbour closes.
+// Other tabs (including settings and saved chats) never reserve a number.
+export function draftTitle(state: SessionTabsState, href: string): string {
+  if (!href.startsWith("/app?") || !new URLSearchParams(href.split("?")[1]).get("draftTab")) return "Home";
+  const used = new Set<number>();
+  for (const tab of state.tabs) {
+    for (const entry of tab.entries) {
+      if (!entry.href.startsWith("/app?")) continue;
+      const match = /^Draft (\d+)$/.exec(entry.title);
+      if (!match) continue;
+      if (entry.href === href) return entry.title;
+      used.add(Number(match[1]));
+    }
+  }
+  let number = 1;
+  while (used.has(number)) number++;
+  return `Draft ${number}`;
 }
 
 // The active tab records a route visit: a same-href visit renames the current

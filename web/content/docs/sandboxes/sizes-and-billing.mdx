@@ -1,6 +1,6 @@
 ---
 title: Sizes & billing
-description: Sandbox sizes, unit arithmetic, and awake-time semantics with worked numbers.
+description: Choose a sandbox size and estimate compute charges for time awake.
 ---
 
 ## Sizes
@@ -16,19 +16,17 @@ Units = max(vCPUs, GiB RAM). The rate is **$2.50–$3.00 per unit per 720 awake 
 
 The default is $3.00 per unit per 720 awake hours. The $2.50 rate applies only where the lower sandbox tariff is enabled.
 
-## Worked arithmetic — 2 vCPU / 4 GiB (4 units)
+## Example for 2 vCPUs and 4 GiB of RAM
 
-| Awake hours/month | Canter | Daytona | E2B |
-| --- | --- | --- | --- |
-| 120 | $1.67–$2.00 | $19.87 | $19.87 |
-| 500 | $6.94–$8.33 | $82.80 | $82.80 |
+| Awake hours per month | Estimated compute |
+| --- | --- |
+| [120 hours](/pricing/infra?workload=sandboxes&size=2x4&amount=7200) | $1.67–$2.00 |
+| [500 hours](/pricing/infra?workload=sandboxes&size=2x4&amount=30000) | $6.94–$8.33 |
 
-Competitor figures are their published list rates for the same shape, computed on the [cost page](/sandboxes/cost) from the same tables — including E2B's $150/month Pro tier requirement, which the table excludes from compute but calls out explicitly.
+[Compare provider rates and plan fees](/sandboxes/cost).
 
-## Awake vs asleep
+## Time awake
 
-Only **awake** time bills compute. A sandbox waiting on nothing should sleep — its disk persists (billed separately as storage) and it wakes into the same state. This is the economic core of agent workloads: most wall-clock time is spent waiting on model responses, not executing. Providers that bill wall-clock time charge you for the waiting.
+When a sandbox sleeps, compute charges pause. Its stored files and packages are available when it wakes. Retained storage is billed separately.
 
-<Callout title="Exclusions">
-Tables compare compute only. Storage, transfer, model charges, plan fees, and taxes are separate and differ by provider.
-</Callout>
+For several sandboxes of the same size, add their awake minutes together. Estimate each size separately if you use more than one.

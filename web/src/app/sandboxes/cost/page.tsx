@@ -1,9 +1,11 @@
 import Link from "next/link";
+import { ComparisonSizes } from "@/components/comparison-sizes";
 import {
-  ComparisonFAQ, ComparisonPage, ProviderTable, priceLabel,
+  ComparisonFAQ, ComparisonPage, DualCostTable, compareUsage, priceLabel,
 } from "@/components/comparison-page";
 import { WorkspaceIcon } from "@/components/workspace-icon";
 import { entrySandboxSize, monthHours, sandboxComparison, sandboxHourly, sandboxSizes } from "@/lib/infrastructure-pricing";
+import { infraEstimateHref } from "@/lib/pricing-estimate";
 import { publicPageMetadata, siteOrigin } from "@/lib/seo";
 import styles from "@/components/comparison.module.css";
 
@@ -53,43 +55,27 @@ export default function SandboxCostPage() {
   return (
     <ComparisonPage
       landingPath="/sandboxes/cost"
-      title="What does it cost to run a 2 vCPU sandbox?"
-      description={`At ${size.cpu} vCPUs, ${size.ram} GiB of RAM and 500 awake hours, the Canter estimate is ${priceLabel(hero.total)} in compute usage. The rate depends on the resource class.`}
+      title="Sandbox costs"
+      description={`A ${size.cpu} vCPU sandbox with ${size.ram} GiB of RAM costs ${priceLabel(hero.total)} on Canter for 500 awake hours.`}
       jsonLd={pageJsonLd}
     >
-      <section className={styles.section} aria-labelledby="cost-500">
-        <h2 id="cost-500">500 awake hours per month</h2>
-        <ProviderTable label="Estimated monthly compute for a 2 vCPU, 4 GiB sandbox awake 500 hours" rows={hero.rows} costHeading="Compute for 500 awake hours" />
-        <p className={styles.note}>Canter rate used: {canterRate}. The upper end is the default; the lower rate applies only where the lower sandbox tariff is enabled. Provider names link to their public pricing pages.</p>
-        {hero.planNotes.map(note => <p key={note} className={styles.note}>{note}</p>)}
-        <p className={styles.note}>
-          Rates checked December 6, 2026. Provider plans can add fees, credits, session or concurrency limits. This table compares listed compute usage for these
-          sizes and hours; storage and transfer differ by provider. Throughput, setup time, and sandbox behavior depend on your workload. USD estimates before tax.
-        </p>
-      </section>
-      <section className={styles.section} aria-labelledby="cost-120">
-        <h2 id="cost-120">120 awake hours per month</h2>
-        <p className={styles.copy}>
-          How many hours are you paying for? If a sandbox stays awake while it waits for a model or a test, that time bills too. At ten minutes per hour over
-          30 days, awake time is about 120 hours.
-        </p>
-        <div className={styles.tableGroup}>
-          <ProviderTable label="Estimated monthly compute for a 2 vCPU, 4 GiB sandbox awake 120 hours" rows={light.rows} costHeading="Compute for 120 awake hours" />
-        </div>
-        <p className={styles.note}>Same providers, sizes, and rate date as the 500-hour table. Check stop/wake behavior and retained storage separately.</p>
-      </section>
+      <ComparisonSizes
+        heading="Monthly compute"
+        notes={`USD before tax, checked December 6, 2026. Canter uses ${canterRate}. The lower rate applies where enabled. Storage, transfer and plan fees are separate.`}
+        options={[{
+          name: "2 vCPUs · 4 GiB",
+          table: <DualCostTable label="Monthly compute for a 2 vCPU, 4 GiB sandbox"
+            workload="sandboxes" size={size.id} rows={compareUsage(light.rows, hero.rows)} />,
+        }]}
+      />
+      {hero.planNotes.map(note => <p key={note} className={styles.note}>{note}</p>)}
       <section className={styles.section} aria-labelledby="cost-start">
-        <h2 id="cost-start">Check it on your own workload</h2>
-        <p className={styles.copy}>
-          Run one existing test from a repository you own in a single Canter sandbox. The agent asks for the repo, Git revision, and test command, shows the
-          proposed size and estimated compute cost before you approve, and reports the exit code and elapsed time afterward.
-        </p>
+        <h2 id="cost-start">Try your own test</h2>
+        <p className={styles.copy}>Choose a repository, revision and test command in Chat. Review the sandbox size and estimated cost before you approve the run.</p>
         <div className={styles.ctaRow}>
-          <a href="/sandboxes/cost/start" className={styles.primaryButton}>Run one test job on your repo</a>
-          <Link href="/pricing/infra" className={styles.secondaryButton}>Estimate your workload<WorkspaceIcon name="external" width={16} height={16} /></Link>
-          <Link href="/sandboxes/computers" className={styles.secondaryButton}>Sandbox quickstart<WorkspaceIcon name="external" width={16} height={16} /></Link>
-          <Link href="/compare/e2b" className={styles.secondaryButton}>Compare E2B<WorkspaceIcon name="external" width={16} height={16} /></Link>
-          <Link href="/compare/daytona" className={styles.secondaryButton}>Compare Daytona<WorkspaceIcon name="external" width={16} height={16} /></Link>
+          <a href="/sandboxes/cost/start" className={styles.primaryButton}>Try a test run</a>
+          <Link href={infraEstimateHref("sandboxes", size.id, hero.hours * 60)} className={styles.secondaryButton}>Estimate cost <WorkspaceIcon name="external" width={16} height={16} /></Link>
+          <Link href="/sandboxes/computers" className={styles.secondaryButton}>Explore sandboxes <WorkspaceIcon name="external" width={16} height={16} /></Link>
         </div>
       </section>
       <ComparisonFAQ questions={faq} />

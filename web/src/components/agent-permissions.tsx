@@ -1,7 +1,7 @@
 "use client";
 
 import { useId } from "react";
-import { Check, Eye, FilePenLine, ShieldCheck, Zap } from "lucide-react";
+import { Check, Eye, FilePenLine, ShieldCheck, Zap } from "@/components/ui-icons";
 import type { Authority } from "@/lib/canter-api";
 import styles from "./agent-permissions.module.css";
 
@@ -12,11 +12,11 @@ export const writeAuthority: Authority = { inspect: true, draft: true, applyMode
 // drafting to applying changes when the user switches out of read-only mode.
 const levels = [
   { label: "Read only", description: "View apps and configuration.", icon: Eye, grant: readAuthority },
-  { label: "Draft changes", description: "Prepare changes for someone else to apply.", icon: FilePenLine,
+  { label: "Draft changes", description: "Prepare changes without applying them.", icon: FilePenLine,
     grant: { inspect: true, draft: true, applyMode: "never" } },
-  { label: "Ask for approval", description: "Apply changes and deploy after approval.", icon: ShieldCheck,
+  { label: "Ask for approval", description: "Apply and deploy after approval.", icon: ShieldCheck,
     grant: { inspect: true, draft: true, applyMode: "human-approval-required" } },
-  { label: "Apply automatically", description: "Apply changes and deploy without asking.", icon: Zap, grant: writeAuthority },
+  { label: "Apply automatically", description: "Apply and deploy without asking.", icon: Zap, grant: writeAuthority },
 ];
 
 export function sameAuthority(a: Authority, b: Authority) {

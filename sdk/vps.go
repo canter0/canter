@@ -18,21 +18,24 @@ import (
 // VPSPlan is private control-plane evidence. Provider identifiers and bootstrap
 // scripts are never included in the public proposal or model observations.
 type VPSPlan struct {
-	Spec        Spec          `json:"spec"`
-	Shape       compute.Shape `json:"shape"`
-	ImageID     string        `json:"imageId"`
-	Networks    []string      `json:"networks"`
-	ConfigDrive bool          `json:"configDrive,omitempty"`
+	ComputeRegion string        `json:"computeRegion,omitempty"`
+	Spec          Spec          `json:"spec"`
+	Shape         compute.Shape `json:"shape"`
+	ImageID       string        `json:"imageId"`
+	Networks      []string      `json:"networks"`
+	ConfigDrive   bool          `json:"configDrive,omitempty"`
 }
 
 type VPSRequest struct {
-	Name         string `json:"name"`
-	VCPUs        int    `json:"vcpus"`
-	MemoryMiB    int    `json:"memoryMiB"`
-	DiskGiB      int    `json:"diskGiB"`
-	SSHPublicKey string `json:"sshPublicKey"`
-	SSHCIDR      string `json:"sshCidr"`
-	ForSeconds   int    `json:"forSeconds"`
+	// Set only by the control plane from its list of allowed regions.
+	ComputeRegion string `json:"-"`
+	Name          string `json:"name"`
+	VCPUs         int    `json:"vcpus"`
+	MemoryMiB     int    `json:"memoryMiB"`
+	DiskGiB       int    `json:"diskGiB"`
+	SSHPublicKey  string `json:"sshPublicKey"`
+	SSHCIDR       string `json:"sshCidr"`
+	ForSeconds    int    `json:"forSeconds"`
 	// ImageID pins a specific provider image instead of the default alias.
 	ImageID string `json:"imageId,omitempty"`
 }
@@ -67,6 +70,21 @@ func (r *VPSRequest) Validate() error {
 	return nil
 }
 
+// A region belongs to one VPS. Never switch the shared client used by other
+// workspaces. Older plans with no pin continue on the original default.
+func (c *Client) forVPSRegion(region string) (*Client, error) {
+	if region == "" {
+		return c, nil
+	}
+	provider, ok := c.compute.(*compute.Client)
+	if !ok {
+		return nil, fmt.Errorf("regional VPS compute is unavailable")
+	}
+	regional := *c
+	regional.compute = provider.WithRegion(region)
+	return &regional, nil
+}
+
 func (c *Client) PlanVPS(ctx context.Context, workspace, id string, request VPSRequest) (VPSPlan, error) {
 	if err := request.Validate(); err != nil {
 		return VPSPlan{}, err
@@ -77,7 +95,10 @@ func (c *Client) PlanVPS(ctx context.Context, workspace, id string, request VPSR
 	var shape compute.Shape
 	var image string
 	var networks []string
-	var err error
+	c, err := c.forVPSRegion(request.ComputeRegion)
+	if err != nil {
+		return VPSPlan{}, err
+	}
 	if request.ImageID != "" {
 		resolver, ok := c.compute.(interface {
 			ResolveSizePinned(context.Context, int, int, int, string) (compute.Shape, string, []string, error)
@@ -106,7 +127,7 @@ func (c *Client) PlanVPS(ctx context.Context, workspace, id string, request VPSR
 		imageLabel = request.ImageID
 	}
 	spec := Spec{APIVersion: APIVersion, Kind: "Sandbox", Metadata: Metadata{Name: VPSAllocationName(workspace, id)}, Spec: Desired{Intent: "Standalone VPS " + request.Name, Compute: ComputeSpec{Class: "vps", Image: imageLabel, Replicas: 1, Bootstrap: vpsBootstrap(request)}, M1: M1Spec{Prefix: "workspaces/" + workspace + "/vps/" + id}, Policy: Policy{MaxReplicas: 1}}}
-	return VPSPlan{Spec: spec, Shape: shape, ImageID: image, Networks: networks}, nil
+	return VPSPlan{ComputeRegion: request.ComputeRegion, Spec: spec, Shape: shape, ImageID: image, Networks: networks}, nil
 }
 
 func VPSAllocationName(workspace, id string) string {
@@ -144,6 +165,10 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub -E sha256 | awk '{print $2}'`
 // ApplyVPS reuses the fenced lifecycle without a second model-generated plan.
 // Recovery cannot recreate a destroyed server or substitute another shape.
 func (c *Client) ApplyVPS(ctx context.Context, plan VPSPlan) (State, error) {
+	c, err := c.forVPSRegion(plan.ComputeRegion)
+	if err != nil {
+		return State{}, err
+	}
 	spec := plan.Spec
 	if err := spec.Validate(); err != nil {
 		return State{}, err
@@ -337,6 +362,10 @@ func vpsFingerprint(plan VPSPlan, proof BootProof) (string, error) {
 }
 
 func (c *Client) DestroyVPS(ctx context.Context, plan VPSPlan) (State, error) {
+	c, err := c.forVPSRegion(plan.ComputeRegion)
+	if err != nil {
+		return State{}, err
+	}
 	var prior State
 	found, err := c.m1.GetOptional(ctx, stateKey(plan.Spec), &prior)
 	if err != nil {
@@ -372,6 +401,10 @@ func (c *Client) DestroyVPS(ctx context.Context, plan VPSPlan) (State, error) {
 }
 
 func (c *Client) VPSBillingResources(ctx context.Context, plan VPSPlan) ([]BillingResource, error) {
+	c, err := c.forVPSRegion(plan.ComputeRegion)
+	if err != nil {
+		return nil, err
+	}
 	var state State
 	found, err := c.m1.GetOptional(ctx, stateKey(plan.Spec), &state)
 	if err != nil || !found {

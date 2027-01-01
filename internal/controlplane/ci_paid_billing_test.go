@@ -12,7 +12,7 @@ func TestCIPaidV2LargeSettlementAndClippedCap(t *testing.T) {
 	ctx := context.Background()
 	t.Run("large eighty minutes settles four cents", func(t *testing.T) {
 		s, workspace, start := ciFinancialFixture(t)
-		runner := ciFinancialRunnerForVersion(t, s, workspace, "linux-x64-4", 1, true, start, pricing.CIRateVersion)
+		runner := ciFinancialRunnerForVersion(t, s, workspace, "linux-x64-4", 1, true, start, pricing.CIRateVersionV2)
 		quote, err := s.reserveCIBudget(ctx, workspace, runner, start, 4800)
 		if err != nil || !quote.PaidOverrunEnabled || quote.MaxElapsedSeconds != 4800 {
 			t.Fatalf("large quote: %+v %v", quote, err)
@@ -31,7 +31,7 @@ func TestCIPaidV2LargeSettlementAndClippedCap(t *testing.T) {
 			t.Fatal(err)
 		}
 		start = start.Add(2 * time.Hour)
-		runner := ciFinancialRunnerForVersion(t, s, workspace, "linux-x64-4", 1, true, start, pricing.CIRateVersion)
+		runner := ciFinancialRunnerForVersion(t, s, workspace, "linux-x64-4", 1, true, start, pricing.CIRateVersionV2)
 		quote, err := s.reserveCIBudget(ctx, workspace, runner, start, pricing.CIMaxRuntimeSeconds)
 		if err != nil || !quote.PaidOverrunEnabled || quote.MaxElapsedSeconds != 3900 || quote.MaxChargeUnits != pricing.CIChargeUnitsPerCent {
 			t.Fatalf("clipped quote: %+v %v", quote, err)

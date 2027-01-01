@@ -326,13 +326,13 @@ func TestCIBillingSpendLimitIncludesReservedCommitments(t *testing.T) {
 	}
 }
 
-func TestCIBillingBothTariffsInOneWorkspace(t *testing.T) {
+func TestCIBillingAllTariffsInOneWorkspace(t *testing.T) {
 	s, workspace, start := ciFinancialFixture(t)
 	ctx := context.Background()
-	for i, version := range []string{pricing.CIRateVersionV1, pricing.CIRateVersion} {
+	for i, version := range []string{pricing.CIRateVersionV1, pricing.CIRateVersionV2, pricing.CIRateVersion} {
 		runner := ciFinancialRunnerForVersion(t, s, workspace, "linux-x64-2", i+10, true, start, version)
 		quote, err := s.reserveCIBudget(ctx, workspace, runner, start, 7200)
-		if err != nil || quote.MaxChargeUnits != 7200000>>i {
+		if err != nil || quote.MaxChargeUnits != []int64{7_200_000, 3_600_000, 3_240_000}[i] {
 			t.Fatalf("%s quote: %+v %v", version, quote, err)
 		}
 		for attempt := 0; attempt < 2; attempt++ {
@@ -342,7 +342,24 @@ func TestCIBillingBothTariffsInOneWorkspace(t *testing.T) {
 		}
 	}
 	units, cents, reserved := ciFinancialTotals(t, s, workspace)
-	if units != 10800000 || cents != 18 || reserved != 0 {
+	if units != 14_040_000 || cents != 23 || reserved != 0 {
 		t.Fatalf("incorrect aggregate settlement: %d units, %d cents, %d reserved", units, cents, reserved)
+	}
+}
+
+func TestCINewRunnerRateRollout(t *testing.T) {
+	s := &Store{}
+	if got := s.ciAdmissionRateVersion("new"); got != pricing.CIRateVersion {
+		t.Fatal(got)
+	}
+	s.SetFeatureCanaryWorkspace("canary")
+	if s.ciAdmissionRateVersion("canary") != pricing.CIRateVersion || s.ciAdmissionRateVersion("other") != pricing.CIRateVersionV1 {
+		t.Fatal("new rate escaped the canary")
+	}
+	s.SetFeatureCanaryWorkspace("")
+	s.SetCIRateV2Enabled(true)
+	s.SetCIRateV3Enabled(false)
+	if got := s.ciAdmissionRateVersion("new"); got != pricing.CIRateVersionV2 {
+		t.Fatal(got)
 	}
 }

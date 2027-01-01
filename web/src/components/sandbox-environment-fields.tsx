@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { canterFetch } from "@/lib/canter-api";
-import dialogStyles from "./agent-connection-dialog.module.css";
+import dialogStyles from "./resource-dialog.module.css";
 import {
 	emptyEnvironmentDraft, parseSandboxEnvironmentDraft,
 	type SandboxEnvironment, type SandboxEnvironmentDraft,
@@ -29,7 +29,9 @@ export default function SandboxEnvironmentFields({
 }) {
 	const [state, setState] = useState<SecretState>(null);
 	const [attempt, setAttempt] = useState(0);
+	const [opened, setOpened] = useState(false);
 	useEffect(() => {
+		if (!opened) return;
 		const controller = new AbortController();
 		canterFetch<{ secrets: { id: string; name: string; purpose: string; sandboxAllowed: boolean }[] }>(
 			`/workspaces/${encodeURIComponent(workspaceId)}/secrets`, { signal: controller.signal },
@@ -41,28 +43,28 @@ export default function SandboxEnvironmentFields({
 			if (!controller.signal.aborted) setState({ workspaceId, error: true });
 		});
 		return () => controller.abort();
-	}, [workspaceId, attempt]);
+	}, [workspaceId, attempt, opened]);
 	const set = (patch: Partial<SandboxEnvironmentDraft>) => onChange({ ...draft, ...patch });
 	// Results are scoped to the workspace that produced them so an
 	// organization switch never renders stale choices.
 	const secrets = state !== null && "secrets" in state && state.workspaceId === workspaceId ? state.secrets : null;
 	const fetchFailed = state !== null && "error" in state && state.workspaceId === workspaceId;
-	return <details className={dialogStyles.field}>
-		<summary>Environment setup (optional)</summary>
+	return <details onToggle={event => { if (event.currentTarget.open) setOpened(true); }}>
+		<summary>{restoring ? "Environment variables" : "Repository and environment"}</summary>
 		<fieldset disabled={disabled}>
-			<p className={dialogStyles.muted ?? ""}>Environment values apply to setup and command jobs.</p>
+
 			{!restoring ? <>
-				<label className={dialogStyles.field}>Repository<input type="url" value={draft.repositoryUrl} onChange={e => set({ repositoryUrl: e.target.value })} placeholder="https://github.com/org/repo" maxLength={2048} /></label>
+				<label className={dialogStyles.field}>Public repository<input type="url" value={draft.repositoryUrl} onChange={e => set({ repositoryUrl: e.target.value })} placeholder="https://github.com/org/repo" maxLength={2048} /></label>
 				<label className={dialogStyles.field}>Ref<input type="text" value={draft.repositoryRef} onChange={e => set({ repositoryRef: e.target.value })} placeholder="branch, tag, or commit SHA" maxLength={256} /></label>
 				<label className={dialogStyles.field}>Setup command<textarea value={draft.setupCommand} onChange={e => set({ setupCommand: e.target.value })} rows={2} placeholder="make setup" /></label>
 				<label className={dialogStyles.field}>Setup timeout seconds<input type="number" value={draft.setupTimeoutSeconds} onChange={e => set({ setupTimeoutSeconds: e.target.value })} min={1} max={3600} placeholder="1800" /></label>
 			</> : null}
-			<label className={dialogStyles.field}>Environment <span>(optional JSON object — nonsecret values only)</span><textarea value={draft.envJson} onChange={e => set({ envJson: e.target.value })} placeholder={'{"NODE_ENV": "test"}'} rows={2} style={{ fontFamily: "monospace", fontSize: 12 }} /></label>
+			<label className={dialogStyles.field}>Environment variables <span>JSON object, nonsecret values only</span><textarea value={draft.envJson} onChange={e => set({ envJson: e.target.value })} placeholder={'{"NODE_ENV": "test"}'} rows={2} style={{ fontFamily: "monospace", fontSize: 12 }} /></label>
 			{fetchFailed ? <p>Couldn’t load approved secrets. <button type="button" onClick={() => setAttempt(a => a + 1)}>Retry</button></p>
 				: secrets === null ? <p>Loading approved secrets…</p>
 				: secrets.length === 0 ? <p>No organization secrets are enabled for sandbox use.</p>
 				: secrets.map(secret => (
-					<label key={secret.id} className={dialogStyles.field} style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+					<label key={secret.id} className={dialogStyles.check}>
 						<input type="checkbox" checked={draft.secretRefs[secret.name] === secret.id} onChange={e => {
 							const next = { ...draft.secretRefs };
 							if (e.target.checked) next[secret.name] = secret.id; else delete next[secret.name];

@@ -79,6 +79,23 @@ var marketplaceCache struct {
 	next  time.Time
 }
 
+// The live catalog can be newer than the artwork shipped in web/public.
+// Only the bundled snapshot's logos have corresponding local image files.
+var packagedPluginIcons = sync.OnceValue(func() map[string]bool {
+	var bundled pluginSnapshot
+	if json.Unmarshal(pluginMarketplaceSnapshot, &bundled) != nil {
+		return nil
+	}
+	icons := make(map[string]bool, len(bundled.Manifests))
+	for location, raw := range bundled.Manifests {
+		var m struct{ Logo string }
+		if json.Unmarshal(raw, &m) == nil && m.Logo != "" && path.Base(m.Logo) == m.Logo {
+			icons[location] = true
+		}
+	}
+	return icons
+})
+
 func parsePluginSnapshot(snapshot pluginSnapshot) (pluginCatalog, error) {
 	if !pluginRevisionPattern.MatchString(snapshot.Revision) {
 		return pluginCatalog{}, fmt.Errorf("invalid marketplace revision")
@@ -111,7 +128,7 @@ func parsePluginSnapshot(snapshot pluginSnapshot) (pluginCatalog, error) {
 		if entry.Name == "" {
 			entry.Name = m.Name
 		}
-		if m.Logo != "" && path.Base(m.Logo) == m.Logo {
+		if m.Logo != "" && path.Base(m.Logo) == m.Logo && packagedPluginIcons()[location] {
 			entry.Icon = "/marketplace/" + slug + ".png?v=2"
 		}
 		fields := map[string]pluginInput{}
