@@ -1,4 +1,5 @@
 "use client";
+import { UnavailableResource } from "@/components/unavailable-resource";
 import { WorkspaceGlass } from "./workspace-glass";
 import { WrenContextDialog } from "./wren-context-dialog";
 import { appsPageHref } from "@/lib/wren-apps";
@@ -6,7 +7,7 @@ import { WrenWorkOverview } from "./wren-work-overview";
 import { wrenSurfacePlacement } from "@/lib/wren-surface-placement";
 import { WrenWorkNavigation } from "./wren-work-navigation";
 
-import { completeOnboarding, freeSandboxDetails, freeSandboxPrompt, openWrenOnboarding, type FreeSandboxOffer } from "@/lib/onboarding";
+import { completeOnboarding, freeSandboxPrompt, openWrenOnboarding, type FreeSandboxOffer } from "@/lib/onboarding";
 import { useWrenResource } from "@/lib/wren-work";
 import { operatorDraftKey, operatorReplyDraftKey, serializeOperatorReplyAnchor, parseOperatorReplyAnchor, isReplyTargetForAnchor } from "@/lib/operator-draft-storage";
 import {CanterSelect} from "./canter-select";
@@ -24,6 +25,7 @@ import { MorphLabel } from "./conversation-motion";
 import { MotionPresence } from "./motion-presence";
 import { WorkspaceLoading } from "./workspace-loading";
 import { operatorModelOptions, parseModelPreferences, type OperatorModelOptions } from "@/lib/operator-models";
+import { WorkspaceHome } from "./workspace-home";
 import { SessionDots } from "./session-dots";
 import { OperatorComposer } from "./operator-composer";
 import { githubMention } from "@/lib/github-mention";
@@ -203,6 +205,8 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
   const [fallbackDraft, setFallbackDraft] = useState("");
   const [error, setError] = useState("");
   const [connectionError, setConnectionError] = useState("");
+  const [missingConversation, setMissingConversation] = useState<{ workspace: string; id: string } | null>(null);
+  const missing = !!missingConversation && missingConversation.id === id && missingConversation.workspace === workspace && !detail;
   const [deliveryNotice, setDeliveryNotice] = useState("");
   const [sending, setSending] = useState(false);
   const [stopping, setStopping] = useState(false);
@@ -484,7 +488,7 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
   }, [id, detail, events, conversationCache, initialDetail, initialLoadedAt]);
 
   useEffect(() => {
-    if (!id || !workspace) return;
+    if (!id || !workspace || missing) return;
     let cursor = latestEvents.current.at(-1)?.sequence ?? 0;
     async function sync(signal: AbortSignal, refresh = false) {
       const value = await conversationCache.load(id!, refresh);
@@ -514,9 +518,13 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     }
     return visibleSubscription(document, follow, cause => {
       if (cause instanceof CanterAPIError && [401, 403, 404].includes(cause.status)) { conversationCache.invalidate(id!); setDetail(null); setEvents([]); setOpened([]); setSelected(null); }
+      if (cause instanceof CanterAPIError && cause.status === 404) {
+        setMissingConversation({ workspace, id });
+        return;
+      }
       setConnectionError(cause instanceof Error ? cause.message : "Updates were interrupted. Your work continues on the server.");
     });
-  }, [id, workspace, attempt, refreshWorkspace, conversationCache, wrenWorkspace]);
+  }, [id, workspace, attempt, refreshWorkspace, conversationCache, wrenWorkspace, missing]);
 
   useEffect(() => {
     const element = transcript.current;
@@ -633,7 +641,7 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
 
   function suggestPrompt(kind: "compute" | "storage") {
     const prompts = {
-      compute: "Help me plan one or more VPSs. If I have not specified a count, assume one and label that assumption. Give me a useful starter configuration in CPU, RAM, disk, and OS terms, with Canter's monthly compute estimate—not internal size labels. When I describe an outcome instead of choosing infrastructure, compare managed app hosting with VM control only if that choice matters. Ask only what changes the plan, and make that question easy to spot.",
+      compute: "Help me choose a VPS size. Include the specs and estimated monthly cost. Ask me what you need to know about the workload.",
       storage: "Help me create a storage bucket. Ask me what I want to store, then guide me through the requirements one step at a time.",
     };
     editDraft(draft.trim() ? `${draft.trim()}\n\n${prompts[kind]}` : prompts[kind]);
@@ -881,16 +889,20 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
   const githubReply = repositoryReply(attachedContext, githubRun, latestRun);
   const hasMessages = !!detail?.messages.length;
   const showConversationWelcome = welcomeStage === "done" && !wren && !id && !hasMessages && !submittedPrompt;
-  const starterScope = (onboarding || showConversationWelcome) && !wrenWorkspace && !id && data?.agent.available && data.workspace.role === "owner";
+  const composeOnly = showConversationWelcome && !!(focusComposer || draftTab || prefillPrompt);
+  const emptyConversation = id && detail && !detail.hasMore && !wrenWorkspace && !hasMessages
+    && !submittedPrompt && !running && !connectionError && !detail.run;
+  const starterScope = showConversationWelcome && !composeOnly && !wrenWorkspace && data?.agent.available && data.workspace.role === "owner";
   const offer = useWrenResource<FreeSandboxOffer>(starterScope && workspace ? `/workspaces/${encodeURIComponent(workspace)}/sandboxes/free-offer` : "").data;
-  const starter = offer?.available && !draft && !attachedContext && !attachmentDraft.items.length && !sending ? (
-    <button type="button" className={styles.freeStarter} onClick={() => {
-      editDraft(freeSandboxPrompt);
+  const existing = offer?.existing;
+  const starter = (existing || offer?.available) && !draft && !messageContext && !attachmentDraft.items.length && !sending ? (
+    <button type="button" onClick={() => {
+      if (existing) setAttachedContext({ kind: "sandbox", id: existing.id });
+      else editDraft(freeSandboxPrompt);
       requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }));
     }}>
-      <WorkspaceIcon name="sandboxTerminal" width="20" height="20"/>
-      <span>Start a free Linux sandbox<small>{freeSandboxDetails(offer)}</small></span>
-      <WorkspaceIcon name="right" width="15" height="15"/>
+      <WorkspaceIcon name="sandboxTerminal" width="17" height="17"/>
+      {existing ? existing.phase === "asleep" ? "Use saved sandbox" : "Use my sandbox" : "Start a free sandbox"}
     </button>
   ) : null;
   const repositorySettings = (at?: number) => githubSettingsHref(id, tabDraft, at);
@@ -939,7 +951,11 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
     ] satisfies SpotlightCommand[]) : []),
   ];
 
-  return <AppShell pageAction={wrenWorkspace && workspace && id ? <WrenWorkStrip membersLabel={room ? roomPeopleCount===undefined?"Members":`${roomPeopleCount??0} ${(roomPeopleCount??0)===1?"person":"people"}${room.wrens.length?` · ${room.wrens.length} ${room.wrens.length===1?"Wren":"Wrens"}`:""}` : undefined} triggerRef={panelTrigger} workOpen={workOpen} onChat={()=>setWorkOpen(false)} onBrowse={()=>{setWorkOpen(true);setWorkCollection(null);setPanelOpen(false);}} onConfigure={onEditWren} computerOpen={showPanel&&!inspecting&&selected?.kind==="computer"} workspaceId={workspace} conversationId={id} events={events} onSelect={(surface,label)=>surface.kind==="computer"?openPanel():openSurface(surface,label)}/> : null} active={wren || room ? "Wrens" : "Home"} sidebarContent={sidebarContent} pageIcon={room ? <span className={styles.roomHeaderMark}>{room.kind === "channel" ? <span aria-hidden="true">#</span> : <WorkspaceIcon name="message" width="22" height="22"/>}</span> : wren ? <WrenAvatar shape={wren.shape} palette={wren.palette} status={running ? "running" : "idle"} size={26} /> : undefined} pageTitleAction={wren || room ? onEditWren : undefined} agentView onboarding={onboarding} onboardingTransition={welcomeStage === "leaving"} pageTitle={room ? room.name.replace(/^\s*#\s*/, "") : wren?.name ?? detail?.conversation.title} workspaceCommands={workspaceCommands} onNewInstruction={() => { if (wren || room) { window.dispatchEvent(new CustomEvent("canter-create-conversation",{detail:{kind:"wren"}})); return; } if (id) router.push("/app?compose=1"); else { setRepositoryPicker(null); setPanelOpen(false); requestAnimationFrame(() => composer.current?.focus()); } }}>
+  if (missing) return <AppShell active="Home" agentView pageTitle="Conversation unavailable">
+    <UnavailableResource kind="Conversation" />
+  </AppShell>;
+
+  return <AppShell pageAction={wrenWorkspace && workspace && id ? <WrenWorkStrip membersLabel={room ? roomPeopleCount===undefined?"Members":`${roomPeopleCount??0} ${(roomPeopleCount??0)===1?"person":"people"}${room.wrens.length?` · ${room.wrens.length} ${room.wrens.length===1?"Wren":"Wrens"}`:""}` : undefined} triggerRef={panelTrigger} workOpen={workOpen} onChat={()=>setWorkOpen(false)} onBrowse={()=>{setWorkOpen(true);setWorkCollection(null);setPanelOpen(false);}} onConfigure={onEditWren} computerOpen={showPanel&&!inspecting&&selected?.kind==="computer"} workspaceId={workspace} conversationId={id} events={events} onSelect={(surface,label)=>surface.kind==="computer"?openPanel():openSurface(surface,label)}/> : null} active={wren || room ? "Wrens" : "Home"} sidebarContent={sidebarContent} pageIcon={room ? <span className={styles.roomHeaderMark}>{room.kind === "channel" ? <span aria-hidden="true">#</span> : <WorkspaceIcon name="message" width="22" height="22"/>}</span> : wren ? <WrenAvatar shape={wren.shape} palette={wren.palette} status={running ? "running" : "idle"} size={26} /> : undefined} pageTitleAction={wren || room ? onEditWren : undefined} agentView onboarding={onboarding} onboardingTransition={welcomeStage === "leaving"} pageTitle={room ? room.name.replace(/^\s*#\s*/, "") : wren?.name ?? detail?.conversation.title ?? (showConversationWelcome && !composeOnly ? "Home" : undefined)} workspaceCommands={workspaceCommands} onNewInstruction={() => { if (wren || room) { window.dispatchEvent(new CustomEvent("canter-create-conversation",{detail:{kind:"wren"}})); return; } if (id) router.push("/app?compose=1"); else { setRepositoryPicker(null); setPanelOpen(false); requestAnimationFrame(() => composer.current?.focus()); } }}>
     {repositoryPicker && workspace ? <GitHubRepositories workspaceId={workspace} settingsHref={repositorySettings(pendingMention?.end)} initialFilter={pendingMention?.query} result={repositoryPicker.result} busy={sending} onClose={() => setRepositoryPicker(null)} onAttach={attachRepository} /> : null}
     <div className={styles.workspace} data-wren={wrenWorkspace || undefined} data-inspecting={inspecting || undefined} data-onboarding={onboarding || undefined} data-welcome-stage={welcomeStage} data-has-surface={showPanel} data-context-panel={showPanel && ((!wrenWorkspace && inspecting) || !!selected && ["wren-projects", "wren-messaging", "wren-memory", "wren-skills", "wren-responsibility", "wren-members", "wren-extensions"].includes(selected.kind)) || undefined} data-working={running} data-wide={wide && showPanel} data-empty={(!id || !!wren || !!room) && !hasMessages && !submittedPrompt}>
       <div className={styles.conversationPane} inert={(wide || overlayPanel) && showPanel}>
@@ -948,14 +964,16 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
           <div hidden={!!workCollection}><WrenWorkOverview workspaceId={workspace} conversationId={id} name={wren?.name ?? room?.name ?? "This conversation"} onSelect={openSurface}/></div>
           {workCollections.map(surface=><div className={styles.collectionContent} key={surfaceKey(surface)} hidden={!workCollection || surfaceKey(surface)!==surfaceKey(workCollection)}><OperatorSurfaceView onOpenRun={openRunReply} surface={surface} workspaceId={workspace} conversationId={id} onSelect={openSurface} githubResult={githubResult??searchParams.get("github")??undefined} onUseApp={prompt=>{if(room&&roomRecipient==="people"&&room.wrens[0])setRoomRecipient(room.wrens[0].id);editDraft(draft.trim()?`${draft}\n\n${prompt}`:prompt);closeConfiguration();setWorkOpen(false);requestAnimationFrame(()=>requestAnimationFrame(()=>{composer.current?.focus();composer.current?.setSelectionRange(composer.current.value.length,composer.current.value.length);}));}}/></div>)}
         </div> : null}
-        <section hidden={wrenWorkspace && workOpen} className={styles.conversation} aria-label={room ? `${room.name} shared conversation` : wren ? `Conversation with ${wren.name}` : "Canter conversation"} data-scrolled={hasEarlierMessages}>
-          <div className={styles.conversationWelcome} data-visible={showConversationWelcome} aria-hidden={!showConversationWelcome} inert={!showConversationWelcome}>
-            <div className={styles.startBrand}><span className="wordmark">canter</span></div>
-            {showConversationWelcome && starter}
-          </div>
-          <div className={styles.transcript} data-session={id && !wrenWorkspace && !onboarding ? true : undefined} ref={transcript} tabIndex={onboarding ? -1 : 0} role="region" aria-label={onboarding ? "Workspace setup" : "Conversation messages"} onWheel={event => { if (event.deltaY < 0) followScroll.current = false; }} onTouchMove={() => { followScroll.current = false; }} onKeyDown={event => { if (["ArrowUp", "PageUp", "Home"].includes(event.key)) followScroll.current = false; }} onScroll={() => { const element = transcript.current; if (element) { const gap = element.scrollHeight - element.scrollTop - element.clientHeight; setShowScroll(!followScroll.current && gap >= 80); setHasEarlierMessages(element.scrollTop > 1); if (gap <= 4) followScroll.current = true; } }}>
+        <section hidden={wrenWorkspace && workOpen} className={styles.conversation} data-chat-home={showConversationWelcome || undefined} data-compose-only={composeOnly || undefined} aria-label={room ? `${room.name} shared conversation` : wren ? `Conversation with ${wren.name}` : "Canter conversation"} data-scrolled={hasEarlierMessages}>
+          {showConversationWelcome && <h1 className={styles.chatHeading}>What are we working on?</h1>}
+          <div className={styles.transcript} hidden={showConversationWelcome} data-session={id && !wrenWorkspace && !onboarding ? true : undefined} ref={transcript} tabIndex={onboarding ? -1 : 0} role="region" aria-label={onboarding ? "Workspace setup" : "Conversation messages"} onWheel={event => { if (event.deltaY < 0) followScroll.current = false; }} onTouchMove={() => { followScroll.current = false; }} onKeyDown={event => { if (["ArrowUp", "PageUp", "Home"].includes(event.key)) followScroll.current = false; }} onScroll={() => { const element = transcript.current; if (element) { const gap = element.scrollHeight - element.scrollTop - element.clientHeight; setShowScroll(!followScroll.current && gap >= 80); setHasEarlierMessages(element.scrollTop > 1); if (gap <= 4) followScroll.current = true; } }}>
             <div ref={transcriptContent}>
             {!welcome && id && !detail && !connectionError && !submittedPrompt ? <WorkspaceLoading variant="conversation" /> : null}
+            {emptyConversation && <div className={styles.emptySession}>
+              <WorkspaceIcon name="message" width={23} height={23} />
+              <h2>{detail.conversation.title || "New conversation"}</h2>
+              <p>No messages yet.</p>
+            </div>}
             {wren && detail && !hasMessages && !submittedPrompt && !running && !connectionError ? <WrenConversationIntro wren={wren} onEdit={onEditWren} /> : null}
             {room && detail && !hasMessages && !submittedPrompt && !running ? <section className={styles.roomArrival}><span aria-hidden="true">{room.kind === "channel" ? "#" : <WorkspaceIcon name="message" width="28" height="28"/>}</span><h2>{room.name.replace(/^\s*#\s*/, "")}</h2><p>{room.purpose || "Start the conversation. Share an idea, ask a question, or bring something to work on together."}</p><small>{room.kind === "channel" ? "Shared with everyone in this workspace" : "Only invited people can see this conversation"}</small></section> : null}
             {detail?.hasMore ? <div className={styles.earlierMessages}><button type="button" onClick={() => void loadEarlierMessages()} disabled={loadingEarlier}>{loadingEarlier ? "Loading earlier messages…" : "Load earlier messages"}</button>{historyError ? <p className={styles.error} role="alert">{historyError}</p> : null}</div> : null}
@@ -963,7 +981,6 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
               style={!onboarding && introPosition ? { position: "fixed", ...introPosition } : undefined}>
               <WorkspaceSetup key={`${data.account.id}:${data.workspace.id}:${data.workspace.role}`} step={setupStep} onStep={setSetupStep} onOpen={enterWorkspace} busy={creatingFirstWren}>
                 {projectWelcome && <div className={styles.onboardingGreeting}><ResponseText text={projectWelcome} /></div>}
-                {onboarding && starter}
                 {wrensAvailable && <div className={styles.onboardingChoices}>
                   <button type="button" className={styles.onboardingConnect} disabled={creatingFirstWren || !onboarding} onClick={() => void createFirstWren()}>
                     {creatingFirstWren ? "Opening Wrens…" : "Create a Wren"}<WorkspaceIcon name="right" width="16" height="16"/>
@@ -1004,21 +1021,29 @@ export function OperatorWorkspace({ id: initialId, githubResult, focusComposer, 
             {showScroll ? <button type="button" className={styles.scrollLatest} aria-label="Scroll to latest message" onClick={() => { followScroll.current = true; setShowScroll(false); transcript.current?.dispatchEvent(new Event("canter-follow-latest")); }}><WorkspaceIcon name="down" width="16" height="16" /></button> : null}
             {error ? <p className={styles.error} role="alert">{error}</p> : null}
             {connectionError ? <p className={styles.error} role="status">{deliveryNotice || connectionError} <button onClick={() => setAttempt(value => value + 1)}>Reconnect</button></p> : null}
-            {!onboarding && data && !data.agent.available ? <p className={styles.error} role="alert">{wrenWorkspace ? "Wrens are temporarily unavailable. You can keep your message here and try again shortly." : managedModel ? "Canter is temporarily unavailable. You can keep your message here and try again shortly." : "The workspace agent is unavailable. Ask your administrator to configure its model connection."}</p> : null}
+            {!onboarding && !showConversationWelcome && data && !data.agent.available ? <p className={styles.error} role="alert">{wrenWorkspace ? "Wrens are temporarily unavailable. You can keep your message here and try again shortly." : managedModel ? "Canter is temporarily unavailable. You can keep your message here and try again shortly." : "The workspace agent is unavailable. Ask your administrator to configure its model connection."}</p> : null}
             {attachmentDraft.error ? <p className={styles.error} role="status">{attachmentDraft.error}</p> : null}
             <div className={styles.onboardingComposerReveal} hidden={onboarding && (setupStep !== "ready" || !welcomeReady)}>
             {room && room.wrens.length>0 ? <div className={styles.roomComposerContext}>{mentionedWrens.length?<div className={styles.roomMentionAudience} role="status"><span>{mentionedWrens.length>1?"Reply order":"Reply from mention"}</span><strong>{mentionedWrens.map(item=>item.name).join(" → ")}</strong></div>:<><span className={styles.roomParticipants}>{room.wrens.map(wren=><button key={wren.id} type="button" title={`Ask ${wren.name}`} onClick={()=>{editDraft(`${draft}${draft&&!/\s$/.test(draft)?" ":""}@${wren.name} `);composer.current?.focus();}}><WrenAvatar shape={wren.shape} palette={wren.palette} size={19}/><span>{wren.name}</span></button>)}</span><label><CanterSelect ariaLabel="Message audience" className="canter-select-compact" value={roomRecipient} onChange={setRoomRecipient} options={[...room.wrens.map(wren=>({value:wren.id,label:`Ask ${wren.name}`})),...(room.wrens.length>1?[{value:"team",label:"Ask all Wrens"}]:[]),{value:"people",label:"Message the room"}]}/></label></>}</div> : null}
             {personaUnavailable&&!archived?<p className={styles.note} role="status">This Wren is unavailable. Your saved conversation and files remain here.</p>:null}
             {archived?<p className={styles.note} role="status">Archived. History and files remain available; restore this conversation in its settings before starting new work.</p>:null}
             {data?.workspace.role==="viewer"&&!archived?<p className={styles.note} role="status">You have read-only access to this organization.</p>:null}
-            {replyTo?<div className={styles.replyContext} role="region" aria-label="Reply preview"><span className={styles.replyContextText}><span className={styles.replyContextSender}>{displayName(replyTo.senderName)}:</span> <span>{replyTo.excerpt.replace(/\s+/g," ")}</span></span><button type="button" aria-label="Cancel reply" onClick={()=>{setReplyTo(null);composer.current?.focus();}}><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m5 5 6 6m0-6-6 6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"/></svg></button></div>:null}
+            {replyTo?<div className={styles.replyContext} role="region" aria-label="Reply preview"><span className={styles.replyContextText}><span className={styles.replyContextSender}>{displayName(replyTo.senderName)}:</span> <span>{replyTo.excerpt.replace(/\s+/g," ")}</span></span><button type="button" aria-label="Cancel reply" onClick={()=>{setReplyTo(null);composer.current?.focus();}}><WorkspaceIcon name="close" width={16} height={16} /></button></div>:null}
             {dashboardRequestError?<p className={styles.draftHint} role="status">{dashboardRequestError} <button type="button" onClick={()=>setDashboardRequestError("")}>Dismiss</button></p>:null}
             {replyChecking||replyNotice?<p className={styles.draftHint} role="status">{replyNotice||"Checking reply…"}{currentReplyState?.status==="error"?<button type="button" onClick={()=>setReplyAttempt(value=>value+1)}>Retry reply</button>:null}{replyChecking&&!replyTo?<button type="button" onClick={()=>setReplyTo(null,"Reply removed. Your draft is unchanged.")}>Remove reply</button>:null}</p>:null}
             <SessionDots />
             <OperatorComposer repositorySettings={repositorySettings} dictationScope={storageKey??undefined} apps={!!id} wrens={room?.wrens ?? (wren ? [wren] : [])} sharedConversation={!!room} wrenApps={wrenWorkspace} conversationId={id} replying={!!replyTo} managedModel={managedModel} recipient={room ? `${room.kind==="channel"?"#":""}${room.name}` : wren?.name} attachments={attachmentDraft.items} onAttachments={attachmentDraft.update} sending={sending} context={messageContext} contextReply={githubReply} onClearContext={() => setAttachedContext(null)} draft={draft} onChange={editDraft} onSend={() => void send()} onStop={() => void stop()} stopping={stopping} running={canStop} stopLabel={waitingForSandbox ? "Cancel queued command" : room ? ownRun?.status === "queued" ? "Cancel my queued request" : "Stop my request" : "Stop response"} disabled={archived || personaUnavailable || replyChecking || data?.workspace.role === "viewer" || sending || (!data?.agent.available && !(peopleOnly)) || !attachmentDraft.loaded} inputRef={composer} model={selectedModel} onModelChange={selectModel} modelOptions={modelPreferences} onModelOptionsChange={selectModelOptions} onSelect={surface => surface.kind === "github" ? openSurface(surface) : setAttachedContext(surface)} />
             </div>
 
+            {showConversationWelcome && !data.agent.available && <p className={styles.offline} role="status">Chat is offline. You can still draft a message.</p>}
           </div>
+          {showConversationWelcome && !composeOnly && <div className={styles.conversationWelcome}>
+            <WorkspaceHome onAddRepository={() => setRepositoryPicker({})} starter={starter} hasDraft={!!draft || !!messageContext || attachmentDraft.items.length > 0 || sending}
+              onDraft={data.workspace.role !== "viewer" ? text => {
+                editDraft(text);
+                requestAnimationFrame(() => composer.current?.focus({ preventScroll: true }));
+              } : undefined} />
+          </div>}
         </section>
       </div>
       {!wrenWorkspace && showPanel && <div ref={panelBackdrop} aria-hidden="true" className={styles.viewBackdrop} onClick={closePanel} />}

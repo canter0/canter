@@ -1,25 +1,35 @@
 ---
 title: Runner sizes & billing
-description: Linux runner sizes, the free execution limit, and when to keep using your current runners.
+description: How to choose a Linux runner and calculate the cost of a GitHub Actions job.
 ---
 
-## Sizes
+## Runner sizes
 
-| Runner | vCPUs | RAM | Label |
-| --- | --- | --- | --- |
-| Standard | 2 | 8 GiB | `canter-2vcpu-ubuntu-2404` |
-| Large | 4 | 16 GiB | `canter-4vcpu-ubuntu-2404` |
+| Runner | Workflow label | vCPUs | RAM | Per paid minute |
+| --- | --- | --- | --- | --- |
+| Standard | `canter-2vcpu-ubuntu-2404` | 2 | 8 GiB | $0.0009 |
+| Large | `canter-4vcpu-ubuntu-2404` | 4 | 16 GiB | $0.0018 |
 
 Check **CI → Runners** for current availability. If the pool is not ready, new jobs cannot start. An available label does not reserve capacity.
 
-## Execution and billing
+## What counts as paid time?
 
-Each admitted job gets 60 minutes of execution. Queue time and idle capacity do not count. The allowance resets for every job, including separate jobs in one workflow. There is no monthly minute quota. Runner availability and workspace limits still apply.
+Each job gets its own first hour of execution free. Queue time and idle capacity are excluded. Jobs stop after one hour by default. In eligible workspaces, owners can enable paid overrun in **CI settings** with active billing, a verified payment method and a monthly USD cap. A cap alone does not enable spending. Canter measures the additional time in seconds and combines fractional charges across runs.
 
-Jobs stop at one hour by default. Eligible owners can enable paid overrun in **CI settings** with active billing, a verified payment method and a monthly USD cap. A cap alone does not enable spending. Beyond the first hour, Standard costs $0.001 per minute and Large costs $0.002 per minute, billed by the second. An 80-minute job costs $0.02 or $0.04 respectively.
+A 75-minute job on Standard has 15 paid minutes. Its usage charge is 15 × $0.0009, or **$0.0135**. Two separate 45-minute jobs both fit inside their free hour.
 
 At the start of execution, Canter reserves the maximum permitted cost against the monthly UTC cap. The job can run for up to six hours in total, subject to the remaining cap and any shorter workflow timeout. Disabling paid overrun or reducing the cap does not change a running job's agreed deadline.
 
-## Before switching
+A runner keeps the rate it received when it was allocated. You can check that rate in the job details, including for jobs that started before a price change.
 
-Keep longer jobs and required checks on your current runners until you have verified the tools and timing in a [test repository](/docs/ci/setup). If your GitHub plan already covers a job, moving it may not save you money.
+## Estimate a month
+
+| Paid minutes | Standard | Large |
+| ---: | ---: | ---: |
+| 1,000 | $0.90 | $1.80 |
+| 5,000 | $4.50 | $9.00 |
+| 20,000 | $18.00 | $36.00 |
+
+Use the [infrastructure calculator](/pricing/infra?workload=ci) for a different amount. Plan credits and tax are separate.
+
+Try the [manual workflow](/docs/ci/setup) before switching required checks. When comparing [other GitHub Actions runners](/compare/github-actions-runners), subtract each provider’s included minutes or credits first. If your existing plan already covers your jobs, moving them may leave your bill unchanged.

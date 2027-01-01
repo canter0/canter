@@ -1,0 +1,62 @@
+.edge {
+  display: block;
+  align-self: end;
+  flex: 1 1 7em;
+  min-width: 0;
+  pointer-events: none;
+  container-type: inline-size;
+  color: var(--sheet-line, #dedfe4);
+  margin-bottom: -1px;
+  position: relative;
+}
+.contour {
+  display: flex;
+  align-items: stretch;
+  height: min(25cqi, var(--sheet-rise, 36px));
+  background: linear-gradient(var(--sheet-fill, white) 0 0) bottom / 100% 1px no-repeat;
+}
+.contour > svg {
+  width: min(44%, var(--sheet-bend, 64px));
+  height: 100%;
+  flex: none;
+}
+.contour > svg:last-child { transform: scaleX(-1); }
+.contour > span {
+  flex: 1;
+  background: var(--sheet-fill, white);
+  border-top: 1px solid;
+}
+@container (max-width: 48px) {
+  .contour { display: none; }
+}
+
+/* Extend the current destination through the gutter into the sheet. Each
+   inverse corner meets the straight edge one stroke inside the gutter. */
+.joined:is([aria-current=page], [aria-pressed=true]) {
+  position: relative;
+  isolation: isolate;
+}
+.joined:is([aria-current=page], [aria-pressed=true])::before,
+.joined:is([aria-current=page], [aria-pressed=true])::after {
+  content: var(--join-content, "");
+  position: absolute;
+  right: calc(-1 * var(--join));
+  z-index: -1;
+  pointer-events: none;
+}
+.joined:is([aria-current=page], [aria-pressed=true])::before {
+  inset-block: 0;
+  left: 0;
+  background: var(--sheet-fill, white);
+  border: 1px solid var(--sheet-line);
+  border-right: 0;
+  border-radius: .85em 0 0 .85em;
+}
+.joined:is([aria-current=page], [aria-pressed=true])::after {
+  --arc: transparent calc(100% - 1.4px), var(--sheet-line) calc(100% - 1px) calc(100% - .4px), var(--sheet-fill, white) 100%;
+  inset-block: calc(1px - var(--join));
+  width: var(--join);
+  background:
+    radial-gradient(circle var(--join) at left top, var(--arc)) top / 100% var(--join) no-repeat,
+    radial-gradient(circle var(--join) at left bottom, var(--arc)) bottom / 100% var(--join) no-repeat;
+}

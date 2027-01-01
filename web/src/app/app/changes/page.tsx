@@ -8,15 +8,15 @@ import { ContentTransition } from "@/components/site-motion";
 import styles from "@/components/workspace.module.css";
 
 function ActivityScreen() {
-  const { data, error, loading, retry } = useWorkspace();
+  const { data } = useWorkspace();
   return <ContentTransition name="canter-activity-content">
-    {loading ? <p role="status" className={styles.loading}>Loading activity…</p> : error && !data ? <div role="alert" className={styles.error}>Couldn’t load activity. <button onClick={retry}>Try again</button></div> : data ? <ActivityView data={data} /> : null}
+    <ActivityView data={data} />
   </ContentTransition>;
 }
 
 export default function ActivityPage() {
   return <AppShell active="Changes"><section className={styles.contentPage}>
-    <div className={styles.pageHeading} data-motion="reveal"><div><h1>Activity</h1><p>Changes and deployments your agents prepare, and what happened to them.</p></div></div>
+    <div className={styles.pageHeading} data-motion="reveal"><h1>Activity</h1></div>
     <Suspense><ActivityScreen /></Suspense>
   </section></AppShell>;
 }

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import {
   ArrowRight, Box, CalendarDays, ChartNoAxesColumn, ChevronDown, Database, Download, Server, Workflow,
-} from "lucide-react";
+} from "@/components/ui-icons";
 import {
   billingPath, billingStarted, dailyScale, money, periodLabel, usageCSV, usageDate, usageDays,
   type BillingUsage, type BillingState,
@@ -148,6 +148,7 @@ export function BillingUsageView({ state, workspace, workspaceID, canManage }: {
       <ChartNoAxesColumn size={30} strokeWidth={1.5} aria-hidden="true" />
       <h2>No recorded usage yet</h2>
       <p>{started ? "Daily spending will appear here as your resources run."
+        : !state.checkoutEnabled ? "Daily spending will appear here when you start using resources."
         : !canManage ? "A workspace owner can set up billing to start using paid resources."
         : state.checkout && state.checkout.status !== "expired" ? "Finish setting up billing to start using paid resources."
         : "Choose a plan and add a payment method to start using paid resources."}</p>

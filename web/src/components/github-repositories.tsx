@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { WorkspaceGlass } from "./workspace-glass";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { canterFetch } from "@/lib/canter-api";
 import { ProviderIcon } from "./provider-icon";
@@ -22,8 +21,7 @@ const connectionErrors: Record<string, string> = {
 };
 
 export function GitHubPickerButton({ attached, onOpen }: { attached?: boolean; onOpen: () => void }) {
-  return <button type="button" className={styles.trigger} data-glass-host aria-haspopup="dialog" onClick={onOpen}>
-    <WorkspaceGlass surface="selection" />
+  return <button type="button" className={styles.trigger} aria-haspopup="dialog" onClick={onOpen}>
     <ProviderIcon provider="github" />
     {attached ? "Change repository" : "Choose a repository"}
     <WorkspaceIcon name="chevron" width="14" height="14" />
@@ -102,8 +100,7 @@ export function GitHubRepositories({ workspaceId, settingsHref, result, initialF
     if (connected && document.activeElement === closeButton.current) search.current?.focus({ preventScroll: true });
   }, [connected]);
 
-  return <dialog ref={dialog} data-glass-host className={`dashboard-theme ${palette.dialog} ${styles.dialog}`} aria-label="Choose a repository" onCancel={event => { event.preventDefault(); close(onClose); }} onClick={event => { if (event.target === event.currentTarget) close(onClose); }}>
-    <WorkspaceGlass surface="frost" />
+  return <dialog ref={dialog} className={`dashboard-theme ${palette.dialog} ${styles.dialog}`} aria-label="Choose a repository" onCancel={event => { event.preventDefault(); close(onClose); }} onClick={event => { if (event.target === event.currentTarget) close(onClose); }}>
     <div className={palette.searchBar}>
       <ProviderIcon provider="github" />
       {connected ? <label className={palette.inputWrap}>

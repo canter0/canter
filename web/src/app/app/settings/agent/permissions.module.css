@@ -12,9 +12,9 @@
 }
 .heading, .footer, .inherit { justify-content: space-between; }
 .heading { margin: 0 4px; }
-.heading h2 { margin: 0; font-size: 14px; font-weight: 480; color: #c7c7c7; }
+.heading h2 { margin: 0; font-size: 14px; font-weight: 480; color: var(--text-secondary); }
 .heading a { gap: 4px; font-size: 13px; color: var(--text-secondary); }
-.heading a:hover, .reset:hover { color: white; }
+.heading a:hover, .reset:hover { color: var(--ink); }
 .footer {
   margin: 0;
   flex-wrap: wrap;
@@ -24,12 +24,12 @@
   line-height: 18px;
 }
 .footer p { margin: 0; }
-.footer a { color: white; }
+.footer a { color: var(--ink); }
 .actions { margin-left: auto; }
 .reset { font-size: 13px; color: var(--text-secondary); padding: 7px; cursor: pointer; }
-.card .actions button:disabled { background: #1f1f1f; color: #929292; opacity: 1; box-shadow: none; }
+.card .actions button:disabled { background: var(--surface-hover); color: var(--text-subtle); opacity: 1; box-shadow: none; }
 .empty { padding: 18px 20px; gap: 14px; }
-.empty svg, .summary > svg { color: #b5b5b5; }
+.empty svg, .summary > svg { color: var(--text-subtle); }
 .empty span { flex: 1; min-width: 0; }
 .summary {
   display: grid;
@@ -42,7 +42,7 @@
   cursor: pointer;
 }
 .summary::-webkit-details-marker { display: none; }
-.summary:hover { background: #ffffff08; }
+.summary:hover { background: var(--surface-hover); }
 .summary strong, .summary small { display: block; overflow-wrap: anywhere; }
 .summary strong { font-weight: 500; }
 .summary small, .current { color: var(--text-secondary); font-size: 12px; }
@@ -58,7 +58,7 @@
   margin: 0;
   border: none;
   border-radius: 12px;
-  background: #393939;
+  background: #bfc1c9;
   cursor: pointer;
 }
 .inherit input::before {
@@ -70,8 +70,8 @@
   background: white;
   transition: transform 190ms var(--ease-out);
 }
-.inherit input:checked { background: #e6e6e6; }
-.inherit input:checked::before { background: #171717; transform: translateX(14px); }
+.inherit input:checked { background: #28292c; }
+.inherit input:checked::before { background: white; transform: translateX(14px); }
 .inherit:has(:disabled), .inherit input:disabled { cursor: default; }
 @media (forced-colors: active) { .inherit input { appearance: auto; } .inherit input::before { display: none; } }
 @media (max-width: 600px) {

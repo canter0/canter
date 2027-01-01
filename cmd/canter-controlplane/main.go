@@ -62,6 +62,13 @@ func main() {
 	default:
 		log.Fatal("CANTER_CI_RATE_V2_ENABLED must be true or false")
 	}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("CANTER_CI_RATE_V3_ENABLED"))) {
+	case "", "true":
+	case "false":
+		store.SetCIRateV3Enabled(false)
+	default:
+		log.Fatal("CANTER_CI_RATE_V3_ENABLED must be true or false")
+	}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("CANTER_CI_LOG_READER_ENABLED"))) {
 	case "", "false":
 	case "true":
@@ -104,7 +111,11 @@ func main() {
 		log.Fatalf("initialize real Canter engine: %v", err)
 	}
 	nodeGatewayURL := os.Getenv("CANTER_NODE_GATEWAY_URL")
-	service := &controlplane.Service{Store: store, Engine: client, NodeGateway: client, NodeGatewayURL: nodeGatewayURL}
+	regions, err := controlplane.ParseVPSRegions(os.Getenv("CANTER_VPS_REGIONS"), os.Getenv("CANTER_COMPUTE_REGION"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	service := &controlplane.Service{Store: store, Engine: client, VPSRegions: regions, NodeGateway: client, NodeGatewayURL: nodeGatewayURL}
 	workerID, _ := os.Hostname()
 	dispatcher := &controlplane.Dispatcher{Store: store, Engine: client, WorkerID: "control-plane/" + workerID}
 

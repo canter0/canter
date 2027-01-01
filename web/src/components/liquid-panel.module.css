@@ -43,3 +43,22 @@
 .body > :nth-child(5) { --glass-i: 4; }
 .body > :nth-child(n+6) { --glass-i: 5; }
 @media (forced-colors: active) { .surface[data-glass-popup] { outline: 1px solid ButtonText; } }
+
+.surface[data-glass-popup][data-glass-off][data-light] {
+  --ui-text-primary: 32 33 37;
+  --ui-text-secondary: 87 89 96;
+  --ui-text-tertiary: 104 106 113;
+  --ui-tint-secondary: 237 237 241;
+  --ui-tint-tertiary: 245 245 248;
+  --ui-bg-elevated: 255 255 255;
+  --ui-border-secondary: 225 226 231;
+  --ink: #222328;
+  --text-secondary: #676971;
+  --glass-edge: inset 0 0 0 1px #20233814;
+  color-scheme: light;
+  color: var(--ink);
+  background: white;
+  box-shadow: 0 0 0 1px #1c1f3012, 0 2px 5px #11122509, 0 12px 36px #13152015;
+  border-radius: 13px;
+}
+.surface[data-light][data-ending-style] { pointer-events: none; }

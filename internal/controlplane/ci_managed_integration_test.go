@@ -72,6 +72,13 @@ func runCIManagedProvisioningAdmissionCleanup(t *testing.T, paidArm bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	var version string
+	var rate int64
+	err = s.pool.QueryRow(ctx, `SELECT rate_version, rate_micros_per_minute FROM ci_runners
+		WHERE workspace_id=$1 AND id=$2`, workspace, claim.Runner).Scan(&version, &rate)
+	if err != nil || version != pricing.CIRateVersion || rate != 900 {
+		t.Fatalf("incorrect admission price %q, %d micros/min: %v", version, rate, err)
+	}
 	gh, _, ghClient := newGitHubFixtureRepo(t, 123, 789, "financial-tests", "repo")
 	compute := newFakeCIManagedCompute(claim.Spec.Plan.OperationID)
 	engine, _ := newTestEngineAt(t, compute, ghClient, clock)
@@ -180,7 +187,8 @@ func runCIManagedProvisioningAdmissionCleanup(t *testing.T, paidArm bool) {
 	wantDeadline := startedAt.Add(time.Hour)
 	wantGrantMaximum := pricing.CIFreeSeconds
 	if paidArm {
-		wantDeadline = startedAt.Add(80 * time.Minute)
+		// A two-cent cap at 900 microdollars/minute buys 1,333 whole seconds.
+		wantDeadline = startedAt.Add(time.Hour + 1333*time.Second)
 		wantGrantMaximum = pricing.CIMaxRuntimeSeconds
 	}
 	var receipt ciAdmissionReceipt
@@ -199,12 +207,14 @@ func runCIManagedProvisioningAdmissionCleanup(t *testing.T, paidArm bool) {
 	if err := s.pool.QueryRow(ctx, `SELECT COALESCE(SUM(reserved_units),0) FROM ci_budget_reservations WHERE workspace_id=$1 AND runner_id=$2`, workspace, claim.Runner).Scan(&reservedAtAdmission); err != nil {
 		t.Fatal(err)
 	}
-	if paidArm && reservedAtAdmission != 1200000 {
-		t.Fatalf("paid admission reserved %d charge units, want 1200000", reservedAtAdmission)
+	if paidArm && reservedAtAdmission != 1_199_700 {
+		t.Fatalf("paid admission reserved %d charge units, want 1199700", reservedAtAdmission)
 	}
 	if !paidArm && reservedAtAdmission != 0 {
 		t.Fatalf("free admission reserved %d charge units", reservedAtAdmission)
 	}
+	// A rollout change after admission must not reprice the job.
+	s.SetCIRateV3Enabled(false)
 	var original string
 	var assigned *string
 	if err := s.pool.QueryRow(ctx, `SELECT trigger_job_id,assigned_job_id FROM ci_runners WHERE workspace_id=$1 AND id=$2`,
@@ -297,7 +307,7 @@ func runCIManagedProvisioningAdmissionCleanup(t *testing.T, paidArm bool) {
 		}
 		return
 	}
-	if units != 1200000 || cents != 2 || reserved != 0 {
+	if units != 1_080_000 || cents != 1 || reserved != 0 {
 		t.Fatalf("paid settlement units=%d cents=%d reserved=%d", units, cents, reserved)
 	}
 	stoppedAt := snap.ExecutionStoppedAt.UTC().Truncate(time.Microsecond)
@@ -305,7 +315,7 @@ func runCIManagedProvisioningAdmissionCleanup(t *testing.T, paidArm bool) {
 		t.Fatal(err)
 	}
 	units, cents, reserved = ciFinancialTotals(t, s, workspace)
-	if units != 1200000 || cents != 2 || reserved != 0 {
+	if units != 1_080_000 || cents != 1 || reserved != 0 {
 		t.Fatalf("repeated settlement changed financials: units=%d cents=%d reserved=%d", units, cents, reserved)
 	}
 	detail, _, err = s.CIJobRow(ctx, workspace, *assigned)
@@ -330,14 +340,14 @@ func runCIManagedProvisioningAdmissionCleanup(t *testing.T, paidArm bool) {
 		t.Fatal("settled jobs missing from list")
 	}
 	for name, job := range map[string]CIJob{"detail": detail.Job, "list": *listed} {
-		if job.BillableSeconds != 1200 || job.CostMicros != 20000 || job.BillingPending {
+		if job.BillableSeconds != 1200 || job.CostMicros != 18000 || job.BillingPending {
 			t.Fatalf("%s assigned cost=%+v", name, job)
 		}
 	}
 	if triggerRow.BillableSeconds != 0 || triggerRow.CostMicros != 0 || triggerRow.BillingPending {
 		t.Fatalf("trigger inherited assigned cost: %+v", triggerRow)
 	}
-	stripe.expectedMeterValue = "2"
+	stripe.expectedMeterValue = "1"
 	if err := gateway.DispatchUsage(ctx, s); err != nil {
 		t.Fatal(err)
 	}

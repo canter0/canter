@@ -23,7 +23,6 @@ import type { Wren } from "@/lib/wrens";
 import { WorkspaceIcon } from "./workspace-icon";
 import { WorkspaceGlass } from "./workspace-glass";
 import { ProviderIcon } from "./provider-icon";
-import { MotionPresence } from "./motion-presence";
 import { WrenAppsMenu } from "./wren-apps-menu";
 import shared from "./workspace.module.css";
 import styles from "./operator-workspace.module.css";
@@ -40,8 +39,12 @@ const subscribeHint = (onChange: () => void) => {
 
 type Props = { wrens?: Wren[]; sharedConversation?: boolean; wrenApps?: boolean; apps?: boolean; conversationId?: string; managedModel?: boolean; replying?: boolean; recipient?: string; draft: string; onChange: (text: string) => void; onSend: () => void; onStop: () => void; running: boolean; stopLabel?: string; stopping?: boolean; disabled: boolean; sending: boolean; inputRef: RefObject<HTMLTextAreaElement | null>; model?: string; onModelChange: (model: string) => void; modelOptions: Record<string, OperatorModelOptions>; onModelOptionsChange: (model: string, options: OperatorModelOptions) => void; onSelect: (surface: OperatorSurface) => void; attachments: OperatorAttachment[]; onAttachments: (items: OperatorAttachment[]) => void; onClearContext: () => void; context: OperatorSurface | null; contextReply?: string; repositorySettings?: (mentionAt: number) => string };
 export function OperatorComposer({ wrens = [], sharedConversation = false, wrenApps = false, apps = false, conversationId, draft, onChange, onSend, onStop, running, stopLabel = "Stop response", stopping, disabled, sending, inputRef, model, onModelChange, modelOptions, onModelOptionsChange, onSelect, attachments, onAttachments, context, contextReply, repositorySettings, onClearContext, recipient, replying = false, managedModel = false, placeholder, dictationScope }: Props & {placeholder?:string;dictationScope?:string}) {
-  const [menu, setMenu] = useState<"context" | "model" | "apps" | null>(null);
+  const [menu, setMenu] = useState<"context" | "model" | null>(null);
+  // Keep the last pane mounted while the glass collapses back into the plus.
+  const [showApps, setShowApps] = useState(false);
+  const appsEnabled = wrenApps || apps;
   const { data } = useWorkspace();
+  const inApps = showApps && appsEnabled && !!data;
   const ready = useSyncExternalStore(subscribeReady, clientReady, serverReady);
   const hintKey = `canter:composer-hint-dismissed:${data?.account.id ?? "local"}`;
   const hintDismissed = useSyncExternalStore(subscribeHint, () => {
@@ -92,7 +95,7 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
     if (choice.kind === "apps") {
       onChange(draft.slice(0, mention.start) + draft.slice(mention.end));
       setMentionDismissed(true);
-      setMenu("apps");
+      openApps();
       return;
     }
     const token = `@${choice.token} `;
@@ -102,7 +105,7 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
     requestAnimationFrame(() => { inputRef.current?.focus(); inputRef.current?.setSelectionRange(next,next); });
   }
   function openApps() {
-    setMenu("apps"); setMentionDismissed(true);
+    setShowApps(true); setMenu("context"); setMentionDismissed(true);
   }
   const dictation = useWrenDictation({workspaceId:data?.workspace.id,conversationId,draftScope:dictationScope,accountId:data?.account.id,disabled:disabled||sending,onTranscript:text=>{
     const next=appendDictationDraft(inputRef.current?.value??draft,text);
@@ -114,18 +117,16 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
   const [reading, setReading] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [attachmentErrors, setAttachmentErrors] = useState<string[]>([]);
-  const attachPopup = useLiquidPanel("grow", "bottom");
+  const attachAnimation = useLiquidPanel("grow", "bottom");
+  const attachPopup = wrenApps || sharedConversation ? attachAnimation : null;
   const contextMenu = useRef<HTMLDivElement>(null);
-  const appsMenu = useRef<HTMLDivElement>(null);
   const closeMenu = useCallback(() => setMenu(null), []);
   const changeModelMenu = useCallback((open: boolean) => setMenu(open ? "model" : null), []);
   const hintId = useId();
   const warningId = useId();
   const uploadHintId = useId();
   const contextLabelId = useId();
-  usePopover(menu === "context", contextMenu, closeMenu);
-  usePopover(menu === "apps", appsMenu, closeMenu);
-  const appsEnabled = wrenApps || apps;
+  usePopover(menu === "context", contextMenu, closeMenu, inApps ? "navigate" : "dismiss");
   const fileInput = useRef<HTMLInputElement>(null);
   const addButton = useRef<HTMLButtonElement>(null);
   const readLock = useRef(false);
@@ -147,6 +148,12 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
       const previous = input.getBoundingClientRect().height;
       resizeAnimation.current?.cancel();
       input.style.height = "0px";
+      // A phone's inline controls take half the writing space. Once the
+      // draft reaches three lines, keep the wider layout until it clears.
+      if (!input.value) input.form?.removeAttribute("data-expanded-draft");
+      else if (window.matchMedia("(max-width: 480px)").matches && input.scrollHeight > 52) {
+        input.form?.setAttribute("data-expanded-draft", "");
+      }
       const height = Math.min(220, Math.max(28, input.scrollHeight));
       input.style.height = `${height}px`;
       if (Math.abs(height - previous) > 1 && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -188,14 +195,14 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
   return <div className={styles.promptCard} data-operator-composer data-dragging={dragging} data-sending={sending} data-running={running} onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); event.dataTransfer.dropEffect = sending || attachmentFull ? "none" : "copy"; setDragging(!sending); } }} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false); }} onDrop={event => { setDragging(false); const files = transferredFiles(event.dataTransfer); if (files.length) { event.preventDefault(); void attach(files); } }}>
     {mention && wrenPicker ? <WrenMentionPicker wrens={wrens} shared={sharedConversation} query={mention.query} blockedConversation={sharedConversation && mention.category === "conversations"} inputRef={inputRef} onPick={pickWrenMention} onClose={() => setMentionDismissed(true)}/> : mention ? <GitHubMentionPicker settingsHref={repositorySettings?.(mention.end)} workspaceId={data?.workspace.id} query={mention.query} category={mention.category} systems={(data?.systems ?? []).map(item => item.contract.metadata.name)} deployments={data?.initialDeployments ?? []} conversations={sharedConversation ? [] : data?.conversations ?? []} inputRef={inputRef} onPick={pickMention} onClose={() => setMentionDismissed(true)} /> : null}
     <form className={styles.promptForm} data-glass-host data-has-apps={appsEnabled||undefined} aria-busy={sending || reading || dictation.busy} onSubmit={event => { event.preventDefault(); sendNormally(); }}>
-      <WorkspaceGlass surface="frost" />
-      <div className={styles.composerInput}>
+      {(wrenApps || sharedConversation) && <WorkspaceGlass surface="frost" />}
       {attachments.length ? <OperatorAttachments items={attachments} disabled={sending || reading} onRemove={id => onAttachments(attachments.filter(item => item.id !== id))} /> : null}
+      <div className={styles.composerInput}>
       {reading ? <p className={styles.attachmentStatus} role="status">Preparing attachments…</p> : null}
       <textarea ref={inputRef} aria-label={recipient ? `Message ${recipient}` : "Message Canter"} aria-controls={mention ? "context-mention-picker" : undefined} aria-haspopup="dialog" placeholder={contextReply ?? placeholder ?? (replying ? "Reply to message…" : recipient ? `Message ${recipient}…` : "Ask Canter anything…")} aria-describedby={[showHint && hintId, secretWarning && warningId].filter(Boolean).join(" ") || undefined} rows={1} value={draft} readOnly={sending} maxLength={20000} onChange={event => { onChange(event.target.value); setCaret(event.target.selectionStart); setMentionDismissed(false); }} onSelect={event => setCaret(event.currentTarget.selectionStart)} onPaste={event => { const files = transferredFiles(event.clipboardData); if (files.length) { event.preventDefault(); void attach(files); } }} onKeyDown={event => { if (event.defaultPrevented) return; if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); if (!event.repeat) sendNormally(); } }} />
       {context?.kind === "repository" && context.repository && repositorySettings ? (
         <div className={styles.repositoryBean} data-glass-host>
-          <WorkspaceGlass surface="selection" />
+          {(wrenApps || sharedConversation) && <WorkspaceGlass surface="selection" />}
           <button type="button" disabled={sending} aria-label={`Change repository ${context.repository}`} title={context.repository} aria-haspopup="dialog" onClick={() => onSelect({ kind: "github" })}>
             <ProviderIcon provider="github" /><span>{context.repository}</span><WorkspaceIcon name="down" width="13" height="13" />
           </button>
@@ -204,7 +211,7 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
           </button>
         </div>
       ) : context ? <button className={styles.contextPill} data-glass-host type="button" aria-label={context.kind === "repository" && context.repository ? `Remove repository ${context.repository}` : "Remove context"} title="Remove context" onClick={onClearContext}>
-        <WorkspaceGlass surface="selection" />
+        {(wrenApps || sharedConversation) && <WorkspaceGlass surface="selection" />}
         {context.kind === "repository" ? <ProviderIcon provider="github" /> : <WorkspaceIcon name={context.kind === "conversation" ? "message" : "file"} width="13" height="13" />}
         {context.kind === "conversation" ? data?.conversations.find(item => item.id === context.id)?.title ?? "Conversation" : context.path?.split("/").at(-1) ?? context.repository ?? context.system ?? surfaceLabels[context.kind]}
         <WorkspaceIcon name="close" width="12" height="12" />
@@ -212,8 +219,12 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
       {secretWarning ? <p id={warningId} className={styles.attachmentStatus} role="status">This message may contain a secret. Remove it before sending, or choose Send anyway. <button type="button" className={styles.secretOverride} disabled={!canSend || sending} onClick={() => { if (canSend && !sending) onSend(); }}>Send anyway</button></p> : null}
       </div>
       <div className={styles.promptToolbar} onPointerDownCapture={pullControl}><div className={styles.promptControls}>
-        <div ref={contextMenu} className={styles.composerAddAnchor}><button ref={addButton} data-glass-host type="button" className={`${shared.iconButton} ${styles.composerAdd}`} aria-label="Attach files or add context" title="Attach files or add context" aria-haspopup="menu" aria-expanded={menu === "context"} disabled={sending} onClick={() => setMenu(menu === "context" ? null : "context")}><LiquidAnchor popup={attachPopup} /><WorkspaceIcon name="plus" /></button>
-          <LiquidPanel open={menu === "context"} popup={attachPopup} side="top" className={`${shared.contextMenu} ${styles.composerMenu} ${styles.contextPicker}`} role="menu" aria-label="Attach files or add context" onKeyDown={event => { event.currentTarget.dataset.keyboard = ""; moveMenuFocus(event); }} onPointerMove={focusMenuItemUnderPointer}>
+        <div ref={contextMenu} className={styles.composerAddAnchor}><button ref={addButton} data-glass-host type="button" className={`${shared.iconButton} ${styles.composerAdd}`} aria-label="Attach files or add context" title="Attach files or add context" aria-haspopup={inApps && menu === "context" ? "dialog" : "menu"} aria-expanded={menu === "context"} disabled={sending} onClick={() => { if (menu !== "context") setShowApps(false); setMenu(menu === "context" ? null : "context"); }}><LiquidAnchor popup={attachPopup} /><WorkspaceIcon name="plus" /></button>
+          <LiquidPanel data-light={(!wrenApps && !sharedConversation && !inApps) || undefined} open={menu === "context"} popup={attachPopup} side="top" className={`${shared.contextMenu} ${styles.composerMenu} ${styles.contextPicker}`} role={inApps ? "dialog" : "menu"} aria-label={inApps ? (sharedConversation ? "Apps for this room" : "Apps for this chat") : "Attach files or add context"}
+            onKeyDown={inApps ? undefined : event => { event.currentTarget.dataset.keyboard = ""; moveMenuFocus(event); }}
+            onPointerMove={inApps ? undefined : focusMenuItemUnderPointer}>
+            {inApps ? <WrenAppsMenu workspaceId={data.workspace.id} conversationId={conversationId} onClose={closeMenu}
+              onBack={() => setShowApps(false)}/> : <>
             <button type="button" role="menuitem" tabIndex={-1} className={styles.uploadItem} aria-describedby={uploadHintId} onClick={() => { setMenu(null); fileInput.current?.click(); requestAnimationFrame(() => addButton.current?.focus()); }}>
               <WorkspaceIcon name="attachment" />
               <span>Upload images or files
@@ -229,14 +240,14 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
             </div>
             {appsEnabled ? <><div className={styles.menuDivider} role="separator" /><button type="button" role="menuitem" tabIndex={-1} onClick={openApps}><WorkspaceIcon name="apps"/>Apps and connections</button></> : null}
 
+            </>}
           </LiquidPanel>
         </div>
-        {appsEnabled?<div ref={appsMenu} className={styles.menuAnchor}><MotionPresence open={menu==="apps"}>{data?<WrenAppsMenu workspaceId={data.workspace.id} conversationId={conversationId} onClose={closeMenu}/>:null}</MotionPresence></div>:null}
       </div><div className={styles.promptControls}>
         <WrenDictationControl dictation={dictation}/>
         {running && canSend ? <button type="button" className={styles.stopCircle} aria-label={stopping ? "Requesting stop" : stopLabel} title={`${stopLabel} · Completed operations remain saved`} disabled={!ready || stopping} onClick={onStop}><span /></button> : null}
         <button type={showStop ? "button" : "submit"} className={styles.primaryAction} data-glass-host data-stop={showStop} aria-label={showStop ? stopping ? "Requesting stop" : stopLabel : sending ? "Sending message" : "Send message"} title={showStop ? `${stopLabel} · Completed operations remain saved` : "Send message · Enter"} disabled={showStop ? !ready || stopping : !canSend || sending || secretWarning} onClick={showStop ? onStop : undefined}>
-          <WorkspaceGlass />
+          {(wrenApps || sharedConversation) && <WorkspaceGlass />}
           <span className={styles.actionGlyph} data-visible={!showStop}><WorkspaceIcon name="arrow" width="18" height="18" /></span>
           <span className={styles.actionGlyph} data-visible={showStop}><span className={styles.stopSquare} /></span>
         </button></div></div>
@@ -245,7 +256,7 @@ export function OperatorComposer({ wrens = [], sharedConversation = false, wrenA
     </form>
     <div className={styles.composerMeta} data-managed-model={managedModel || undefined}>
       {!managedModel ? <OperatorModelPicker model={model} onChange={onModelChange} options={modelOptions} onOptionsChange={onModelOptionsChange} open={menu === "model"} onOpenChange={changeModelMenu} disabled={sending} /> : null}
-      <div className={styles.composerHintReveal} data-visible={showHint} aria-hidden={!showHint}><div>
+      <div className={styles.composerHintReveal} data-status={!!statusHint || undefined} data-visible={showHint} aria-hidden={!showHint}><div>
         <p id={hintId} className={styles.composerHint} role="status">{statusHint || <>
           <span className="sr-only">Enter to send · Shift + Enter for a new line</span>
           <span aria-hidden="true">↵ Send</span>

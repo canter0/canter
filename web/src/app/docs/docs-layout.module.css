@@ -1,6 +1,7 @@
 .shell {
   display: flow-root;
   min-height: 100vh;
+  color: var(--color-fd-foreground);
   background: var(--color-fd-background);
 }
 
@@ -22,3 +23,30 @@
     padding-inline: 2px;
   }
 }
+
+.shell {
+  --color-fd-background: #0b0f0e;
+  --color-fd-foreground: #f0f3ed;
+  --color-fd-muted-foreground: #acb8b2;
+  --color-fd-primary: #c2f5b0;
+  --color-fd-primary-foreground: #12230f;
+  --color-fd-border: #29322e;
+  --color-fd-card: #121915;
+  --color-fd-muted: #171f1b;
+  --color-fd-secondary: #151d19;
+  --color-fd-accent: #1f2b23;
+  --color-fd-accent-foreground: #eff6ed;
+  --color-fd-popover: #141a17;
+  --color-fd-ring: #c2f5b0;
+  --focus: #c2f5b0;
+  color-scheme: dark;
+  font-family: var(--font-interface);
+  letter-spacing: -.012em;
+  -webkit-font-smoothing: antialiased;
+}
+.shell :global(#nd-sidebar) { background-color: #101512; }
+.shell :global(#nd-sidebar) a[aria-current="page"] { color: #ddf8d1; background: #203125; }
+.shell article > h1 { font: 400 clamp(40px, 4.5vw, 60px)/1.1 "Canter Display", sans-serif; letter-spacing: -.04em; }
+.shell article :is(h2,h3) { font-weight: 530; letter-spacing: -.03em; }
+.shell :is(code,pre,kbd) { font-family: "Canter Mono", ui-monospace, monospace; letter-spacing: 0; }
+.shell ::selection { color: #0b0f0e; background: #c2f5b0; }

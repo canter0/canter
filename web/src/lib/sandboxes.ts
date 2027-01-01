@@ -31,8 +31,15 @@ export type FileUpload = { id: string; path: string; size: number; offset: numbe
 export function sandboxHourlyCents(monthlyCents: number) {
   return `$${(monthlyCents / 720 / 100).toFixed(4)} / awake hour`;
 }
+export function freeTime(seconds: number) {
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  if (seconds <= 0) return "0 min";
+  if (seconds < 60) return "<1 min";
+  return [hours ? `${hours} h` : "", minutes ? `${minutes} min` : ""].filter(Boolean).join(" ");
+}
 export function freeHoursText(used: number, limit: number) {
-  return `${Math.floor(used / 3600)} of ${Math.floor(limit / 3600)} free hours this month`;
+  return `${freeTime(limit - used)} of ${freeTime(limit)} free time left this month`;
 }
 export function formatMiB(mib: number) {
   return mib >= 1024 ? `${(mib / 1024).toFixed(0)} GiB` : `${mib} MiB`;

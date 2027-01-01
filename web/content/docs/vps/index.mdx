@@ -1,18 +1,28 @@
 ---
-title: VPS Hosting
-description: Web service, Postgres, and public HTTPS deployed as one reviewable System — flat $3/unit/month.
+title: Virtual private servers
+description: Choose a VPS size, pair the Canter CLI and review your machine before you approve it.
 ---
 
-Canter VPS hosting runs your app as a **System**: a web service, its Postgres database, and a public HTTPS endpoint described and deployed together. Flat pricing — **$3 per unit per month** — and every mutation is a reviewable immutable Change.
+In [Studio](/app/vps), choose a size and region, then run the pairing command in your terminal. The Canter CLI opens a browser tab to confirm your computer. Review the available machine and price before approving it.
 
-| Size | vCPUs | RAM | Monthly |
-| --- | --- | --- | --- |
-| `1x1` | 1 | 1 GiB | $3 |
-| `2x2` | 2 | 2 GiB | $6 |
-| `2x4` | 2 | 4 GiB | $12 |
-| `4x8` | 4 | 8 GiB | $24 |
+## Server sizes
 
-## The operating model
+| Size | vCPUs | RAM | Disk | Estimate for 720 hours |
+| --- | ---: | ---: | ---: | ---: |
+| Nano | 1 | 512 MiB | 10 GiB | $3 |
+| Micro | 1 | 1 GiB | 15 GiB | $3 |
+| Small | 1 | 2 GiB | 20 GiB | $6 |
+| Medium | 2 | 4 GiB | 40 GiB | $12 |
+| Large | 4 | 8 GiB | 80 GiB | $24 |
+| XLarge | 8 | 16 GiB | 160 GiB | $48 |
+
+These sizes set minimum requirements. An available machine can be larger. The final quote uses its actual CPU and memory. You can also request a custom size.
+
+VPS compute costs $3 per [unit](/docs/general/billing) per 720 hours. Billing starts at approval and continues until deletion is verified, including time the server spends stopped. [Estimate a server](/pricing/infra?workload=vps).
+
+## Deploying an app
+
+Canter can also manage an app as a System with a web service, Postgres database and public HTTPS endpoint.
 
 - **[Deployments](/docs/vps/deployments)** — the first deploy: artifact, draft, human approval, health-checked release. Agents can draft but can never apply first deployments.
 - **[Updates](/docs/vps/updates)** — new versions ship as artifact-backed Changes through the same approval path; rollback is a first-class operation.

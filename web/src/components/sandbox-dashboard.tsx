@@ -1,18 +1,19 @@
 "use client";
 
 import Link from "next/link";
+import { StudioCreate } from "./studio-create";
 import { SandboxStart, sandboxDraft } from "./sandbox-start";
 import { useMemo, useRef, useState } from "react";
 import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "@ui-sdk/react/menu";
 import { Meter, MeterIndicator, MeterTrack } from "@ui-sdk/react/meter";
-import { SegmentedControl, SegmentedControlIndicator, SegmentedControlItem } from "@ui-sdk/react/segmented-control";
+import { StatusFilters } from "./status-filters";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@ui-sdk/react/tooltip";
 import { DashboardRequestDialog, type DashboardRequestSource } from "@/components/dashboard-request-action";
 import { WorkspaceIcon } from "@/components/workspace-icon";
 import { relativeTime } from "@/lib/canter-api";
 import { sandboxRequestPrompt, type SandboxRequestAction } from "@/lib/dashboard-request-prompts";
 import type { OperatorSurface } from "@/lib/operator-api";
-import { sandboxHourlyCents, sandboxPhaseText, type Sandbox, type SandboxListResponse } from "@/lib/sandboxes";
+import { freeTime, freeHoursText, sandboxPhaseText, type Sandbox, type SandboxListResponse } from "@/lib/sandboxes";
 import { useWorkspace } from "@/components/workspace-context";
 import { workspaceDisplayName } from "@/lib/workspace-selection";
 import { useWrenResource, workBase } from "@/lib/wren-work";
@@ -82,18 +83,14 @@ export function SandboxDashboard({ workspaceId, onSelect, onRequest }: { workspa
   const result = list.data;
   const sandboxes = useMemo(() => result?.sandboxes ?? [], [result]);
 
-  const counts = useMemo(() => {
-    const byGroup: Record<Filter, number> = { all: sandboxes.length, running: 0, asleep: 0, attention: 0, changing: 0, deleted: 0 };
-    for (const sandbox of sandboxes) byGroup[groupOf(sandbox.phase)]++;
-    return byGroup;
-  }, [sandboxes]);
-  const runningRate = sandboxes.filter(sandbox => sandbox.phase === "ready").reduce((sum, sandbox) => sum + hourly(sandbox), 0);
-  const shownFilters = filters.filter(item => item.value === "all" || item.value === filter || counts[item.value] > 0);
-
   const needle = search.trim().toLowerCase();
-  const visible = sandboxes
-    .filter(sandbox => filter === "all" || groupOf(sandbox.phase) === filter)
-    .filter(sandbox => !needle || [sandbox.name, sandbox.id, sandbox.size, sandbox.createdByName ?? ""].some(value => value.toLowerCase().includes(needle)))
+  const matches = sandboxes.filter(sandbox => !needle || [sandbox.name, sandbox.id, sandbox.size, sandbox.createdByName ?? ""].some(value => value.toLowerCase().includes(needle)));
+  const counts: Record<Filter, number> = { all: matches.length, running: 0, asleep: 0, attention: 0, changing: 0, deleted: 0 };
+  for (const sandbox of matches) counts[groupOf(sandbox.phase)]++;
+  const running = sandboxes.filter(sandbox => sandbox.phase === "ready");
+  const runningRate = running.reduce((sum, sandbox) => sum + hourly(sandbox), 0);
+  const shownFilters = filters.filter(item => item.value === "all" || item.value === filter || sandboxes.some(box => groupOf(box.phase) === item.value));
+  const visible = matches.filter(sandbox => filter === "all" || groupOf(sandbox.phase) === filter)
     .sort((a, b) => sort === "name" ? a.name.localeCompare(b.name) : sort === "cost" ? hourly(b) - hourly(a) : activityTime(b) - activityTime(a));
 
   function ask(sandbox: Sandbox, action: SandboxRequestAction) {
@@ -103,14 +100,16 @@ export function SandboxDashboard({ workspaceId, onSelect, onRequest }: { workspa
     else setDialog({ source: { accountId: data.account.id, workspaceId, workspaceName: workspaceDisplayName(data.workspace.name) }, prompt, id: sandbox.id });
   }
 
-  const freeUsed = result ? Math.floor(result.freeUsage.usedSeconds / 3600) : 0;
-  const freeLimit = result ? Math.max(1, Math.floor(result.freeUsage.limitSeconds / 3600)) : 1;
+  const { usedSeconds = 0, limitSeconds = 0, unlimited = false } = result?.freeUsage ?? {};
+  const freeLabel = unlimited ? `${freeTime(usedSeconds)} used this month` : freeHoursText(usedSeconds, limitSeconds);
+  const tones = { running: "good", changing: "live", attention: "bad", asleep: undefined, deleted: undefined, all: undefined } as const;
 
+  const create = writable && result?.enabled && !onSelect && !onRequest ? <StudioCreate kind="sandbox" boxes={list} /> : null;
   return <section className={styles.root} aria-label="Sandboxes dashboard">
     <header className={shared.pageHeading} data-motion="reveal">
       <h1>Computers</h1>
-      {sandboxes.length && writable && result?.enabled ? <Link href={sandboxDraft("computer")} className={shared.primaryButton}><WorkspaceIcon name="plus" width="16" height="16" />Ask Canter</Link> : null}
-      {!sandboxes.length && result && <span className={styles.allowance}>{freeUsed} h used{!result.freeUsage.unlimited && ` of ${freeLimit} free hours`} this month</span>}
+      {sandboxes.length && writable && result?.enabled ? create ?? <Link href={sandboxDraft("computer")} className={shared.primaryButton}><WorkspaceIcon name="plus" width="16" height="16" />Ask Canter</Link> : null}
+      {!sandboxes.length && result && <span className={styles.allowance}>{freeLabel}</span>}
     </header>
 
     {list.error ? <div role="alert" className={shared.error}>{result ? "Couldn’t refresh sandboxes. Showing the last loaded list. " : ""}{list.error} <button onClick={list.refresh}>Try again</button></div> : null}
@@ -118,36 +117,31 @@ export function SandboxDashboard({ workspaceId, onSelect, onRequest }: { workspa
 
     {!result ? (list.error ? null : <div className={styles.skeleton} role="status" aria-label="Loading sandboxes"><span /><span /><span /></div>) : sandboxes.length ? <>
       <dl className={styles.stats}>
-        <div><dt>Running</dt><dd><span className={styles.dot} data-tone="running" />{counts.running}</dd></div>
-        <div><dt>Asleep</dt><dd><span className={styles.dot} data-tone="asleep" />{counts.asleep}</dd></div>
-        <div><dt>Attention</dt><dd><span className={styles.dot} data-tone={counts.attention ? "attention" : "asleep"} />{counts.attention}</dd></div>
-        <div><dt>Running cost</dt><dd className={styles.mono}>{runningRate ? `$${(runningRate / 100).toFixed(3)}/h` : "$0/h"}</dd></div>
+        <div>
+          <dt>Running cost</dt>
+          <dd>{runningRate ? `$${(runningRate / 100).toFixed(4)}` : "$0"}<small> / hour</small></dd>
+          <small>{running.length} running · {running.filter(box => box.tier === "paid").length} paid</small>
+        </div>
         <div className={styles.usage}>
-          <dt>Free hours</dt>
-          <dd>
-            {result.freeUsage.unlimited ? <span className={styles.mono}>Unlimited<small> · {freeUsed} h used this month</small></span> : <>
-              <span className={styles.mono}>{freeUsed}<small> / {freeLimit} h</small></span>
-              <Meter value={Math.min(freeUsed, freeLimit)} max={freeLimit} aria-label={`${freeUsed} of ${freeLimit} free hours used this month`} className={styles.meter}>
-                <MeterTrack className={styles.meterTrack}><MeterIndicator className={styles.meterIndicator} /></MeterTrack>
-              </Meter>
-            </>}
+          <dt>Free time left this month</dt>
+          <dd>{unlimited ? "Unlimited" : freeTime(limitSeconds - usedSeconds)}
+            {!unlimited && <small> of {freeTime(limitSeconds)}</small>}
           </dd>
+          {unlimited ? <small>{freeLabel}</small> : limitSeconds > 0 &&
+            <Meter value={Math.max(0, limitSeconds - usedSeconds)} max={limitSeconds} aria-label="Free time left this month" aria-valuetext={freeLabel} className={styles.meter}>
+              <MeterTrack className={styles.meterTrack}><MeterIndicator className={styles.meterIndicator} /></MeterTrack>
+            </Meter>}
         </div>
       </dl>
-
       <div className={styles.toolbar}>
-          <SegmentedControl value={filter} onValueChange={value => { if (value) setFilter(value); }} aria-label="Filter by state" className={styles.segments}>
-            <SegmentedControlIndicator className={styles.segmentIndicator} />
-            {shownFilters.map(item => <SegmentedControlItem key={item.value} value={item.value} className={styles.segment}>
-              {item.label}<span className={styles.count}>{counts[item.value]}</span>
-            </SegmentedControlItem>)}
-          </SegmentedControl>
           <SandboxSearch label="Search sandboxes" placeholder="Search name, size, creator" value={search} onChange={setSearch} shortcut={onSelect ? undefined : "/"} />
           <SandboxSelect label="Sort sandboxes" value={sort} onChange={value => setSort(value as Sort)} options={sorts} className={styles.sort} />
         </div>
 
+        <StatusFilters label="Filter by state" value={filter} onChange={setFilter}
+          options={shownFilters.map(item => ({ ...item, count: counts[item.value], tone: tones[item.value] }))} />
         {visible.length ? <div className={styles.listWrap}>
-          <div className={styles.listHead} aria-hidden="true"><span /><span>Name</span><span>State</span><span>Machine</span><span>Last activity</span><span>Rate</span><span /></div>
+          <div className={styles.listHead} aria-hidden="true"><span /><span>Name</span><span>State</span><span>Machine</span><span>Last activity</span><span>Awake rate</span><span /></div>
           <ul className={styles.list}>{visible.map(sandbox => <SandboxRow
             key={sandbox.id}
             sandbox={sandbox}
@@ -160,7 +154,8 @@ export function SandboxDashboard({ workspaceId, onSelect, onRequest }: { workspa
           <p>No matching sandboxes</p>
           <button type="button" className={shared.secondaryButton} onClick={() => { setSearch(""); setFilter("all"); }}>Clear filters</button>
         </div>}
-    </> : <SandboxStart kind="computer" available={result.enabled} writable={writable} />}
+    </> : <SandboxStart kind="computer" available={result.enabled}
+      writable={writable && (result.enabled || !!onSelect || !!onRequest)} action={create} />}
     {dialog && !onRequest ? <DashboardRequestDialog source={dialog.source} prompt={dialog.prompt} surface={{ kind: "sandbox", id: dialog.id }} onClose={() => setDialog(null)} /> : null}
   </section>;
 }
@@ -192,7 +187,8 @@ function SandboxRow({ sandbox, writable, onSelect, onAsk }: { sandbox: Sandbox; 
       {sandbox.hasCheckpoint || sandbox.snapshotId ? <span className={styles.chip}>Saved</span> : null}
     </span>
     <span className={styles.activity}>{lastActive(sandbox.lastUsedAt)}{sandbox.createdByName ? <small>by {sandbox.createdByName}</small> : null}</span>
-    <span className={styles.rate}>{sandbox.tier === "paid" ? sandbox.phase === "asleep" && sandbox.hasCheckpoint ? "Compute stopped" : sandboxHourlyCents(sandbox.monthlyCents) : "Free tier"}</span>
+    <span className={styles.rate}>{group === "deleted" ? "—" : sandbox.tier === "paid"
+      ? sandbox.phase === "asleep" && sandbox.hasCheckpoint ? "Stopped" : `$${(hourly(sandbox) / 100).toFixed(4)}/h` : "Free tier"}</span>
   </>;
 
   if (!items.length) return <li className={styles.row} data-tone={group}>{row}<span /></li>;

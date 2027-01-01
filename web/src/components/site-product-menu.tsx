@@ -1,19 +1,14 @@
 "use client";
 
+import { ArrowRight, Menu } from "./ui-icons";
 import Link from "next/link";
 import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
-import { publicProducts, type PublicProductId } from "@/lib/public-products";
+import { productFamilies, publicProducts } from "@/lib/public-products";
 import { MotionPresence } from "./motion-presence";
-import { useHoverPreview } from "./use-hover-preview";
+import { MachineIcon } from "./machine-art";
 import { useMediaQuery } from "./use-media-query";
-import { WorkspaceIcon, type WorkspaceIconName } from "./workspace-icon";
+import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./site-product-menu.module.css";
-
-const products: { id: string; label: string; icon: WorkspaceIconName; links: PublicProductId[] }[] = [
-  { id: "sandboxes", label: "Sandboxes", icon: "sandboxTerminal", links: ["computers", "super-sandboxes", "saved-environments"] },
-  { id: "vps", label: "VPS", icon: "serverStack", links: ["vps", "apps"] },
-  { id: "ci", label: "CI", icon: "workflowCheck", links: ["ci", "ci-workspace"] },
-];
 
 export function SiteProductMenu({ bookingURL }: { bookingURL: string }) {
   const [open, setOpen] = useState<"hover" | "manual" | null>(null);
@@ -22,15 +17,7 @@ export function SiteProductMenu({ bookingURL }: { bookingURL: string }) {
   const root = useRef<HTMLElement>(null);
   const desktopTrigger = useRef<HTMLButtonElement>(null);
   const mobileTrigger = useRef<HTMLButtonElement>(null);
-  const choices = useRef<HTMLDivElement>(null);
-  const detail = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [preview, select] = useHoverPreview(Boolean(open), mobile, choices, detail, {
-    optionAttribute: "data-product-option",
-    retainOnLeave: true,
-  });
-  const selected = products.find(product => product.id === preview) ?? products[0];
-
   const cancelClose = useCallback(() => {
     if (closeTimer.current !== null) clearTimeout(closeTimer.current);
     closeTimer.current = null;
@@ -64,7 +51,6 @@ export function SiteProductMenu({ bookingURL }: { bookingURL: string }) {
 
   function openMenu(mode: "hover" | "manual") {
     cancelClose();
-    if (!open) select(products[0].id);
     setOpen(mode);
   }
 
@@ -73,17 +59,15 @@ export function SiteProductMenu({ bookingURL }: { bookingURL: string }) {
     else openMenu("manual");
   }
 
-  function moveTab(event: KeyboardEvent<HTMLDivElement>) {
-    const nextKey = mobile ? "ArrowRight" : "ArrowDown";
-    const previousKey = mobile ? "ArrowLeft" : "ArrowUp";
-    if (![nextKey, previousKey, "Home", "End"].includes(event.key)) return;
-    const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("[role=tab]"));
-    const current = tabs.findIndex(tab => tab === event.target);
-    if (current < 0) return;
+  function moveLink(event: KeyboardEvent<HTMLDivElement>) {
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+    const links = Array.from(event.currentTarget.querySelectorAll("a")).filter(link => link.offsetHeight);
+    const index = links.findIndex(link => link === event.target);
+    if (index < 0) return;
     event.preventDefault();
-    const next = event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1
-      : (current + (event.key === nextKey ? 1 : -1) + tabs.length) % tabs.length;
-    tabs[next]?.focus();
+    const next = event.key === "Home" ? 0 : event.key === "End" ? links.length - 1
+      : (index + (event.key === "ArrowDown" ? 1 : -1) + links.length) % links.length;
+    links[next]?.focus();
   }
 
   return (
@@ -108,37 +92,15 @@ export function SiteProductMenu({ bookingURL }: { bookingURL: string }) {
         Product <WorkspaceIcon className={styles.caret} name="down" width={14} height={14} />
       </button>
       <button ref={mobileTrigger} type="button" className={styles.mobileTrigger} aria-label="Site navigation" aria-expanded={Boolean(open)} aria-controls={open ? id : undefined} onClick={toggle}>
-        {open ? <WorkspaceIcon name="close" width={20} height={20} /> : <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" /></svg>}
+        {open ? <WorkspaceIcon name="close" width={20} height={20} /> : <Menu size={20} />}
       </button>
       <MotionPresence open={Boolean(open)}>
-        <div id={id} className={styles.panel}>
-          <div ref={choices} className={styles.choices} role="tablist" aria-label="Products" aria-orientation={mobile ? "horizontal" : "vertical"} onKeyDown={moveTab}>
-            {products.map(product => (
-              <button key={product.id} className={styles.choice} type="button" role="tab" id={`${id}-${product.id}`} aria-selected={selected.id === product.id}
-                aria-controls={selected.id === product.id ? `${id}-detail` : undefined} tabIndex={selected.id === product.id ? 0 : -1}
-                data-product-option={product.id} onFocus={() => select(product.id)} onClick={() => select(product.id)}>
-                <WorkspaceIcon className={styles.productIcon} name={product.icon} />
-                <span>{product.label}</span>
-              </button>
-            ))}
-          </div>
-          <div ref={detail} className={styles.details} role="tabpanel" id={`${id}-detail`} aria-labelledby={`${id}-${selected.id}`}>
-            <ul className={styles.detailRows}>
-              {selected.links.map((product, index) => {
-                const link = publicProducts[product];
-                return <li key={link.path}>
-                  <Link className={styles.detailLink} href={link.path} prefetch={false} onNavigate={close}
-                    aria-label={link.label} aria-describedby={`${id}-${selected.id}-description-${index}`}>
-                    <WorkspaceIcon className={styles.detailIcon} name={link.icon} />
-                    <span className={styles.detailCopy}>
-                      <span>{link.label}</span>
-                      <span className={styles.description} id={`${id}-${selected.id}-description-${index}`}>{link.menuDescription}</span>
-                    </span>
-                  </Link>
-                </li>;
-              })}
-            </ul>
-          </div>
+        <div id={id} className={styles.panel} onKeyDown={moveLink}>
+          {productFamilies.map(({ kind, id, name }) => (
+            <Link className={styles.choice} key={id} href={publicProducts[id].path} onNavigate={close}>
+              <MachineIcon kind={kind} />{name}<ArrowRight size={16} />
+            </Link>
+          ))}
           <div className={styles.mobileLinks}>
             <Link href="/pricing" onNavigate={close}>Pricing</Link>
             <Link href="/docs" onNavigate={close}>Docs</Link>

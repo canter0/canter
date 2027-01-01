@@ -5,12 +5,14 @@ export type QuicknavItem = { href: string; label: string; icon?: WorkspaceIconNa
 
 const productNav: Record<string, { href: string; icon: WorkspaceIconName }> = {
   wrens: { href: "/app/wrens", icon: "agent" },
-  sandboxes: { href: "/app/sandboxes", icon: "terminal" },
+  sandboxes: { href: "/app/sandboxes", icon: "sandbox" },
   ci: { href: "/app/ci", icon: "changes" },
 };
 
 // The tab may be opened in the background before the destination shell mounts.
 export function productTitle(path: string) {
+  if (path === "/app/studio") return "Overview";
+  if (path === "/app/vps" || path.startsWith("/app/vps/")) return "VPS";
   if (path === "/app/ci") return "CI";
   if (path === "/app/sandboxes") return "Sandboxes";
   if (path === "/app/sandboxes/developers") return "CLI and SDK";
@@ -20,8 +22,7 @@ export function productTitle(path: string) {
   if (path.startsWith("/app/sandboxes/")) return "Sandbox";
 }
 
-// Quicknav shows Home, then one item per enabled product in catalog order,
-// then Products. Wrens uses the wren mark instead of a workspace icon.
+// Enabled destinations follow catalog order. The catalog itself lives in Settings.
 export function quicknavItems(products: Product[] | undefined): QuicknavItem[] {
   const items: QuicknavItem[] = [{ href: "/app", label: "Home", icon: "home", preview: "recent" }];
   for (const product of products ?? []) {
@@ -29,8 +30,15 @@ export function quicknavItems(products: Product[] | undefined): QuicknavItem[] {
     if (!product.enabled || !nav) continue;
     items.push({ href: nav.href, label: product.name, description: product.description, preview: "product", ...(product.id === "wrens" ? { wren: true } : { icon: nav.icon }) });
   }
-  items.push({ href: "/app/products", label: "Products", icon: "stack" });
   return items;
+}
+
+export function studioNavItems(products: Product[] | undefined): QuicknavItem[] {
+  return [
+    { href: "/app/studio", label: "Overview", icon: "overview" },
+    ...quicknavItems(products).filter(item => item.preview === "product" && !item.wren),
+    { href: "/app/vps", label: "VPS", icon: "serverStack" },
+  ];
 }
 
 export const quicknavWorkspaceItems: QuicknavItem[] = [

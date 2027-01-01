@@ -1,5 +1,9 @@
 "use client";
 import { useSyncExternalStore } from "react";
+export function isWrensHome(path: string) {
+  return path === "/app/wrens" || path === "/app/wrens/new";
+}
+
 const eventName = "canter-wren-destination";
 const key = (account: string, workspace: string) => `canter:last-wren:${account}:${workspace}`;
 function subscribe(changed: () => void) {

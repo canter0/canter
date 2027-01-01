@@ -33,11 +33,11 @@ Canter is infrastructure you can talk to: Linux sandboxes, VPS app hosting, and 
 - VPS app hosting: Systems describing a web service, Postgres, and a public HTTPS endpoint, updated through reviewable immutable Changes.
 - GitHub Actions CI runners: keep existing workflows and point chosen jobs at a Canter runner label.
 
-## Verified pricing (USD, rates checked December 6, 2026)
+## Compute pricing (USD)
 
 - Sandbox compute: ${range(unitMonth)} per unit per ${monthHours} awake hours.
 - 2 vCPU / 4 GiB (${units} units) at 500 awake hours: Canter ${range(canter)} vs Daytona ${range(daytona)} and E2B ${range(e2b)} at published list rates.
-- CI runners: the first hour of each job is included. Reference paid rates are ${runnerSizes[0].cpu} vCPU / ${runnerSizes[0].ram} GiB at ${usd(runnerSizes[0].perMinute, 3)}/minute and ${runnerSizes[1].cpu} vCPU / ${runnerSizes[1].ram} GiB at ${usd(runnerSizes[1].perMinute, 3)}/minute. Longer jobs require paid execution in CI settings; access is limited.
+- CI runners: the first hour of each job is included. Reference paid rates are ${runnerSizes[0].cpu} vCPU / ${runnerSizes[0].ram} GiB at ${usd(runnerSizes[0].perMinute, 4)}/minute and ${runnerSizes[1].cpu} vCPU / ${runnerSizes[1].ram} GiB at ${usd(runnerSizes[1].perMinute, 4)}/minute. Longer jobs require paid execution in CI settings. Access is limited.
 - Plan fees, credits, storage, transfer, model charges, and taxes are separate.
 
 ## Links

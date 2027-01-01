@@ -1,5 +1,7 @@
 "use client";
 import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { isWrensHome } from "@/lib/wren-navigation";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Quicknav } from "./quicknav";
 import { useMediaQuery } from "./use-media-query";
@@ -13,8 +15,13 @@ import {
 } from "@/lib/workspace-selection";
 import styles from "./wren-navigation.module.css";
 
-/** Mounted once in the route layout: chat navigation keeps its DOM and scroll. */
 export function WrenNavigation() {
+  const pathname = usePathname();
+  return isWrensHome(pathname) ? null : <ConversationNavigation />;
+}
+
+/** Keep the roster and its scroll position mounted between conversations. */
+function ConversationNavigation() {
   const { data } = useWorkspace();
   const [error, setError] = useState("");
   const [open, setOpen] = useState(false);

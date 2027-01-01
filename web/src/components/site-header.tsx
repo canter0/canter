@@ -7,17 +7,9 @@ import styles from "./site-header.module.css";
 
 const bookingURL = "https://cal.com/y9090";
 
-function LinkArrow() {
-  return (
-    <svg className={styles.arrow} width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-      <path d="M6 18 18 6M6 6h12v12" />
-    </svg>
-  );
-}
-
 export function SiteHeader({ sticky = false, getStartedHref }: { sticky?: boolean; getStartedHref?: string }) {
   const header = useRef<HTMLElement>(null);
-  const getStartedLabel = <>Get Started <LinkArrow /></>;
+  const getStartedLabel = "Get started";
 
   useEffect(() => {
     if (!sticky || !header.current) return;
@@ -36,7 +28,6 @@ export function SiteHeader({ sticky = false, getStartedHref }: { sticky?: boolea
       <SiteProductMenu bookingURL={bookingURL} />
       <div className={styles.actions}>
         <Link href="/sign-in" className={styles.signIn}>Sign in</Link>
-        <a href={bookingURL} className={styles.bookCall}>Book a call</a>
         {getStartedHref
           ? <a href={getStartedHref} className={styles.getStarted}>{getStartedLabel}</a>
           : <Link href="/create-account" className={styles.getStarted}>{getStartedLabel}</Link>}

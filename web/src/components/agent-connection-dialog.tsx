@@ -1,13 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Check, ChevronDown, Copy, ShieldCheck, X } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Copy, MessageSquare, ShieldCheck, X } from "@/components/ui-icons";
 import { CanterAPIError, canterFetch, type Authority, type Workspace } from "@/lib/canter-api";
 import { workspaceDisplayName } from "@/lib/workspace-selection";
 import { pullControl } from "./control-pull";
 import { AgentMark } from "./agent-mark";
 import { AgentPermissions, permissionLevel, permissionName } from "./agent-permissions";
-import { WorkspaceGlass } from "./workspace-glass";
 import { MotionHeight } from "./motion-height";
 import { useDialog } from "./use-dialog";
 import styles from "./agent-pairing.module.css";
@@ -88,11 +87,11 @@ function connectionCopy(stage: Stage, workspace: string, pairing: Pairing | null
 export function ConnectionGraphic({ stage, harness }: { stage: Stage; harness?: string }) {
   return (
     <div className={styles.graphic} data-stage={stage} aria-hidden>
-      <div className={styles.tile} data-glass-host><WorkspaceGlass surface="selection" /><AgentMark canter size={33} /></div>
+      <div className={styles.tile}><MessageSquare size={26} strokeWidth={1.65} /></div>
       <div className={styles.path}>
         {stage === "connected" ? <Check size={16} strokeWidth={2.5} /> : <span />}
       </div>
-      <div className={styles.tile} data-glass-host><WorkspaceGlass surface="selection" /><AgentMark harness={harness} size={28} /></div>
+      <div className={styles.tile}><AgentMark harness={harness} size={28} /></div>
     </div>
   );
 }
@@ -265,12 +264,12 @@ export function AgentConnectionDialog({ accountId, workspace, review, onClose, o
   }
 
   return (
-    <dialog onPointerDownCapture={pullControl} ref={dialog} className={`dashboard-theme ${styles.dialog}`}
+    <dialog onPointerDownCapture={pullControl} ref={dialog} data-light className={`dashboard-theme ${styles.dialog}`}
       aria-labelledby="connect-agent-title" aria-describedby="connect-agent-detail"
       onCancel={event => { event.preventDefault(); requestClose(); }}>
       <button className={styles.close} aria-label={stage === "confirm" ? "Back to connection" : "Close agent connection"}
         disabled={pending} onClick={requestClose}><X size={17} aria-hidden /></button>
-      <MotionHeight>
+      <MotionHeight className={styles.scrollBody}>
         <div className={styles.body}>
           <ConnectionGraphic stage={stage} harness={pairing?.harness} />
           <div aria-live="polite" aria-atomic="true">
@@ -325,6 +324,9 @@ export function AgentConnectionDialog({ accountId, workspace, review, onClose, o
           {active && interrupted && <p role="status" className={styles.notice}>Connection interrupted. Retrying…</p>}
           {error && (active || !pairing) && <p className={styles.error} role="alert">{error}</p>}
 
+        </div>
+      </MotionHeight>
+      <div className={styles.actions}>
           {stage === "confirm" ? (
             <>
               <button data-keep className={styles.primary} disabled={pending} onClick={() => setConfirmCancel(false)}>Keep connecting</button>
@@ -345,8 +347,7 @@ export function AgentConnectionDialog({ accountId, workspace, review, onClose, o
           ) : stage === "connected" ? (
             <button className={styles.primary} onClick={() => void close()}>Done</button>
           ) : stage !== "approved" && <button className={styles.primary} onClick={reset}>Start again</button>}
-        </div>
-      </MotionHeight>
+      </div>
     </dialog>
   );
 }

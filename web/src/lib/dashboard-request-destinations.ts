@@ -26,7 +26,7 @@ export const newCanterDestinationKey = "canter:new";
 
 export function dashboardRequestDestinations(input: { conversations: Conversation[]; wrens: Wren[]; rooms: WrenRoom[] }, hrefFor: (value: Wren | WrenRoom) => string): DashboardRequestDestinationGroups {
   const groups: DashboardRequestDestinationGroups = {
-    canter: [{ key: newCanterDestinationKey, label: "New Canter conversation", detail: "Start a fresh conversation", conversationId: null, href: "/app?compose=1", group: "canter" }],
+    canter: [{ key: newCanterDestinationKey, label: "New chat", detail: "Start a fresh conversation", conversationId: null, href: "/app?compose=1", group: "canter" }],
     wrens: [],
     rooms: [],
   };

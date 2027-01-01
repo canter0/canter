@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ArrowUpRight, Bot, ChevronDown, Plus } from "lucide-react";
+import { ArrowUpRight, Bot, ChevronDown, Plus } from "@/components/ui-icons";
 import { AgentPermissions, permissionName, sameAuthority } from "@/components/agent-permissions";
 import { ConnectAgentButton } from "@/components/connect-agent-button";
 import { SettingsShell } from "@/components/settings-shell";

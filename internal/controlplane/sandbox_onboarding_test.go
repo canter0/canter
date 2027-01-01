@@ -68,8 +68,8 @@ func TestFreeSandboxPersonalOnboarding(t *testing.T) {
 	if err != nil || len(boxes) != 1 || boxes[0].Tier != "free" || boxes[0].Size != "free-1x1" || boxes[0].Phase != "queued" {
 		t.Fatalf("starter: %+v %v", boxes, err)
 	}
-	if offer().Available {
-		t.Fatal("offered another first sandbox")
+	if v := offer(); v.Available || v.Existing != nil {
+		t.Fatal("queued sandbox offered for creation or reuse")
 	}
 	page, err := f.s.OperatorMessages(ctx, c.ID, "")
 	if err != nil || len(page.Messages) != 2 || !strings.Contains(page.Messages[0].Content, "Send a command") {
@@ -78,6 +78,37 @@ func TestFreeSandboxPersonalOnboarding(t *testing.T) {
 	var enables, charges int
 	if err = f.s.pool.QueryRow(ctx, `SELECT (SELECT count(*) FROM audit_events WHERE workspace_id=$1 AND action='product.enabled'),(SELECT count(*) FROM usage_reservations WHERE workspace_id=$1)`, f.space.ID).Scan(&enables, &charges); err != nil || enables != 1 || charges != 0 {
 		t.Fatalf("enables=%d charges=%d %v", enables, charges, err)
+	}
+}
+
+func TestFreeSandboxChatContext(t *testing.T) {
+	ctx := context.Background()
+	f := sandboxFixture(t)
+	f.enable(t)
+	box := f.create(t, "my-sandbox", "free-1x1", http.StatusAccepted)
+	d := &SandboxDispatcher{Server: f.h}
+	check := func(phase string) {
+		t.Helper()
+		if err := d.Reconcile(ctx, f.space.ID, box.ID); err != nil {
+			t.Fatal(err)
+		}
+		offer, err := f.h.personalSandboxOffer(ctx, f.space.ID, f.account.ID)
+		if err != nil || offer.Available || offer.Existing == nil || offer.Existing.ID != box.ID || offer.Existing.Phase != phase {
+			t.Fatalf("expected %s sandbox to be reusable, got %+v (%v)", phase, offer.Existing, err)
+		}
+		current, err := f.s.Sandbox(ctx, f.space.ID, box.ID)
+		if err != nil || current.Phase != phase || (phase == "asleep" && current.CurrentSnapshotID == "") {
+			t.Fatalf("unexpected state after checking context: %s (%v)", current.Phase, err)
+		}
+	}
+	check("ready")
+	if _, err := f.s.pool.Exec(ctx, `UPDATE sandboxes SET awake_since=now()-interval '30 minutes' WHERE id=$1`, box.ID); err != nil {
+		t.Fatal(err)
+	}
+	check("asleep")
+	other, _, _ := workspaceSession(t, f.s, "other-owner@example.com")
+	if offer, err := f.h.personalSandboxOffer(ctx, f.space.ID, other.ID); err != nil || offer.Available || offer.Existing != nil {
+		t.Fatalf("another account received a personal sandbox suggestion: %+v (%v)", offer, err)
 	}
 }
 

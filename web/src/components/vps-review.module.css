@@ -9,10 +9,10 @@
 .card dl { display: grid; grid-template-columns: 110px 1fr; gap: 8px 14px; margin: 24px 0; }
 .card dt { color: var(--muted, #969696); }
 .card dd { margin: 0; overflow-wrap: anywhere; }
-.card button { cursor: pointer; font: inherit; border: 1px solid #555; border-radius: 8px; padding: 9px 14px; background: transparent; color: inherit; margin: 4px 8px 4px 0; }
+.card button { cursor: pointer; font: inherit; border: 1px solid var(--rule); border-radius: 8px; padding: 9px 14px; background: transparent; color: inherit; margin: 4px 8px 4px 0; }
 .card button:disabled { opacity: .5; cursor: wait; }
 .card button:focus-visible, .card summary:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
-.card .primary { background: var(--foreground, #ededed); color: var(--background, #111); border-color: transparent; }
+.card .primary { background: var(--action-fill, var(--ink)); color: var(--paper); border: none; box-shadow: var(--action-edge, none); }
 .key, .command { display: block; overflow-wrap: anywhere; white-space: pre-wrap; font-size: .85rem; padding: 12px; border-radius: 8px; background: #8881; }
 .card { min-width: 0; width: 100%; overflow-wrap: anywhere; }
 .card h3 { margin: 24px 0 0; font-weight: 600; }
@@ -20,9 +20,44 @@
 .command { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 8px 0; border: 1px solid #8884; }
 .command code { min-width: 0; user-select: all; }
 .command button { margin: 0; min-width: 70px; padding: 7px 10px; }
-.code { display: block; padding: 10px 14px; border: 1px solid #8887; border-radius: 8px; color: inherit; background: #8881; font: 1.15rem monospace; letter-spacing: .18em; margin: 6px 0 10px; max-width: 100%; width: 14em; }
-.code:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
 .card summary { cursor: pointer; }
-.error { color: #e5a49a; }
-.delete { border-top: 1px solid #8883; margin-top: 24px; padding-top: 16px; }
+.error { color: var(--tone-bad); }
 @media (max-width: 500px) { .card { padding: 16px; } .card dl { grid-template-columns: 90px 1fr; } }
+
+.loading {
+  padding-top: 36vh;
+  color: var(--desk-muted);
+  text-align: center;
+  font-size: 14px;
+}
+.loading p[role=status] { animation: showLoading 0s .35s both; }
+@keyframes showLoading { from { opacity: 0; } }
+.loading button { text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.delete {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-top: 1px solid var(--desk-line);
+  padding-top: 12px;
+  font-size: 13px;
+  color: var(--desk-fg);
+}
+.delete button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  border-radius: 8px;
+  min-height: 36px;
+  padding: 7px 12px;
+  font-weight: 500;
+}
+.delete button:hover:not(:disabled) { background: var(--desk-hover); }
+.delete button:only-child { color: var(--desk-muted); margin-left: -8px; padding-inline: 8px; }
+.delete button:only-child:hover { color: var(--tone-bad); }
+.delete[data-confirming] p { flex-basis: 100%; margin: 2px 0; }
+.delete[data-confirming] button:first-of-type { color: #fff; background: #bc3636; }
+.delete[data-confirming] button:first-of-type:hover { background: #a62424; }
+@media (pointer: coarse) {
+  .delete button { min-height: 44px; }
+}

@@ -1,9 +1,10 @@
 import Link from "next/link";
+import { ComparisonSizes } from "@/components/comparison-sizes";
 import {
-  ComparisonFAQ, ComparisonPage, DualCostTable, priceLabel,
+  ComparisonFAQ, ComparisonPage, DualCostTable, compareUsage,
 } from "@/components/comparison-page";
 import { WorkspaceIcon } from "@/components/workspace-icon";
-import { sandboxComparison, sandboxSizes, type Estimate } from "@/lib/infrastructure-pricing";
+import { sandboxComparison, sandboxSizes } from "@/lib/infrastructure-pricing";
 import { publicPageMetadata, siteOrigin } from "@/lib/seo";
 import styles from "@/components/comparison.module.css";
 
@@ -15,16 +16,11 @@ function compare(sizeId: string) {
   const size = sandboxSizes.find(shape => shape.id === sizeId)!;
   const light = sandboxComparison(size, 120, 1, 100, 10);
   const heavy = sandboxComparison(size, 500, 1, 100, 10);
-  const rows = names.flatMap(name => {
-    const low = light.rows.find(row => row.name === name);
-    const high = heavy.rows.find(row => row.name === name);
-    return low && high ? [{ name, source: low.source ?? high.source, costs: [low, high] as [Estimate, Estimate] }] : [];
-  });
+  const rows = compareUsage(light.rows, heavy.rows).filter(row => names.includes(row.name));
   return { size, rows };
 }
 
 const sizes = [compare("2x4"), compare("2x8")];
-const hero = sizes[0].rows[0];
 
 const faq = [
   {
@@ -59,32 +55,26 @@ export default function CompareE2BPage() {
     <ComparisonPage
       landingPath="/compare/e2b"
       title="Canter vs E2B"
-      description={`Estimated monthly compute for a 2 vCPU · 4 GiB sandbox: ${priceLabel(hero.costs[0])} at 120 awake hours and ${priceLabel(hero.costs[1])} at 500 on Canter.`}
+      description="Compare monthly compute costs for the same sandbox size and awake time."
       jsonLd={pageJsonLd}
     >
-      {sizes.map(({ size, rows }) => (
-        <section key={size.id} className={styles.section} aria-labelledby={`compare-${size.id}`}>
-          <h2 id={`compare-${size.id}`}>{size.cpu} vCPUs · {size.ram} GiB</h2>
-          <DualCostTable
-            label={`Estimated monthly compute for a ${size.cpu} vCPU, ${size.ram} GiB sandbox on Canter and E2B`}
-            columns={["120 awake hours", "500 awake hours"]}
+      <ComparisonSizes
+        heading="Monthly sandbox cost"
+        notes="Compute only, in USD before tax. Rates checked December 6, 2026. Plan fees, credits, storage, transfer and concurrency limits vary. The range reflects Canter’s two sandbox rates."
+        options={sizes.map(({ size, rows }) => ({
+          name: `${size.cpu} vCPUs · ${size.ram} GiB`,
+          table: <DualCostTable
+            label={`Estimated monthly compute for a ${size.cpu} vCPU, ${size.ram} GiB sandbox`}
+            workload="sandboxes" size={size.id}
             rows={rows}
-          />
-        </section>
-      ))}
+          />,
+        }))}
+      />
       <section className={styles.section} aria-labelledby="e2b-notes">
-        <h2 id="e2b-notes">Plan fees and trade-offs</h2>
-        <p className={styles.copy}>
-          Rates checked December 6, 2026, from each provider&apos;s public pricing page. E2B charges $150 per month for Pro plus usage for comparable
-          configurations; plan fees, credits, session limits, and concurrency limits are not included in the compute estimates above.
-        </p>
-        <p className={styles.copy}>
-          E2B can fit better when you want its SDK ecosystem and per-second billing granularity. Canter can fit better when an agent operates the
-          infrastructure for you: sandboxes bill per awake unit with no required plan tier, sleep and wake from saved environments, and sit alongside VPS
-          app hosting and managed CI runners under the same human-approval boundary.
-        </p>
+        <h2 id="e2b-notes">What changes the bill?</h2>
+        <p className={styles.copy}>E2B Pro adds a $150 monthly subscription for comparable configurations. On Canter, compute pauses while your sandbox sleeps. Keeping files can still incur storage charges.</p>
         <div className={styles.ctaRow}>
-          <a href="/sandboxes/cost/start" className={styles.primaryButton}>Run one test job on your repo</a>
+          <a href="/sandboxes/cost/start" className={styles.primaryButton}>Try a test run</a>
           <Link href="/sandboxes/cost" className={styles.secondaryButton}>Full cost breakdown<WorkspaceIcon name="external" width={16} height={16} /></Link>
           <Link href="/compare/daytona" className={styles.secondaryButton}>Compare Daytona<WorkspaceIcon name="external" width={16} height={16} /></Link>
         </div>

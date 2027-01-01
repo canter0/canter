@@ -1,0 +1,36 @@
+.hint { position: relative; vertical-align: middle; display: inline-flex; align-items: center; }
+.hint > button {
+  display: grid;
+  place-items: center;
+  padding: 6px;
+  border-radius: 50%;
+  color: var(--muted);
+  cursor: help;
+  transition: background-color 150ms;
+}
+.hint > button:is(:hover,[aria-expanded=true]) { color: var(--ink); background-color: #1e21300c; }
+.hint > button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.note {
+  position: absolute;
+  bottom: 100%;
+  left: calc(50% + var(--nudge, 0px));
+  translate: -50% 0;
+  width: min(288px,100vw - 32px);
+  z-index: 15;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: white;
+  background: #26272b;
+  padding: 12px 15px;
+  border-radius: 11px;
+  font: 420 14px/1.5 var(--font-interface);
+  letter-spacing: -.01em;
+  white-space: normal;
+  text-align: left;
+  box-shadow: 0 5px 16px #26272b1c;
+}
+.hint[data-below=true] .note { bottom: auto; top: 100%; }
+@media (prefers-reduced-motion:no-preference) {
+  .note { animation: appear 170ms ease-out; }
+  @keyframes appear { from { opacity: 0; transform: translateY(3px); } }
+}

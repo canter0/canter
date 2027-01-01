@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { ArrowUpRight, Building2 } from "lucide-react";
+import { ArrowUpRight, Building2 } from "@/components/ui-icons";
 import { AppShell } from "./app-shell";
 import { BillingUsageView } from "./billing-usage";
 import { BillingInvoices, BillingNavigation, planName } from "./billing-overview";

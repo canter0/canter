@@ -42,6 +42,7 @@ export type ActivityTimeline = {
   inProgress: TimelineEntry[];
   history: HistoryGroup[];
   systems: string[];
+  byStatus: Record<ActivityStatus, number>;
   counts: { total: number; shown: number };
 };
 
@@ -112,8 +113,18 @@ export function buildActivityTimeline(data: Pick<WorkspaceOverview, "changes" | 
     entry.at ??= entry.events[entry.events.length - 1]?.occurredAt;
   }
   const systems = [...new Set(entries.map(entry => entry.system))].sort();
-  const filtered = entries.filter(entry => matchesStatus(entry.phase, opts.status) && (!opts.system || entry.system === opts.system));
-  const shownEvents = opts.status !== "all" ? [] : standalone.filter(action => !opts.system || action.metadata.system === opts.system);
+  const scoped = entries.filter(entry => !opts.system || entry.system === opts.system);
+  const scopedEvents = standalone.filter(action => !opts.system || action.metadata.system === opts.system);
+  const byStatus: Record<ActivityStatus, number> = {
+    all: scoped.length + scopedEvents.length, attention: 0, active: 0, completed: 0, failed: 0, declined: 0,
+  };
+  for (const entry of scoped) {
+    for (const status of activityStatuses) {
+      if (status !== "all" && matchesStatus(entry.phase, status)) byStatus[status]++;
+    }
+  }
+  const filtered = scoped.filter(entry => matchesStatus(entry.phase, opts.status));
+  const shownEvents = opts.status === "all" ? scopedEvents : [];
   const attention = filtered.filter(entry => attentionPhases.has(entry.phase)).sort((a, b) => eventTime(b) - eventTime(a));
   const inProgress = filtered.filter(entry => activePhases.has(entry.phase)).sort((a, b) => eventTime(b) - eventTime(a));
   const rest = filtered.filter(entry => !attentionPhases.has(entry.phase) && !activePhases.has(entry.phase));
@@ -140,9 +151,55 @@ export function buildActivityTimeline(data: Pick<WorkspaceOverview, "changes" | 
     inProgress,
     history: [...groups.values()],
     systems,
+    byStatus,
     counts: {
       total: entries.length + standalone.length,
       shown: attention.length + inProgress.length + historyItems.length,
     },
+  };
+}
+
+export type HomeItem = {
+  href: string;
+  title: string;
+  context: string;
+  at?: string;
+  sessionId?: string;
+  kind: "session" | "task" | "change" | "deployment";
+  state: "review" | "running" | "queued" | "failed" | "recent";
+};
+
+// Home and Activity must agree on which phase takes precedence. A task or
+// session from a different workspace must never surface in the handoff list.
+export function workspaceHome(data: Pick<WorkspaceOverview, "workspace" | "conversations" | "tasks" | "changes" | "initialDeployments">) {
+  const items: HomeItem[] = [];
+  const channel = (phase: string) => phase === "failed" ? "failed" : phase === "queued" ? "queued"
+    : phase === "running" || phase === "working" ? "running" : "recent";
+  for (const session of data.conversations) {
+    if (session.workspaceId !== data.workspace.id) continue;
+    items.push({ kind: "session", href: `/app/conversations/${encodeURIComponent(session.id)}`,
+      sessionId: session.id, title: session.title || "Untitled conversation", at: session.updatedAt,
+      context: session.shared ? "Shared conversation" : "Conversation", state: channel(session.status) });
+  }
+  for (const task of data.tasks) {
+    if (task.workspaceId !== data.workspace.id) continue;
+    items.push({ kind: "task", href: `/app/tasks/${encodeURIComponent(task.id)}`,
+      title: task.prompt || "Agent task", at: task.updatedAt, context: "Agent task", state: channel(task.status) });
+  }
+  for (const [kind, changes] of [["change", data.changes], ["deployment", data.initialDeployments]] as const) {
+    for (const change of changes) {
+      const id = encodeURIComponent(change.id);
+      const phase = effectivePhase(change);
+      items.push({ kind, href: kind === "change" ? `/app/changes/${id}?system=${encodeURIComponent(change.system)}` : `/app/changes/initial/${id}`,
+        title: change.summary || (kind === "change" ? "App change" : "First deployment"), at: change.createdAt, context: change.system,
+        state: attentionPhases.has(phase) ? "review" : activePhases.has(phase) && phase !== "queued" ? "running" : channel(phase) });
+    }
+  }
+  items.sort((a, b) => (Date.parse(b.at ?? "") || 0) - (Date.parse(a.at ?? "") || 0));
+  return {
+    review: items.filter(item => item.state === "review"),
+    active: items.filter(item => item.state === "running" || item.state === "queued"),
+    recent: items,
+    sessions: items.filter(item => item.kind === "session"),
   };
 }

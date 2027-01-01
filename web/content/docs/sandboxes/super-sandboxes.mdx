@@ -18,5 +18,5 @@ Super Sandboxes run a **batch** of independent tasks across multiple sandbox wor
 - Any workload where tasks are independent — there is no shared mutable state between workers, by design.
 
 <Callout title="Cost behavior is per-worker awake time">
-Each worker bills like an ordinary sandbox: per minute, only while awake. A batch that finishes fast bills fast — parallelism costs wall-clock time, not extra compute.
+Add up the time each worker spends awake. Four identical workers running together for 15 minutes use 60 minutes of sandbox compute. Enter that total in the [calculator](/pricing/infra?workload=sandboxes&size=2x4&amount=60).
 </Callout>

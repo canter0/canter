@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Clock3, ExternalLink, GitBranch, Sparkles } from "lucide-react";
+import { ResourceIcon } from "@/components/work-rows";
+import { Clock3, ExternalLink, GitBranch, Sparkles, Terminal } from "@/components/ui-icons";
 import { ProviderIcon } from "@/components/provider-icon";
 import { useRequestScope } from "@/components/use-request-scope";
 import { CanterAPIError, canterFetch, relativeTime } from "@/lib/canter-api";
@@ -19,6 +20,7 @@ type CiJobDetailProps = {
   base: string;
   workspaceId: string;
   jobId: string;
+  summary?: CIJob;
   anchor?: number;
   onAnchor: (offset: number) => void;
   currency: string;
@@ -30,7 +32,7 @@ type CiJobDetailProps = {
 };
 
 export function CiJobDetail({
-  base, workspaceId, jobId, anchor, onAnchor, currency, sizes, writer, canAsk, canCancel, onJobUpdate,
+  base, workspaceId, jobId, summary, anchor, onAnchor, currency, sizes, writer, canAsk, canCancel, onJobUpdate,
 }: CiJobDetailProps) {
   const { signal: requestSignal } = useRequestScope();
   const [detail, setDetail] = useState<CIJobDetail | null>(null);
@@ -38,6 +40,7 @@ export function CiJobDetail({
   const [actionError, setActionError] = useState("");
   const [cancelling, setCancelling] = useState(false);
   const sequence = useRef(0);
+  const [confirm, setConfirm] = useState(false);
 
   const load = useCallback(async () => {
     const signal = requestSignal();
@@ -63,7 +66,8 @@ export function CiJobDetail({
 
   async function cancel() {
     const signal = requestSignal();
-    if (signal.aborted || !writer || cancelling || !detail || !ciJobActive(detail.job)) return;
+    if (signal.aborted || !writer || !canCancel || !confirm || cancelling || !detail || !ciJobActive(detail.job)) return;
+    setConfirm(false);
     setCancelling(true);
     setActionError("");
     try {
@@ -79,7 +83,11 @@ export function CiJobDetail({
   }
 
   if (loadError && !detail) return <div role="alert" className={styles.error}>{loadError} <button onClick={() => void load()}>Try again</button></div>;
-  if (!detail) return <p role="status" className={styles.loading}>Loading job…</p>;
+  if (!detail) return <>
+    <header className={ci.detailHeader}><h1><ResourceIcon type="CI" />{summary?.name || summary?.workflowName || "Job details"}</h1></header>
+    {summary && <div className={ci.context}><span>{summary.repository}</span><span><GitBranch size={14} />{branchName(summary.ref)}</span></div>}
+    <p role="status" className={styles.loading}>Loading steps and logs…</p>
+  </>;
   const { job, steps, logs, metrics, tests, runnerDiagnostics, logCollection, rangeLogs, pinnedRate } = detail;
   const githubURL = safeGitHubURL(job.githubURL);
   const askPrompt = `Inspect Canter CI job ${job.id} in this organization. Explain the result using its logs; do not make changes.`;
@@ -97,16 +105,25 @@ export function CiJobDetail({
   const logNotice = ciLogCollectionNotice(logCollection);
   return <>
     <header className={ci.detailHeader}>
-      <h1><StatusIcon state={job.conclusion || job.status} />{job.name || job.workflowName}<span>{ciJobStateText(job)}</span></h1>
+      <h1><ResourceIcon type="CI" />{job.name || job.workflowName}</h1>
       <div className={ci.detailActions}>
         {githubURL && <a className={styles.secondaryButton} href={githubURL} target="_blank" rel="noreferrer"><ProviderIcon provider="github" />GitHub <ExternalLink size={13} /></a>}
         {writer && canAsk && <Link className={styles.secondaryButton} href={`/app?compose=1&prompt=${encodeURIComponent(askPrompt)}`}><Sparkles size={14} />Ask Canter</Link>}
-        {writer && canCancel && active && <button className={styles.secondaryButton} disabled={cancelling} onClick={() => void cancel()}>{cancelling ? "Cancelling…" : "Cancel job"}</button>}
+        {writer && canCancel && active && <div className={ci.cancelActions} onKeyDown={event => {
+          if (event.key === "Escape") { event.currentTarget.querySelector("button")?.focus(); setConfirm(false); }
+        }} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setConfirm(false); }}>
+          <button className={styles.secondaryButton} data-danger={confirm} disabled={cancelling}
+            onClick={event => { if (confirm) void cancel(); else { event.currentTarget.focus(); setConfirm(true); } }}>
+            {cancelling ? "Cancelling…" : confirm ? "Confirm cancellation" : "Cancel job"}
+          </button>
+          {confirm && <button className={styles.secondaryButton} onClick={() => setConfirm(false)}>Keep running</button>}
+        </div>}
       </div>
     </header>
     <div className={ci.context}>
+      <span><StatusIcon state={job.conclusion || job.status} />{ciJobStateText(job)}</span>
       <span>{job.repository}</span>
-      <span><GitBranch size={14} />{branchName(job.ref)} <code title={job.headSha}>{job.headSha.slice(0, 7)}</code></span>
+      <span><GitBranch size={14} /><b className={ci.ref}>{branchName(job.ref)}</b> <code title={job.headSha}>{job.headSha.slice(0, 7)}</code></span>
       <span><Clock3 size={14} />{formatDurationSeconds(job.elapsedSeconds)}</span>
       <span>{createdAgo(job.createdAt)}</span>
     </div>
@@ -116,7 +133,7 @@ export function CiJobDetail({
     {actionError && <p role="alert" className={styles.error}>{actionError}</p>}
     <div className={ci.inspector}>
       {steps.length > 0 && <section className={ci.steps}>
-        <h2>Steps</h2>
+        <h2>Steps <span>{steps.length}</span></h2>
         <ol className={ci.stepList}>{steps.map(step => <li key={step.number} data-failed={step.conclusion === "failure" || step.conclusion === "timed_out"}>
           <StatusIcon state={step.conclusion || step.status} />
           <span>{step.name}</span>
@@ -131,7 +148,9 @@ export function CiJobDetail({
         {streams.size ? [...streams.entries()].map(([stream, chunks]) => <div key={stream}>
           <p className={ci.logLabel}>{stream === "stdout" ? "Standard output" : stream === "stderr" ? "Standard error" : ciStateText(stream)}</p>
           <pre className={ci.log}>{chunks.join("") || "(no output)"}</pre>
-        </div>) : <p className={ci.jobMeta}>No logs yet.</p>}
+        </div>) : <p role="status" className={ci.emptyOutput}>
+          <Terminal size={18} />{active ? "Waiting for output…" : "No logs available."}
+        </p>}
       </section> : null}
     </div>
     {tests.length ? <details className={ci.disclosure}><summary>Tests</summary>

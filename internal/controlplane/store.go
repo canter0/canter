@@ -36,6 +36,7 @@ type Store struct {
 	initialAIAllowance     atomic.Int64
 	wrensDisabled          atomic.Bool
 	ciRateV2Enabled        atomic.Bool
+	ciRateV3Disabled       atomic.Bool
 	ciLogReaderEnabled     atomic.Bool
 	ciPaidWorkspace        string
 	ciPaidRolloutEnabled   bool
@@ -202,6 +203,7 @@ var migrationPlan = [...]schemaMigration{
 	{"109_ci_paid_consent", "apply 109_ci_paid_consent", claimFirst},
 	{"110_sandbox_execution", "apply 110_sandbox_execution", claimFirst},
 	{"111_sandbox_job_workflow", "apply 111_sandbox_job_workflow", claimFirst},
+	{"112_ci_rate_v3", "apply 112_ci_rate_v3", claimFirst},
 }
 
 func (s *Store) Migrate(ctx context.Context) error {

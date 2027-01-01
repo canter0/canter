@@ -5,6 +5,8 @@ import { apiKeyExpiryOptions, apiKeysPath, apiKeyResumeID, cancelAPIKeyIntent, s
 import { canterFetch, CanterAPIError } from "@/lib/canter-api";
 import { SettingsShell } from "./settings-shell";
 import { CanterSelect } from "./canter-select";
+import { KeyRound } from "./ui-icons";
+import { WorkspaceStart } from "./workspace-start";
 import { WorkspaceIcon } from "./workspace-icon";
 import { useDialog } from "./use-dialog";
 import { useWorkspace } from "./workspace-context";
@@ -45,14 +47,14 @@ function statusOf(key: PersonalAPIKey): KeyStatus {
   return "active";
 }
 
-function APIKeyDialog({ title, children, busy, dismissible = true, initialFocus, onClose }: { title: string; children: ReactNode; busy: boolean; dismissible?: boolean; initialFocus?: string; onClose: () => void }) {
+function APIKeyDialog({ title, children, busy, dismissible = true, initialFocus, onClose }: { title: string; children: (close: () => void) => ReactNode; busy: boolean; dismissible?: boolean; initialFocus?: string; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   const dismiss = useDialog(ref, initialFocus);
   const close = () => dismiss(onClose);
   return <dialog ref={ref} className={`${styles.dialog} ${keys.dialog}`} aria-labelledby={id} aria-busy={busy} onCancel={event => { event.preventDefault(); if (!busy && dismissible) close(); }}>
     <header><h2 id={id} tabIndex={-1}>{title}</h2>{dismissible ? <button type="button" disabled={busy} className={keys.iconButton} aria-label="Close dialog" onClick={close}><WorkspaceIcon name="close" /></button> : null}</header>
-    {children}
+    {children(close)}
   </dialog>;
 }
 
@@ -233,39 +235,48 @@ export function AccountAPIKeys() {
     (status === "all" || statusOf(key) === status) &&
     (!normalized || key.name.toLowerCase().includes(normalized) || key.prefix.toLowerCase().includes(normalized)));
 
+  const createButton = <button className={styles.primary} ref={createTrigger}
+    onClick={() => { setFormError(""); setCreateOpen(true); }} disabled={data === null}>
+    <WorkspaceIcon name="plus" width="14" height="14" />Create key
+  </button>;
+
   return <SettingsShell active="API" title="API keys">
     <section className={keys.management} aria-label="Personal API keys">
-      <div className={keys.toolbar}>
-        <div className={keys.filters}>
-          <label className={keys.search}><WorkspaceIcon name="search" width="14" height="14" /><input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label="Filter keys" placeholder="Filter keys..." /></label>
-          <CanterSelect value={status} onChange={setStatus} ariaLabel="Filter by status" options={statusOptions} />
+      {data?.length === 0 && !error ? <WorkspaceStart icon={KeyRound} title="Create your first API key"
+        description="Use a personal key to access Canter from a script or application.">
+        {createButton}
+      </WorkspaceStart> : <>
+        <div className={keys.toolbar}>
+          <div className={keys.filters}>
+            <label className={keys.search}><WorkspaceIcon name="search" width="14" height="14" /><input type="search" value={query} onChange={event => setQuery(event.target.value)} aria-label="Filter keys" placeholder="Filter keys..." /></label>
+            <CanterSelect value={status} onChange={setStatus} ariaLabel="Filter by status" options={statusOptions} />
+          </div>
+          {createButton}
         </div>
-        <button className={styles.button} ref={createTrigger} onClick={() => { setFormError(""); setCreateOpen(true); }} disabled={data === null}><WorkspaceIcon name="plus" width="14" height="14" />Create key</button>
-      </div>
-      {error ? <p className={`${styles.notice} ${styles.error}`} role="alert">{error} <button type="button" onClick={() => void load()}>Retry</button></p> : null}
-      <div className={keys.tableViewport} tabIndex={0} role="region" aria-label="API key list" ref={tableViewport}>
-        {!data && !error ? <div className={keys.emptyRow} role="status">Loading API keys…</div> : null}
-        {data?.length === 0 && !error ? <div className={keys.emptyRow}>No API keys yet.</div> : null}
-        {data && data.length > 0 && !filtered.length ? <div className={keys.emptyRow}>No keys match your filters.<span className={keys.emptyHint}><button type="button" className={keys.clearFilters} onClick={() => { setQuery(""); setStatus("all"); }}>Clear filters</button></span></div> : null}
-        {filtered.length > 0 && <table className={keys.table}>
-          <colgroup><col /><col className={keys.dateCol} /><col className={keys.dateCol} /><col className={keys.dateCol} /><col className={keys.statusCol} /><col className={keys.actionCol} /></colgroup>
-          <thead><tr><th scope="col">Key</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col">Status</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
-          <tbody>
-            {filtered.map(key => { const state = statusOf(key); return <tr key={key.id}>
-              <td><span className={keys.keyName}>{key.name}</span><span className={keys.keyPrefix}>{key.prefix}…</span></td>
-              <td><time dateTime={key.createdAt} title={fullDate(key.createdAt)}>{shortDate(key.createdAt)}</time></td>
-              <td>{key.lastUsedAt ? <time dateTime={key.lastUsedAt} title={fullDate(key.lastUsedAt)}>{shortDate(key.lastUsedAt)}</time> : "Never"}</td>
-              <td><time dateTime={key.expiresAt} title={fullDate(key.expiresAt)}>{shortDate(key.expiresAt)}</time></td>
-              <td><span className={keys.status} data-status={state}><span className={keys.statusDot} />{state[0].toUpperCase() + state.slice(1)}</span></td>
-              <td>{state === "active" ? <button type="button" className={keys.revoke} aria-label={`Revoke ${key.name}`} onClick={() => { setRevoking(key); setRevokeError(""); }}>Revoke</button> : null}</td>
-            </tr>; })}
-          </tbody>
-        </table>}
-      </div>
+        {error ? <p className={`${styles.notice} ${styles.error}`} role="alert">{error} <button type="button" onClick={() => void load()}>Retry</button></p> : null}
+        <div className={keys.tableViewport} tabIndex={0} role="region" aria-label="API key list" ref={tableViewport}>
+          {!data && !error ? <div className={keys.emptyRow} role="status">Loading API keys…</div> : null}
+          {data && data.length > 0 && !filtered.length ? <div className={keys.emptyRow}>No keys match your filters.<span className={keys.emptyHint}><button type="button" className={keys.clearFilters} onClick={() => { setQuery(""); setStatus("all"); }}>Clear filters</button></span></div> : null}
+          {filtered.length > 0 && <table className={keys.table}>
+            <colgroup><col /><col className={keys.dateCol} /><col className={keys.dateCol} /><col className={keys.dateCol} /><col className={keys.statusCol} /><col className={keys.actionCol} /></colgroup>
+            <thead><tr><th scope="col">Key</th><th scope="col">Created</th><th scope="col">Last used</th><th scope="col">Expires</th><th scope="col">Status</th><th scope="col"><span className="sr-only">Actions</span></th></tr></thead>
+            <tbody>
+              {filtered.map(key => { const state = statusOf(key); return <tr key={key.id}>
+                <td><span className={keys.keyName}>{key.name}</span><span className={keys.keyPrefix}>{key.prefix}…</span></td>
+                <td><time dateTime={key.createdAt} title={fullDate(key.createdAt)}>{shortDate(key.createdAt)}</time></td>
+                <td>{key.lastUsedAt ? <time dateTime={key.lastUsedAt} title={fullDate(key.lastUsedAt)}>{shortDate(key.lastUsedAt)}</time> : "Never"}</td>
+                <td><time dateTime={key.expiresAt} title={fullDate(key.expiresAt)}>{shortDate(key.expiresAt)}</time></td>
+                <td><span className={keys.status} data-status={state}><span className={keys.statusDot} />{state[0].toUpperCase() + state.slice(1)}</span></td>
+                <td>{state === "active" ? <button type="button" className={keys.revoke} aria-label={`Revoke ${key.name}`} onClick={() => { setRevoking(key); setRevokeError(""); }}>Revoke</button> : null}</td>
+              </tr>; })}
+            </tbody>
+          </table>}
+        </div>
+      </>}
     </section>
 
     {createOpen ? <APIKeyDialog title={secret ? "Your API key" : "Create API key"} busy={busy} dismissible={!secret} initialFocus="input" onClose={() => { setSecret(""); setCopyStatus(""); setCreateOpen(false); }}>
-      {secret ? <div className={keys.reveal}>
+      {close => secret ? <div className={keys.reveal}>
         <p>Copy this key now. You won’t be able to see it again.</p>
         <code className={keys.secretValue} data-api-key-secret>{secret}</code>
         <div className={keys.actions}>
@@ -279,19 +290,21 @@ export function AccountAPIKeys() {
         <p className={keys.fieldNote}>This key can read and write resources wherever your account has access. It cannot manage keys or account security.</p>
         {formError ? <p className={`${styles.notice} ${styles.error}`} role="alert">{formError}</p> : null}
         <div className={keys.actions}>
-          <button type="button" className={styles.button} disabled={busy} onClick={() => setCreateOpen(false)}>Cancel</button>
+          <button type="button" className={styles.button} disabled={busy} onClick={close}>Cancel</button>
           <button type="submit" className={styles.primary} disabled={busy || !name.trim()}>{busy ? "Creating…" : "Create key"}</button>
         </div>
       </form>}
     </APIKeyDialog> : null}
 
     {revoking ? <APIKeyDialog title="Revoke API key?" busy={revokeBusy} initialFocus="[data-revoke-cancel]" onClose={() => { setRevoking(null); setRevokeError(""); }}>
+      {close => <>
       <p className={keys.fieldNote}>“{revoking.name}” will stop working immediately. Tools using this key will need a new one.</p>
       {revokeError ? <p className={`${styles.notice} ${styles.error}`} role="alert">{revokeError}</p> : null}
       <div className={keys.actions}>
-        <button type="button" data-revoke-cancel className={styles.button} disabled={revokeBusy} onClick={() => setRevoking(null)}>Cancel</button>
+        <button type="button" data-revoke-cancel className={styles.button} disabled={revokeBusy} onClick={close}>Cancel</button>
         <button type="button" className={`${styles.button} ${keys.danger}`} disabled={revokeBusy} onClick={() => void revoke()}>{revokeBusy ? "Revoking…" : "Revoke key"}</button>
       </div>
+      </>}
     </APIKeyDialog> : null}
   </SettingsShell>;
 }

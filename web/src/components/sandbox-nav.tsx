@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Bookmark, Boxes, CodeXml, KeyRound, Monitor, GitBranch, LockKeyhole } from "lucide-react";
+import { Bookmark, Boxes, CodeXml, KeyRound, Monitor, GitBranch, LockKeyhole } from "@/components/ui-icons";
 import { MotionNav } from "./motion-nav";
 import { SandboxOrganization } from "./sandbox-shell";
 import shared from "./workspace.module.css";

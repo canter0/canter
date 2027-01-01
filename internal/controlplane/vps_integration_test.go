@@ -25,7 +25,7 @@ type vpsFakeEngine struct {
 }
 
 func (f *vpsFakeEngine) PlanVPS(_ context.Context, workspace, id string, r sdk.VPSRequest) (sdk.VPSPlan, error) {
-	return sdk.VPSPlan{Spec: sdk.Spec{Metadata: sdk.Metadata{Name: id}, Spec: sdk.Desired{M1: sdk.M1Spec{Prefix: "workspaces/" + workspace + "/vps/" + id}}}, Shape: compute.Shape{ID: "private-shape", VCPU: 2, Memory: 4096, GB: 80}, ImageID: "private-image", Networks: []string{"private-network"}}, nil
+	return sdk.VPSPlan{ComputeRegion: r.ComputeRegion, Spec: sdk.Spec{Metadata: sdk.Metadata{Name: id}, Spec: sdk.Desired{M1: sdk.M1Spec{Prefix: "workspaces/" + workspace + "/vps/" + id}}}, Shape: compute.Shape{ID: "private-shape", VCPU: 2, Memory: 4096, GB: 80}, ImageID: "private-image", Networks: []string{"private-network"}}, nil
 }
 func (f *vpsFakeEngine) ApplyVPS(context.Context, sdk.VPSPlan) (sdk.State, error) {
 	f.applied++
@@ -59,6 +59,57 @@ func vpsTestRequest(t *testing.T) sdk.VPSRequest {
 	}
 	return sdk.VPSRequest{Name: "temporary-server", VCPUs: 2, MemoryMiB: 4096, DiskGiB: 80, SSHPublicKey: string(ssh.MarshalAuthorizedKey(key)), SSHCIDR: "192.0.2.1/32", ForSeconds: 3600}
 }
+func TestVPSStudioDraftAccess(t *testing.T) {
+	store := integrationStore(t)
+	account, workspace, _, err := store.Signup(context.Background(), "studio-vps@example.com", "correct horse battery staple", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := &vpsFakeEngine{}
+	h := &HTTPServer{service: &Service{Store: store, Engine: engine}}
+	principal := Principal{Account: &account, WorkspaceID: workspace.ID, Actor: sdk.ActorRef{Kind: "human", ID: account.ID}}
+	request := func(method, body string, status int) map[string]any {
+		t.Helper()
+		r := httptest.NewRequest(method, "/", strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		h.workspaceVPS(w, r, principal, workspace.ID, nil)
+		if w.Code != status {
+			t.Fatalf("%s: got %d, want %d: %s", method, w.Code, status, w.Body.String())
+		}
+		var result map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+
+	const unpaired = `{"name":"docs-api","vcpus":2,"memoryMiB":4096,"diskGiB":40,"forSeconds":0}`
+	if request(http.MethodGet, "", http.StatusOK)["cliPairingEnabled"] != false {
+		t.Fatal("pairing should be unavailable")
+	}
+	request(http.MethodPost, unpaired, http.StatusForbidden)
+	body, err := json.Marshal(vpsTestRequest(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	manual := request(http.MethodPost, string(body), http.StatusCreated)
+	if manual["phase"] != "drafted" || manual["sshCidr"] != "192.0.2.1/32" || manual["digest"] == nil {
+		t.Fatal("expected a reviewable draft with the requested SSH network")
+	}
+	h.config.CLIAuthEnabled = true
+	if request(http.MethodGet, "", http.StatusOK)["cliPairingEnabled"] != true {
+		t.Fatal("pairing should be available")
+	}
+	draft := request(http.MethodPost, unpaired, http.StatusCreated)
+	if draft["phase"] != "drafted" || draft["needsDevice"] != true || draft["sshCidr"] != nil {
+		t.Fatal("expected a pending device without an SSH network")
+	}
+	if engine.applied != 0 {
+		t.Fatal("creating a draft provisioned a VM")
+	}
+}
+
 func TestVPSApprovalExpiryAndVerifiedDeletion(t *testing.T) {
 	store := integrationStore(t)
 	ctx := context.Background()

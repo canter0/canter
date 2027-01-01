@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
-import { ArrowUpRight, BookOpen, CodeXml, KeyRound, Terminal } from "lucide-react";
+import { ArrowUpRight, BookOpen, CodeXml, KeyRound, Terminal } from "@/components/ui-icons";
 import { AppShell } from "@/components/app-shell";
 import { CopyValue } from "@/components/copy-value";
 import { MotionNav } from "@/components/motion-nav";

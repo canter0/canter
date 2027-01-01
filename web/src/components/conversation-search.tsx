@@ -1,7 +1,6 @@
 "use client";
 
-import { WorkspaceGlass } from "./workspace-glass";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useRouter } from "next/navigation";
 import type { Conversation } from "@/lib/operator-api";
@@ -13,9 +12,10 @@ import { useWorkspace } from "./workspace-context";
 import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./conversation-search.module.css";
 
-export function ConversationSearch({ conversations, commands, shortcutsEnabled, onShortcutsChange, onClose, onNavigate }: { conversations: Conversation[]; commands: SpotlightCommand[]; shortcutsEnabled: boolean; onShortcutsChange: (enabled: boolean) => void; onClose: () => void; onNavigate: () => void }) {
+export function ConversationSearch({ returnFocus, conversations, commands, shortcutsEnabled, onShortcutsChange, onClose, onNavigate }: { returnFocus?: RefObject<HTMLElement | null>; conversations: Conversation[]; commands: SpotlightCommand[]; shortcutsEnabled: boolean; onShortcutsChange: (enabled: boolean) => void; onClose: () => void; onNavigate: () => void }) {
   const router = useRouter();
-  const { prefetchConversation } = useWorkspace();
+  const { prefetchConversation, locations } = useWorkspace();
+  const studio = locations.mode === "studio";
   const dialog = useRef<HTMLDialogElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
@@ -30,8 +30,9 @@ export function ConversationSearch({ conversations, commands, shortcutsEnabled, 
   const results = useMemo(() => {
     const history = searchConversations(conversations, query).map(conversation => ({ id: `conversation-${conversation.id}`, title: conversation.title, icon: "message" as const, conversation, command: undefined, key: undefined }));
     const actions = searchCommands(commands, query).map(command => ({ ...command, id: `command-${command.id}`, command, conversation: undefined }));
-    return query.trim() ? [...actions, ...history] : [...history.slice(0, 4), ...actions];
-  }, [conversations, commands, query]);
+    if (query.trim()) return [...actions, ...history];
+    return studio ? actions : [...history.slice(0, 4), ...actions];
+  }, [conversations, commands, query, studio]);
   const selectedIndex = Math.max(0, results.findIndex(item => item.id === selection));
   const selected = results[selectedIndex];
   const selectedConversationId = selected?.conversation?.id;
@@ -39,7 +40,7 @@ export function ConversationSearch({ conversations, commands, shortcutsEnabled, 
     if (selectedConversationId) prefetchConversation(selectedConversationId);
   }, [selectedConversationId, prefetchConversation]);
   const completion = selected && atEnd && !composing ? conversationCompletion(selected.title, query) : "";
-  useDialog(dialog, "input");
+  useDialog(dialog, "input", returnFocus);
 
   const close = useCallback(() => setClosing(true), []);
   useEffect(() => {
@@ -88,17 +89,21 @@ export function ConversationSearch({ conversations, commands, shortcutsEnabled, 
     if (!selected) return;
     setQuery(selected.title);
     setSelection(selected.id);
-    requestAnimationFrame(() => { input.current?.setSelectionRange(selected.title.length, selected.title.length); });
+    requestAnimationFrame(() => {
+      const field = input.current;
+      if (!field || field.value !== selected.title) return;
+      field.setSelectionRange(field.value.length, field.value.length);
+      field.scrollLeft = field.scrollWidth;
+    });
   }
 
   return createPortal(<dialog ref={dialog} className={`dashboard-theme ${styles.dialog}`} data-motion-handled data-closing={closing} aria-label="Spotlight" onCancel={event => { event.preventDefault(); close(); }} onClick={event => { if (event.target === event.currentTarget) close(); }}>
-    <div className={styles.panel} data-glass-host>
-      <WorkspaceGlass surface="frost" />
+    <div className={styles.panel}>
       <div className={styles.searchBar}>
         <WorkspaceIcon name="search" width="22" height="22" />
         <div className={styles.inputWrap}>
           {completion ? <div className={styles.completion} aria-hidden="true"><span>{query}</span>{completion}</div> : null}
-          <input ref={input} role="combobox" aria-label="Search conversations and commands" aria-autocomplete="both" aria-expanded="true" aria-controls={listId} aria-activedescendant={selected ? `${listId}-${selected.id}` : undefined} aria-describedby={helpId} placeholder="Search conversations and commands…" autoComplete="off" spellCheck={false} value={query} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onSelect={event => setAtEnd(event.currentTarget.selectionStart === query.length && event.currentTarget.selectionEnd === query.length)} onChange={event => { setQuery(event.target.value); setSelection(null); setAtEnd(event.target.selectionStart === event.target.value.length); }} onKeyDown={event => {
+          <input ref={input} role="combobox" aria-label="Search conversations and commands" aria-autocomplete="both" aria-expanded="true" aria-controls={listId} aria-activedescendant={selected ? `${listId}-${selected.id}` : undefined} aria-describedby={helpId} placeholder="Search Canter…" autoComplete="off" spellCheck={false} value={query} onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)} onSelect={event => setAtEnd(event.currentTarget.selectionStart === query.length && event.currentTarget.selectionEnd === query.length)} onChange={event => { setQuery(event.target.value); setSelection(null); setAtEnd(event.target.selectionStart === event.target.value.length); }} onKeyDown={event => {
             if (event.nativeEvent.isComposing || composing || closing) return;
             if (["ArrowDown", "ArrowUp"].includes(event.key)) {
               event.preventDefault();
@@ -112,7 +117,7 @@ export function ConversationSearch({ conversations, commands, shortcutsEnabled, 
         </div>
         <button className={styles.close} type="button" aria-label="Close search" onClick={close}><WorkspaceIcon name="close" width="16" height="16" /></button>
       </div>
-      <div className={styles.sectionLabel}>{query.trim() ? "Results" : "Recent conversations & commands"}<span role="status" className="sr-only">{results.length} results</span></div>
+      <div className={styles.sectionLabel}>{query.trim() ? "Results" : studio ? "Studio commands" : "Recent conversations & commands"}<span role="status" className="sr-only">{results.length} results</span></div>
       <div className={styles.resultsViewport}>
         <div ref={list} id={listId} role="listbox" aria-label="Conversations and commands" className={styles.results}>
           {selected ? <div className={styles.selection} aria-hidden="true" style={{ transform: `translateY(${selectedIndex * 52}px)` }} /> : null}

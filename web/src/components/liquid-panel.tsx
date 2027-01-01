@@ -38,7 +38,7 @@ export function LiquidPanel({ open, popup, side, children, className, ...props }
     if (hold) hold.finished.then(finish, finish);
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [open, present]);
-  if (!open && (!present || !popup)) return null;
+  if (!open && !present) return null;
   return (
     <div {...props} className={`${className} ${styles.surface}`} inert={!open} aria-hidden={!open || undefined}
       data-glass-popup="" data-glass-skip="" data-side={side} data-open={open ? "" : undefined}

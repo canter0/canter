@@ -109,7 +109,7 @@ func validateExtensionReview(ctx context.Context, tx pgx.Tx, id string, install 
 		return err
 	}
 	if version != install.Version || revision != install.Revision || storedTool != tool.Name || storedDigest != digest || tool.Impact != "write" {
-		return fmt.Errorf("%w: this action or connection changed; ask your Wren to prepare it again", ErrConflict)
+		return fmt.Errorf("%w: this action or connection changed; ask Canter to prepare it again", ErrConflict)
 	}
 	if state == "accepted" {
 		return nil

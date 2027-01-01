@@ -1,9 +1,10 @@
 import Link from "next/link";
+import { ComparisonSizes } from "@/components/comparison-sizes";
 import {
-  ComparisonFAQ, ComparisonPage, DualCostTable,
+  ComparisonFAQ, ComparisonPage, DualCostTable, compareUsage, priceLabel,
 } from "@/components/comparison-page";
 import { WorkspaceIcon } from "@/components/workspace-icon";
-import { ciComparison, ciRate, runnerSizes, type Estimate } from "@/lib/infrastructure-pricing";
+import { ciComparison, runnerSizes } from "@/lib/infrastructure-pricing";
 import { publicPageMetadata, siteOrigin } from "@/lib/seo";
 import styles from "@/components/comparison.module.css";
 
@@ -13,10 +14,7 @@ function compare(index: number) {
   const size = runnerSizes[index];
   const light = ciComparison(size, 5000);
   const heavy = ciComparison(size, 20000);
-  const rows = light.rows.flatMap(row => {
-    const high = heavy.rows.find(other => other.name === row.name);
-    return high ? [{ name: row.name, source: row.source, costs: [{ low: row.low, high: row.high }, { low: high.low, high: high.high }] as [Estimate, Estimate] }] : [];
-  });
+  const rows = compareUsage(light.rows, heavy.rows);
   return { size, rows };
 }
 
@@ -25,7 +23,7 @@ const sizes = [compare(0), compare(1)];
 const faq = [
   {
     question: "How do Canter runner prices compare to GitHub-hosted runners?",
-    answer: `These are reference list rates for paid usage. Canter's rates are ${ciRate(runnerSizes[0])} for 2 vCPUs / 8 GiB and ${ciRate(runnerSizes[1])} for 4 vCPUs / 16 GiB after each job's included hour, versus published GitHub Actions Linux rates of $0.006 and $0.012 for comparable sizes. Longer jobs require paid execution in CI settings; access is limited.`,
+    answer: `For 20,000 paid minutes, Canter costs ${priceLabel(sizes[0].rows[0].costs[1])} on a 2 vCPU runner or ${priceLabel(sizes[1].rows[0].costs[1])} on 4 vCPUs. The corresponding GitHub Linux rates come to $120 and $240. Each provider’s free time applies before this comparison.`,
   },
   {
     question: "When are GitHub-hosted runners a better fit?",
@@ -55,33 +53,27 @@ export default function CompareRunnersPage() {
     <ComparisonPage
       landingPath="/compare/github-actions-runners"
       title="GitHub Actions runner pricing"
-      description="The first hour of each job is included. The tables compare paid-use reference rates; longer jobs require paid execution in CI settings and access is limited."
+      description="Compare paid Linux runtime after each provider’s free time and credits."
       jsonLd={pageJsonLd}
     >
-      {sizes.map(({ size, rows }) => (
-        <section key={size.id} className={styles.section} aria-labelledby={`compare-${size.id}`}>
-          <h2 id={`compare-${size.id}`}>{size.cpu} vCPUs · {size.ram} GiB runner</h2>
-          <DualCostTable
-            label={`Estimated monthly cost for a ${size.cpu} vCPU, ${size.ram} GiB GitHub Actions runner`}
-            columns={["5,000 paid minutes", "20,000 paid minutes"]}
+      <ComparisonSizes
+        heading="Monthly runner cost"
+        notes="USD list rates for the same paid minutes. Subtract each provider’s allowance first. Sengi Basic pools credits across jobs. Plan fees, storage and taxes are separate."
+        options={sizes.map(({ size, rows }) => ({
+          name: `${size.cpu} vCPUs · ${size.ram} GiB`,
+          table: <DualCostTable
+            label={`Estimated monthly compute for a ${size.cpu} vCPU, ${size.ram} GiB runner`}
+            workload="ci" size={size.id}
             rows={rows}
-          />
-        </section>
-      ))}
-      <section className={styles.section} aria-labelledby="runner-notes">
-        <h2 id="runner-notes">Included minutes and trade-offs</h2>
-        <p className={styles.copy}>
-          Rates checked December 6, 2026, from each provider&apos;s public pricing page. GitHub-hosted runners include monthly minutes with GitHub plans;
-          the estimate above applies the published per-minute rates to paid usage. Plan fees, storage, and concurrency limits are separate.
-        </p>
-        <p className={styles.copy}>
-          GitHub-hosted runners can fit better when your usage stays inside included minutes or you want no additional vendor. Try Canter for jobs that finish within an hour.
-          Longer jobs require paid execution in CI settings; check availability before moving required checks.
-        </p>
+          />,
+        }))}
+      />
+      <section className={styles.section} aria-labelledby="github-actions-runners-notes">
+        <h2 id="github-actions-runners-notes">The first hour is free</h2>
+        <p className={styles.copy}>Canter includes 60 minutes per job. Additional time costs ${runnerSizes[0].perMinute.toFixed(4)}/min on 2 vCPUs or ${runnerSizes[1].perMinute.toFixed(4)}/min on 4 vCPUs when paid runtime is enabled. Check availability in CI settings before moving longer jobs.</p>
         <div className={styles.ctaRow}>
           <a href="/products/start?product=ci" className={styles.primaryButton}>Set up a Canter runner</a>
           <Link href="/ci" className={styles.secondaryButton}>CI overview<WorkspaceIcon name="external" width={16} height={16} /></Link>
-          <Link href="/pricing/infra" className={styles.secondaryButton}>Infrastructure pricing<WorkspaceIcon name="external" width={16} height={16} /></Link>
         </div>
       </section>
       <ComparisonFAQ questions={faq} />

@@ -272,3 +272,36 @@ func TestVPSPreparedPolicyIsRemovedOnBadBoot(t *testing.T) {
 		t.Fatalf("failed boot cleanup: %s, %v", got.Phase, err)
 	}
 }
+
+func TestVPSRegionIsolation(t *testing.T) {
+	original := &compute.Client{}
+	client := &Client{compute: original}
+	if legacy, err := client.forVPSRegion(""); err != nil || legacy != client {
+		t.Fatal("unscoped VPS did not retain the original client")
+	}
+	first, err := client.forVPSRegion("one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := client.forVPSRegion("two")
+	if err != nil || first.compute == second.compute || first.compute == original || second.compute == original || client.compute != original {
+		t.Fatal("VPS clients shared a mutable region")
+	}
+
+	// No configured regional compute implementation must never fall back to
+	// a default-region create, deletion or usage measurement.
+	other, _, _, _ := testClient(testSpec())
+	ctx := context.Background()
+	request := validVPSRequest(t)
+	request.ComputeRegion = "other"
+	plan := VPSPlan{ComputeRegion: "other", Spec: testSpec()}
+	_, planErr := other.PlanVPS(ctx, "ws", "id", request)
+	_, applyErr := other.ApplyVPS(ctx, plan)
+	_, destroyErr := other.DestroyVPS(ctx, plan)
+	_, billErr := other.VPSBillingResources(ctx, plan)
+	for _, err := range []error{planErr, applyErr, destroyErr, billErr} {
+		if err == nil || !strings.Contains(err.Error(), "regional VPS") {
+			t.Fatalf("expected a regional compute error, got %v", err)
+		}
+	}
+}

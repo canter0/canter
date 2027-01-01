@@ -9,6 +9,8 @@ import { canterFetch, CanterAPIError, type DeviceAuthorization } from "@/lib/can
 
 export function AuthorizeAgent({ code }: { code: string }) {
   const router = useRouter();
+  const [attempt, setAttempt] = useState(0);
+  const [invalidCode, setInvalidCode] = useState(false);
   const [request, setRequest] = useState<DeviceAuthorization | null>(null);
   const [workspaceId, setWorkspaceId] = useState("");
   const [workspaceName,setWorkspaceName]=useState("");
@@ -34,10 +36,14 @@ export function AuthorizeAgent({ code }: { code: string }) {
         setSignInRequired(true);
         return;
       }
-      setError(cause instanceof Error ? cause.message : "Canter could not load this request.");
+      if (cause instanceof CanterAPIError && [400, 404, 410].includes(cause.status)) {
+        setInvalidCode(true);
+        return;
+      }
+      setError("Canter couldn’t check this code. Please try again.");
     });
     return () => { cancelled = true; };
-  }, [code]);
+  }, [code, attempt]);
 
   async function decide(decision: "approve" | "deny") {
     if (pending || !request || request.status !== "pending" || (decision === "approve" && (!workspaceId || reauthRequired))) return;
@@ -78,7 +84,7 @@ export function AuthorizeAgent({ code }: { code: string }) {
   if (signInRequired) {
     return (
       <>
-        <AuthTitle title="Sign in to review." description="This agent request is waiting for a human-authenticated decision." />
+        <AuthTitle title="Sign in to review." description="Sign in to check the connection code and review the access your agent requests." />
         <div className="mt-10 grid grid-cols-2 gap-3">
           <Link href={`/sign-in?next=${encodeURIComponent(reviewPath)}`} className="flex h-11 items-center justify-center bg-[var(--ink)] text-[var(--paper)]">Sign in</Link>
           <Link href={`/create-account?next=${encodeURIComponent(reviewPath)}`} className="flex h-11 items-center justify-center border border-[var(--ink)]">Create account</Link>
@@ -88,7 +94,21 @@ export function AuthorizeAgent({ code }: { code: string }) {
     );
   }
 
-  const ready = request?.status === "pending";
+  if (!request) {
+    if (!error && !invalidCode) return <p role="status">Checking the connection code…</p>;
+    return <>
+      {invalidCode
+        ? <AuthTitle title="Check your connection code." description="Enter the code again or ask your agent for a new one." />
+        : <>
+          <p role="alert">{error}</p>
+          <button type="button" className="mt-7 mr-6 min-h-11 px-5 bg-[var(--ink)] text-[var(--paper)]"
+            onClick={() => { setError(""); setAttempt(value => value + 1); }}>Try again</button>
+        </>}
+      <Link href="/onboarding/agent" className="rule-link mt-7 inline-block">Enter another code</Link>
+    </>;
+  }
+
+  const ready = request.status === "pending";
   if (request && !ready) {
     return (
       <>
@@ -102,7 +122,7 @@ export function AuthorizeAgent({ code }: { code: string }) {
 
   return (
     <>
-      <AuthTitle title={`Authorize ${request?.name ?? "agent"}.`} description={request ? `${request.name} (${request.harness}) is asking to operate Canter in ${workspaceName}.` : "Loading the agent's request."} />
+      <AuthTitle title={`Authorize ${request.name}.`} description={`${request.name} (${request.harness}) is asking to operate Canter in ${workspaceName}.`} />
       {error ? <p role="alert" className="mt-8 border-l-2 border-[var(--ink)] pl-4 leading-5">{error}</p> : null}
       <div className="mt-10 border-t border-[var(--ink)]">
         {authority.map(([permission, value]) => <div key={permission} className="flex h-14 items-center justify-between border-b border-[var(--rule)]"><span>{permission}</span><span className="text-[var(--muted)]">{value}</span></div>)}

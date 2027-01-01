@@ -8,6 +8,7 @@ import {
   closeSessionTab,
   createSessionTabs,
   currentSessionEntry,
+  draftTitle,
   isSessionTabHref,
   openSessionTab,
   readSessionTabs,
@@ -16,6 +17,7 @@ import {
   sessionTabsKey,
   travelSessionTab,
   visitSessionRoute,
+  visibleSessionTabs,
   writeSessionTabs,
 } from '../src/lib/session-tabs.ts';
 import { operatorDraftKey } from '../src/lib/operator-draft-storage.ts';
@@ -203,4 +205,37 @@ test('blank drafts per tab never collide with the legacy or each other', () => {
   const saved = operatorDraftKey('account', 'workspace', 'conv_123');
   assert.notEqual(saved, first);
   assert.notEqual(saved, legacy);
+});
+
+test('draft labels survive switching, visiting other routes and closing neighbouring tabs', () => {
+  const first = '/app?compose=1&draftTab=one';
+  const second = '/app?compose=1&draftTab=two';
+  let state = createSessionTabs('home');
+  assert.equal(draftTitle(state, first), 'Draft 1');
+  state = openSessionTab(state, first, draftTitle(state, first), 'one');
+  state = visitSessionRoute(state, '/app/settings', 'Settings');
+  assert.equal(draftTitle(state, second), 'Draft 2');
+  state = openSessionTab(state, second, draftTitle(state, second), 'two');
+  state = closeSessionTab(state, 'one', 'unused');
+  assert.equal(draftTitle(state, second), 'Draft 2');
+  assert.equal(draftTitle(state, '/app?compose=1&draftTab=three'), 'Draft 1');
+  assert.equal(draftTitle(state, '/app?compose=1'), 'Home');
+});
+
+test('disabled Wrens stay out of restored tabs and back history without deleting saved state', () => {
+  let state = createSessionTabs('main');
+  state = visitSessionRoute(state, '/app/wrens/old', 'Old Wren');
+  state = visitSessionRoute(state, '/app/studio', 'Studio');
+  state = appendSessionTab(state, '/app/wrens?new=1', 'Wrens', 'old');
+  const filtered = visibleSessionTabs(state, false);
+  assert.deepEqual(filtered.tabs.map(t => t.id), ['main']);
+  assert.equal(currentSessionEntry(filtered).href, '/app/studio');
+  assert.equal(currentSessionEntry(travelSessionTab(filtered, -1)).href, '/app');
+  assert.equal(visibleSessionTabs(state, true), state);
+  assert.equal(state.tabs.length, 2);
+  assert.equal(state.tabs[0].entries.length, 3);
+  assert.equal(visibleSessionTabs(filtered, false), filtered);
+  assert.equal(visibleSessionTabs(null, false), null);
+  const only = { active: 'old', tabs: [state.tabs[1]] };
+  assert.equal(currentSessionEntry(visibleSessionTabs(only, false)).href, '/app');
 });

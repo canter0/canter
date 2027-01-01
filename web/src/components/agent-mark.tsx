@@ -13,8 +13,8 @@ const marks = new Map([
   ["pi", "/agent-logos/pi.svg"],
 ]);
 
-export function AgentMark({ canter, harness, size }: { canter?: boolean; harness?: string; size: number }) {
-  const src = canter ? "/canter-mark.svg" : marks.get(harness?.toLowerCase() ?? "");
+export function AgentMark({ harness, size }: { harness?: string; size: number }) {
+  const src = marks.get(harness?.toLowerCase() ?? "");
   return src
     ? <span aria-hidden style={{ display: "block", width: size, height: size, background: "currentColor", mask: `url(${src}) center / contain no-repeat` }} />
     : <WorkspaceIcon name="agent" width={size} height={size} aria-hidden />;

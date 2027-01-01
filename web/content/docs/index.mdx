@@ -1,28 +1,39 @@
 ---
 title: Introduction
-description: Canter is infrastructure your agent operates — sandboxes, VPS hosting, and CI runners — through the CLI, the Go SDK, or any MCP-compatible agent.
+description: Run a branch in a Linux sandbox, host an app on a VPS, or use Canter runners for GitHub Actions.
 ---
 
-Canter is infrastructure you can talk to — but more precisely, infrastructure your **agent operates** on your behalf: Linux sandboxes, VPS app hosting, and managed GitHub Actions runners. You don't click through a console to drive it. You connect your coding agent through the **CLI**, the **Go SDK**, or any MCP-compatible client, and it inspects, drafts, and executes — inside a hard approval boundary you control.
+## Start in your terminal
 
-## How you use it
+[Install the CLI](/docs/get-started/installation), then check what the server supports. Both commands work before you sign in.
+
+```sh
+canter version
+canter discover
+```
+
+Run `canter login` to sign in yourself. To give a coding agent its own credentials, follow the [agent connection guide](/docs/get-started/authentication).
 
 <Cards>
   <Card title="CLI" href="/docs/cli">
-    `curl -fsSL https://canter.dev/install | sh` — sign in with `canter login` or connect a separate agent with `canter connect`.
+    Work from a terminal or connect an agent with `canter connect`.
   </Card>
   <Card title="Go SDK" href="/docs/sdk">
-    `curl -fsSL https://canter.dev/install/sdk | sh` — run inside your Go module to add the typed client.
+    Call Canter from your Go application.
   </Card>
-  <Card title="MCP endpoint" href="/docs/general/protocol">
-    `https://canter.dev/api/canter/mcp` — Streamable HTTP, discoverable from the machine contract at `/.well-known/canter`.
+  <Card title="MCP" href="/docs/general/protocol">
+    Connect an MCP client to `https://canter.dev/api/canter/mcp`.
   </Card>
 </Cards>
 
-## The one rule that matters
+## Review changes
 
-Agents **inspect** and **draft**. Applying anything requires your explicit approval or a Standing Policy you wrote — enforced server-side, not by convention. First deployments always require a human. Agents never hold raw provider credentials. Read [the authority boundary](/docs/general/authority) before anything else.
+An agent can inspect your apps and draft changes. You approve the exact plan before it runs, unless a [standing policy](/docs/general/authority) already permits that change. First deployments always need your approval.
 
-## Where to go
+## Explore the products
 
-New here: [Get Started](/docs/get-started/installation). Evaluating cost: [units & billing](/docs/general/billing). Then the product sections — [Sandboxes](/docs/sandboxes), [VPS hosting](/docs/vps), [CI runners](/docs/ci) — each with per-feature subpages.
+- [Sandboxes](/docs/sandboxes) for isolated commands, files and test runs
+- [VPS hosting](/docs/vps) for app deployments and scaling
+- [CI runners](/docs/ci) for GitHub Actions workflows
+
+See [usage and billing](/docs/general/billing) for how Canter calculates charges.

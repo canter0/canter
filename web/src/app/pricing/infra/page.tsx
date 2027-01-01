@@ -1,42 +1,61 @@
+import { ciEstimateFromParams } from "@/lib/infrastructure-pricing";
 import { AcquisitionVisit } from "@/components/acquisition-visit";
-import { WorkspaceIcon, type WorkspaceIconName } from "@/components/workspace-icon";
-import { infraRates } from "@/lib/pricing-estimate";
+import { MachineIcon } from "@/components/machine-art";
+import { Database } from "@/components/ui-icons";
+import { infraEstimate, infraRates, infraSizeLabel, infraWorkloads, isInfraWorkload } from "@/lib/pricing-estimate";
 import { publicPageMetadata } from "@/lib/seo";
 import { PricingHeading, PricingQuestions } from "../pricing-content";
 import styles from "../pricing.module.css";
 import { PricingCalculator } from "./pricing-calculator";
 
-export const metadata = publicPageMetadata("/pricing/infra", "Infrastructure Pricing — Canter", "See Canter’s per-minute rates for Sandboxes, VPS, and CI, plus object storage pricing. Estimate your workload cost.");
+export const metadata = publicPageMetadata("/pricing/infra", "Infrastructure Pricing — Canter", "Estimate the cost of Linux sandboxes, GitHub Actions runners and VPS hosting. See compute and object storage rates.");
 
 const rates = [
-  { label: "Sandboxes", icon: "sandboxTerminal", rate: infraRates.sandboxes },
-  { label: "VPS", icon: "serverStack", rate: infraRates.vps },
-  { label: "CI", icon: "workflowCheck", rate: infraRates.ci },
-  { label: "Object storage", icon: "stack", rate: infraRates.objects },
-] satisfies { label: string; icon: WorkspaceIconName; rate: string }[];
+  { label: "Sandboxes", kind: "sandboxes", rate: infraRates.sandboxes, size: infraWorkloads.sandboxes.sizes[0] },
+  ...infraWorkloads.ci.sizes.map((size, i) => ({ label: "CI runners", kind: "ci" as const, rate: infraRates.ci[i], size })),
+  { label: "VPS", kind: "vps", rate: infraRates.vps, size: infraWorkloads.vps.sizes[0] },
+  { label: "Object storage", kind: "objects", rate: infraRates.objects, size: null },
+] as const;
 
-export default function InfrastructurePricingPage() {
+export default async function InfrastructurePricingPage({ searchParams }: {
+  searchParams: Promise<Partial<Record<"workload" | "size" | "amount" | "instances" | "jobs" | "jobMinutes", string | string[]>>>;
+}) {
+  const params = await searchParams;
+  const { workload, size, amount, instances = "1" } = params;
+  const initial = typeof workload === "string" && isInfraWorkload(workload) ? workload : "sandboxes";
+  const quote = workload === "ci" && amount === undefined && params.instances === undefined
+    ? ciEstimateFromParams(new URLSearchParams(Object.entries(params).flatMap(([key, value]) =>
+      [value].flat().map(item => [key, item])))) : null;
+  const preset = quote ? { size: quote.runner.id, jobMinutes: String(quote.jobMinutes), jobs: String(quote.jobs) }
+    : workload === initial && params.jobs === undefined && params.jobMinutes === undefined && typeof size === "string" && typeof amount === "string"
+    && typeof instances === "string" && infraEstimate(initial, size, Number(amount), Number(instances))
+    ? { size, amount: String(Number(amount)), instances: String(Number(instances)), perJob: false } : undefined;
   return (
     <>
       <AcquisitionVisit landingPath="/pricing/infra" />
-      <PricingHeading active="infra" title="Infrastructure pricing" description="See what each resource costs." />
+      <PricingHeading infra />
+      <PricingCalculator key={initial + JSON.stringify(preset)} initial={initial} preset={preset} />
       <section className={styles.section} aria-labelledby="rates-title">
         <h2 id="rates-title">Resource rates</h2>
-        <div className={styles.tableFrame}>
-          <table className={styles.table}>
-            <thead><tr><th scope="col">Resource</th><th scope="col">Billing rate</th></tr></thead>
-            <tbody>
-              {rates.map(({ label, icon, rate }) => (
-                <tr key={label}>
-                  <th scope="row"><span className={styles.resourceLabel}><WorkspaceIcon name={icon} width={22} height={22} />{label}</span></th>
-                  <td>{rate}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <table className={styles.table}>
+          <thead className="sr-only">
+            <tr><th scope="col">Resource</th><th scope="col">Billing rate</th></tr>
+          </thead>
+          <tbody>
+            {rates.map(({ label, kind, rate, size }) => (
+              <tr key={kind + size?.id}>
+                <th scope="row">
+                  <span className={styles.resourceLabel}>
+                    {kind === "objects" ? <span className={styles.storage}><Database size={18} /></span> : <MachineIcon kind={kind} />}
+                    <span>{label}{size && <small>{infraSizeLabel(size)}</small>}</span>
+                  </span>
+                </th>
+                <td>{rate}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
       </section>
-      <PricingCalculator />
       <PricingQuestions infra />
     </>
   );

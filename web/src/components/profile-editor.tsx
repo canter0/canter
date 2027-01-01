@@ -25,7 +25,10 @@ export function ProfileEditor({ account, onSavingChange, onClose }: { account: A
   const photoGeneration = useRef(0);
   const dirty = avatarData !== undefined || fields.some(key => draft[key] !== baseline[key]);
   function edit(key: keyof AccountProfile, value: string) {
-    setDraft(current => ({ ...current, [key]: value }));
+    // The API counts Unicode code points. Native maxLength counts UTF-16 units.
+    const limit = key === "nickname" ? 64 : key === "bio" ? 280 : key === "status" ? 80 : 0;
+    const next = limit ? Array.from(value).slice(0, limit).join("") : value;
+    setDraft(current => ({ ...current, [key]: next }));
     setSaved(false);
   }
   async function selectPhoto(file?: File) {
@@ -69,22 +72,22 @@ export function ProfileEditor({ account, onSavingChange, onClose }: { account: A
     </div>
     <div className={styles.fieldGrid}>
       <label className={styles.field}>Nickname
-        <input autoComplete="nickname" value={draft.nickname} maxLength={64} disabled={busy} placeholder="Display name" onChange={event => edit("nickname", event.target.value)} />
+        <input autoComplete="nickname" value={draft.nickname} disabled={busy} placeholder="Display name" onChange={event => edit("nickname", event.target.value)} />
       </label>
       <div className={styles.field}>
         <label className={styles.field}>Username
           <span className={styles.usernameInput}><span aria-hidden="true">@</span><input autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" value={draft.username} maxLength={32} disabled={busy} placeholder="username" aria-describedby={usernameHint} onChange={event => edit("username", event.target.value)} /></span>
         </label>
-        <span className={styles.hint} id={usernameHint}>3–32 letters, numbers or underscores</span>
+        <span className={styles.hint} id={usernameHint}>3–32 letters, numbers or underscores. Start with a letter or number.</span>
       </div>
     </div>
     <label className={styles.field}>
       <span className={styles.bioLabel}>Bio<span aria-hidden="true">{Array.from(draft.bio).length}/280</span></span>
-      <textarea value={draft.bio} maxLength={280} rows={3} disabled={busy} placeholder="A little about you" onChange={event => edit("bio", event.target.value)} />
+      <textarea value={draft.bio} rows={3} disabled={busy} placeholder="A little about you" onChange={event => edit("bio", event.target.value)} />
     </label>
     <div className={styles.fieldGrid} id="profile-status">
       <label className={styles.field}>Status
-        <input value={draft.status} maxLength={80} disabled={busy} placeholder="What are you up to?" onChange={event => edit("status", event.target.value)} />
+        <input value={draft.status} disabled={busy} placeholder="What are you up to?" onChange={event => edit("status", event.target.value)} />
       </label>
       <div className={styles.field}><span>Availability</span><PresenceSelect value={draft.presence} disabled={busy} onChange={value => edit("presence", value)} /></div>
     </div>

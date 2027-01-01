@@ -6,13 +6,13 @@ import { WorkspaceIcon } from "./workspace-icon";
 import styles from "./landing-faq.module.css";
 
 const sources = {
-  hosting: { href: "/#workload-vps", label: "Explore app hosting" },
-  sandboxes: { href: "/#workload-sandboxes", label: "Explore sandboxes" },
-  ci: { href: "/#workload-ci", label: "Explore CI runners" },
-  agents: { href: "/llms.txt", label: "Read the agent setup guide" },
-  approval: { href: "/llms.txt", label: "Read how agent approvals work" },
-  pricing: { href: "/#compare-costs", label: "Compare infrastructure costs" },
-  examples: { href: "/examples/resources", label: "See deployment examples" },
+  hosting: { href: "/vps", label: "Explore app hosting" },
+  sandboxes: { href: "/sandboxes/computers", label: "Explore sandboxes" },
+  ci: { href: "/ci", label: "Explore CI runners" },
+  agents: { href: "/docs/get-started/authentication", label: "Read the agent setup guide" },
+  approval: { href: "/docs/general/authority", label: "Read how agent approvals work" },
+  pricing: { href: "/pricing/infra", label: "Estimate infrastructure costs" },
+  examples: { href: "/docs/vps/deployments", label: "Read the deployment guide" },
 };
 
 type Reply = { answer: string; source: keyof typeof sources | "" };

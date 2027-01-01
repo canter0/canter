@@ -1,5 +1,45 @@
 # Canter billing
 
+## CI billing
+
+New Linux runners include the first 3,600 execution seconds per job. Paid
+overrun requires an eligible workspace, active billing and an owner-enabled spend cap.
+Each job is limited to six hours in total. After the
+free hour, the 2 vCPU / 8 GiB runner costs $0.0009 per minute and the 4 vCPU /
+16 GiB runner costs $0.0018 per minute. For 20,000 paid minutes that comes to
+$18 and $36 respectively, before credits and tax.
+
+The rate sheet in `pricing/ci-rates.json` is shared by the Go billing code and
+the public calculators. Runner allocation pins the version and microdollars per
+minute. Metering multiplies that integer rate by billable seconds, carries the
+fractional balance across jobs and settles whole cents. A change to the rate
+sheet needs a new version, a database constraint accepting that version and
+continued support for settling every older contract.
+
+### Changing a published price
+
+Change the billing contract and the public rate together. Check the runner
+quote, metering, settlement and rollback against PostgreSQL. Recompute the
+examples in this guide, the billing and CI guides under `web/content/docs`,
+the calculators, the comparison pages and both `llms.txt` outputs. The web
+tests check the published runner prices and worked examples against the
+shared rate sheet. For price changes, review historical contracts separately
+and keep the rates already assigned to existing runners.
+
+### Deploying the December CI rates
+
+Migration 112 accepts v1, v2 and v3 together. During a rolling upgrade, keep
+`CANTER_CI_RATE_V3_ENABLED=false` until all processes that admit or settle
+jobs understand v3. The existing v2 flag controls the fallback. Then enable
+v3 (the default) and verify both prices in the workspace CI API before
+publishing the matching web build. A configured `CANTER_FEATURE_CANARY_WORKSPACE`
+restricts admission of the new version to that workspace. Clear the canary
+scope for a general rollout.
+
+To pause new v3 admissions, set the v3 flag to false and restore the matching
+public prices. Leave the expanded constraint and the compatible settlement
+code in place. Existing runners keep their pinned terms.
+
 ## Current integration (2026-09-18)
 
 Every workspace defaults to **Pay as you go: $0/month plus resource usage**.

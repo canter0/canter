@@ -1,16 +1,16 @@
 import Link from "next/link";
 import { WorkspaceIcon } from "@/components/workspace-icon";
+import controls from "@/components/price-controls.module.css";
 import styles from "./pricing.module.css";
 
-export function PricingHeading({ active, title, description }: { active: "subscriptions" | "infra"; title: string; description: string }) {
+export function PricingHeading({ infra = false }: { infra?: boolean }) {
   return (
     <div className={styles.heading}>
-      <nav className={styles.switcher} aria-label="Pricing pages">
-        <Link aria-current={active === "subscriptions" ? "page" : undefined} href="/pricing">Subscriptions</Link>
-        <Link aria-current={active === "infra" ? "page" : undefined} href="/pricing/infra">Infra</Link>
+      <h1>{infra ? "Infrastructure" : "Pricing"}</h1>
+      <nav className={controls.tabs} aria-label="Pricing pages">
+        <Link aria-current={!infra ? "page" : undefined} href="/pricing">Plans</Link>
+        <Link aria-current={infra ? "page" : undefined} href="/pricing/infra">Infrastructure</Link>
       </nav>
-      <h1>{title}</h1>
-      <p>{description}</p>
     </div>
   );
 }
@@ -22,7 +22,7 @@ export function PricingQuestions({ infra = false }: { infra?: boolean }) {
       <div className={styles.answers}>
         {infra ? <>
           <h3>What does the estimate cover?</h3>
-          <p>The calculator estimates one VPS, sandbox awake time, or CI jobs for the selected size. The first hour of each CI job is included; longer jobs require paid execution in CI settings. Plan credits, storage, transfer, and tax are separate.</p>
+          <p>The calculator estimates VPS time until deletion, time awake across all sandboxes or paid CI runtime for the size you choose. Longer CI jobs require paid execution in CI settings. Plan credits, storage, transfer, and tax are separate.</p>
           <h3>What do object storage requests cost?</h3>
           <p>Object storage charges for data stored. Reads, writes, and direct object downloads are included.</p>
           <Link className={styles.textLink} href="/#compare-costs">Compare infrastructure costs <WorkspaceIcon name="external" width={16} height={16} /></Link>

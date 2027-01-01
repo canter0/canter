@@ -5,13 +5,14 @@ import styles from "./login-shell.module.css";
 
 export function LoginShell({ create = false, title, description, children }: { create?: boolean; title?: string; description?: string; children: ReactNode }) {
   return (
-    <main className={`dashboard-theme ${styles.shell}`}>
+    <main className={styles.shell}>
       <header><Link href="/" aria-label="Canter home" className="wordmark">canter</Link></header>
-      <div className={styles.form}>
-        <h1>{title ?? (create ? "Create your account" : "Welcome back")}</h1>
+      <section className={styles.form} aria-labelledby="auth-title">
+        <h1 id="auth-title">{title ?? (create ? "Create your Canter account" : "Sign in to Canter")}</h1>
         {description && <p className={styles.description}>{description}</p>}
         {children}
-      </div>
+      </section>
+      <footer><Link href="/terms">Terms of use</Link><Link href="/privacy">Privacy</Link></footer>
       <div className={styles.art}><LoginShowcase /></div>
     </main>
   );

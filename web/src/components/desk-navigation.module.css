@@ -1,0 +1,56 @@
+.rail {
+  grid-column: 1;
+  grid-row: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  z-index: 48;
+  padding: 0 12px 14px;
+  background: var(--desk-side);
+  color: var(--desk-fg);
+  font: 445 14px/1.4 var(--font-interface);
+  letter-spacing: -.016em;
+}
+.top, .item, .search, .top button { display: flex; align-items: center; }
+.top { height: var(--workspace-header-height); padding: 0 0 0 6px; gap: 10px; flex: none; --switch-left: -100px; }
+.logo { color: var(--desk-ink); letter-spacing: -.03em; font-size: 21px; line-height: 1; }
+.top > button { flex: none; margin-left: auto; justify-content: center; width: 28px; height: 28px; border-radius: 6px; color: var(--desk-muted); }
+.top > button svg, .item svg, .search svg { width: 17px; height: 17px; flex: none; stroke-width: 1.65; }
+.top > button:hover, .item:hover { background: var(--desk-hover); color: var(--desk-ink); }
+.item, .search {
+  width: 100%; padding: 0 10px; gap: 10px; min-height: 36px;
+  border-radius: 7px; text-align: left;
+  transition: background-color .14s, color .14s;
+}
+.search { flex: none; margin: 18px 0 15px; background: var(--desk-bg); color: var(--desk-muted); box-shadow: 0 1px 2px #25293306, inset 0 0 0 1px var(--desk-line); }
+.search kbd { margin-left: auto; font: 500 11.5px var(--font-interface); }
+.search:hover { color: var(--desk-ink); }
+.scroll { flex: 1; min-height: 0; overflow: auto; padding: 4px; margin-inline: -4px; scrollbar-width: thin; }
+.item { composes: joined from "./workspace-edge.module.css"; margin: 1px 0; }
+.item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.item[aria-current] { background: var(--desk-bg); color: var(--desk-ink); font-weight: 535; box-shadow: 0 1px 3px #1518260b, 0 0 0 1px var(--desk-line); border-radius: 10px; }
+.scroll h2 { margin: 24px 10px 7px; font-size: 12px; font-weight: 480; color: var(--desk-muted); }
+.bottom { padding-top: 12px; }
+.rail[data-compact] { padding-inline: 11px; }
+.rail[data-compact] :is(.top,.search,.item) { padding: 0; justify-content: center; }
+.rail[data-compact] .top > button { margin: 0; width: 36px; height: 36px; }
+.rail[data-compact] :is(.item span,.search span,kbd) { display: none; }
+.rail[data-compact] h2 { margin: 14px 6px; font-size: 0; height: 1px; background: var(--desk-line); }
+@media (min-width: 1024px) {
+  .scroll {
+    --join: 13px;
+    padding: 14px var(--join) 14px 4px;
+    margin: -10px calc(-1 * var(--join)) -10px -4px;
+    scrollbar-width: none;
+  }
+  .rail[data-compact] .scroll { --join: 12px; }
+  .item[aria-current] { background: transparent; box-shadow: none; }
+}
+@media (width < 1024px) {
+  /* This sidebar is a drawer. The embedded previews still adjoin a sheet. */
+  .rail { --join-content: none; padding-bottom: max(12px,env(safe-area-inset-bottom)); border: none; }
+  .search { margin-top: 8px; }
+  .top > button,.search,.item { min-height: 42px; font-size: 15px; }
+}

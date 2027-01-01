@@ -1,113 +1,72 @@
-/* Ask Canter takeover: a full-canvas focused request that morphs into the
-   real chat composer. Same language as first-run onboarding. */
-
+/* Preserve the composer rectangle for the transition into a conversation. */
 .dialog {
   position: fixed;
   inset: 0;
-  width: 100vw;
-  height: 100dvh;
+  margin: auto;
+  width: min(620px, 100vw - 26px);
   max-width: none;
-  max-height: none;
-  margin: 0;
+  max-height: calc(100dvh - 24px);
+  border-radius: 21px;
+  border: 1px solid var(--rule);
   padding: 0;
-  border: 0;
-  background: rgb(var(--ui-bg-page));
   color: var(--ink);
-  font-family: var(--font-interface), sans-serif;
+  background: var(--paper);
+  font: 14px/1.5 var(--font-interface);
+  text-align: left;
+  box-shadow: 0 32px 88px -20px #0b143642, 0 4px 14px #0912310c;
   overflow: auto;
+  overscroll-behavior: contain;
 }
-.dialog::backdrop { background: rgb(var(--ui-bg-page)); }
-
-.stage {
-  min-height: 100%;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  width: min(690px, calc(100% - 48px));
-  margin: 0 auto;
-  padding: clamp(48px, 12vh, 120px) 0;
-  box-sizing: border-box;
-}
-
+.dialog::backdrop { background: #151d342b; backdrop-filter: blur(5px); }
+.stage { padding: 26px; }
 .close {
-  position: fixed;
+  position: absolute;
   top: 22px;
-  right: 28px;
-  z-index: 4;
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  right: 22px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
   width: 36px;
   height: 36px;
-  padding: 0;
-  border: 0;
+  border: none;
   border-radius: 9px;
-  background: transparent;
-  color: rgb(var(--ui-text-secondary));
+  color: var(--text-secondary);
   cursor: pointer;
-  animation: askReveal 700ms 180ms both;
 }
 .close:hover { color: var(--ink); background: rgb(var(--ui-tint-secondary)); }
-
-.brand {
-  font-size: 26px;
-  color: var(--ink);
-  animation: askReveal 900ms 100ms both;
-}
-.heading {
-  margin: 26px 0 0;
-  font-size: 22px;
-  font-weight: 500;
-  letter-spacing: -.02em;
-  animation: askReveal 900ms 160ms both;
-}
-.context {
-  margin: 8px 0 30px;
-  color: rgb(var(--ui-text-secondary));
-  font-size: 13px;
-  animation: askReveal 900ms 200ms both;
-}
-
-/* The element recorded for the handoff morph — keep it visually equivalent
-   to the destination chat composer card. */
+.heading { display: flex; align-items: center; gap: 13px; padding-right: 36px; margin-bottom: 22px; }
+.heading > span { width: 40px; height: 40px; flex: none; display: grid; place-items: center; border-radius: 12px; background: var(--studio-wash); color: var(--studio-accent); }
+.heading h1 { margin: 0; font-size: 21px; font-weight: 565; line-height: 1.25; letter-spacing: -.04em; }
+.stage .context { margin: 3px 0 0; overflow-wrap: anywhere; color: var(--text-secondary); font-size: 13px; }
 .composer {
-  border: 1px solid rgb(var(--ui-border-primary));
-  border-radius: 16px;
+  position: relative;
+  border: 1px solid var(--rule);
+  border-radius: 15px;
   background: rgb(var(--ui-bg-elevated));
-  padding: 16px 18px 12px;
-  animation: askReveal 900ms 250ms both;
+  box-shadow: 0 2px 5px #131d3706;
+  padding: 16px 16px 12px;
+  animation: askReveal 280ms var(--ease-out) both;
 }
 .request {
   display: block;
   width: 100%;
   min-height: 96px;
-  max-height: 38vh;
+  field-sizing: content;
+  max-height: min(38dvh,290px);
   padding: 0;
   border: 0;
   background: transparent;
   color: var(--ink);
   font: 15px/1.55 var(--font-interface), sans-serif;
-  resize: vertical;
+  resize: none;
   overflow-y: auto;
   box-sizing: border-box;
 }
-.request:focus { outline: none; }
+.composer .request:focus { outline: none; }
 .request::placeholder { color: rgb(var(--ui-text-tertiary)); }
 .request:disabled { color: rgb(var(--ui-text-tertiary)); }
 /* The composer card carries the focus ring, not the bare textarea. */
-.composer:has(.request:focus-visible) { outline: 2px solid var(--focus); outline-offset: 3px; }
-
-.contextChip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 10px 0 0;
-  padding: 4px 10px;
-  border: 1px solid rgb(var(--ui-border-secondary));
-  border-radius: 999px;
-  color: rgb(var(--ui-text-secondary));
-  font-size: 12px;
-}
+.composer:has(.request:focus-visible) { border-color: #8da7ef; box-shadow: 0 0 0 3px #345ce311; }
 
 .composerBar {
   display: flex;
@@ -116,16 +75,16 @@
   gap: 12px;
   margin-top: 14px;
   padding-top: 12px;
-  border-top: 1px solid rgb(var(--ui-border-secondary));
+  border-top: 1px solid var(--rule);
   flex-wrap: wrap;
 }
 
-.selector { position: relative; min-width: 0; }
+.selector { position: relative; flex: 1 1 0; min-width: 0; max-width: 300px; }
 .selectorButton {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  max-width: 300px;
+  max-width: 100%;
   padding: 8px 11px;
   border: 0;
   border-radius: 9px;
@@ -134,6 +93,7 @@
   font: 13px var(--font-interface), sans-serif;
   cursor: pointer;
 }
+.selectorButton > svg { flex: none; }
 .selectorButton:hover:not(:disabled) { background: rgb(var(--ui-tint-secondary)); color: var(--ink); }
 .selectorButton:disabled { opacity: .55; cursor: default; }
 .selectorButton .selectedLabel { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -144,31 +104,31 @@
   left: 0;
   z-index: 20;
   width: min(320px, calc(100vw - 64px));
-  max-height: min(330px, 55vh);
+  max-height: min(218px, 48dvh);
   display: flex;
   flex-direction: column;
   padding: 8px;
-  border: 1px solid rgb(var(--ui-border-primary));
-  border-radius: 12px;
-  background: rgb(var(--ui-bg-elevated));
-  box-shadow: 0 14px 36px rgb(0 0 0 / .45);
-  animation: selectorAppear 160ms ease both;
+  border: none;
+  border-radius: 13px;
+  background: var(--glass-popover);
+  box-shadow: var(--glass-edge), var(--glass-depth);
+  backdrop-filter: blur(32px);
 }
-@keyframes selectorAppear { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+.selectorButton[aria-expanded=true], .selectorItem[aria-pressed=true] { background: var(--glass-fill); color: var(--ink); }
 .selectorSearch {
   flex: none;
   margin: 0 0 6px;
   padding: 8px 10px;
-  border: 1px solid rgb(var(--ui-border-secondary));
-  border-radius: 8px;
-  background: rgb(var(--ui-bg-wash));
+  border: 0;
+  border-radius: 12px;
+  background: var(--surface);
   color: var(--ink);
   font: 13px var(--font-interface), sans-serif;
 }
 .selectorSearch::placeholder { color: rgb(var(--ui-text-tertiary)); }
 .selectorList { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 1px; }
-.selectorGroup { margin: 8px 4px 3px; color: rgb(var(--ui-text-tertiary)); font-size: 10px; letter-spacing: .07em; text-transform: uppercase; }
-.selectorGroup:first-child { margin-top: 2px; }
+.stage .selectorGroup { margin: 8px 4px 3px; color: rgb(var(--ui-text-tertiary)); font-size: 12px; }
+.stage .selectorGroup:first-child { margin-top: 2px; }
 .selectorItem {
   display: flex;
   align-items: center;
@@ -184,6 +144,7 @@
   cursor: pointer;
 }
 .selectorItem:hover, .selectorItem:focus-visible { background: rgb(var(--ui-tint-secondary)); }
+.selectorList .selectorItem:focus-visible { outline-offset: -2px; }
 .selectorItem .itemText { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .selectorItem .itemDetail { flex: none; color: rgb(var(--ui-text-tertiary)); font-size: 11px; }
 .selectorItem .itemCheck { flex: none; color: var(--ink); }
@@ -198,19 +159,22 @@
   padding: 9px 16px;
   border: 0;
   border-radius: 10px;
-  background: var(--ink);
-  color: rgb(var(--ui-bg-page));
+  background: var(--action-fill);
+  box-shadow: var(--action-edge);
+  color: white;
   font: 13px var(--font-interface), sans-serif;
   font-weight: 500;
   cursor: pointer;
 }
 .continue:disabled { opacity: .5; cursor: default; }
 
-.footerNote {
+.stage .footerNote {
+  text-align: center;
+  text-wrap: balance;
   margin: 16px 0 0;
-  color: rgb(var(--ui-text-tertiary));
+  color: var(--text-secondary);
   font-size: 12px;
-  animation: askReveal 900ms 320ms both;
+  animation: askReveal 330ms 130ms var(--ease-out) both;
 }
 
 .alert {
@@ -233,15 +197,30 @@
 }
 
 @media (max-width: 760px) {
-  .stage { width: calc(100% - 40px); padding: 84px 0 40px; }
+  .stage { padding: 19px; }
   .close { top: 16px; right: 16px; }
-  .brand { font-size: 23px; }
-  .selectorPop { left: 0; width: min(300px, calc(100vw - 56px)); }
+  .composer { padding: 13px 11px 10px; }
+  .request, .selectorSearch { font-size: 16px; }
+  .selectorPop { width: min(300px, calc(100vw - 88px)); max-height: min(190px, 45dvh); }
+  .selectorItem, .selectorButton, .continue, .close { min-height: 44px; }
+  .close { width: 44px; }
+  .selectorButton { padding-inline: 7px; }
+  .composerBar { gap: 8px; }
+  .selectorItem .itemDetail { display: none; }
 }
 @media (max-height: 680px) {
-  .stage { padding-top: 64px; padding-bottom: 28px; }
+  .stage { padding-block: 18px; }
   .request { min-height: 72px; max-height: 30vh; }
 }
+@media (max-height: 490px) {
+  .stage { padding: 18px; }
+  .heading { margin-bottom: 12px; }
+  .composer { padding: 12px 14px; }
+  .request { height: 72px; }
+  .composerBar { margin-top: 8px; padding-top: 8px; }
+  .stage .footerNote { margin-top: 12px; }
+  .selectorPop { max-height: min(144px, 43dvh); }
+}
 @media (prefers-reduced-motion: reduce) {
-  .brand, .heading, .context, .composer, .footerNote, .close, .selectorPop { animation: none !important; }
+  .composer, .footerNote, .selectorPop { animation: none !important; }
 }

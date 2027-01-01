@@ -13,6 +13,7 @@ export async function openWrenOnboarding(request: OnboardingWrite, navigate: (de
 
 export type FreeSandboxOffer = {
   available: boolean;
+  existing?: { id: string; phase: "ready" | "asleep" };
   freeUsage: { limitSeconds: number; usedSeconds: number; unlimited?: boolean };
   idleSeconds: number;
 };

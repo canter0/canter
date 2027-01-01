@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
-import { ArrowRight, ChartNoAxesColumn, CreditCard, Layers3, ReceiptText } from "lucide-react";
+import { ArrowRight, ChartNoAxesColumn, CreditCard, Layers3, ReceiptText } from "@/components/ui-icons";
 import { billingPath, billingStarted, money, periodLabel, usageDate, type BillingState, type BillingView } from "@/lib/billing";
 import { dollars, type PlanID } from "@/lib/pricing";
 import { MotionNav } from "./motion-nav";

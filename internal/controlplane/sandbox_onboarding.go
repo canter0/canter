@@ -39,6 +39,12 @@ type sandboxOffer struct {
 	Available   bool             `json:"available"`
 	Usage       sandboxFreeUsage `json:"freeUsage"`
 	IdleSeconds int              `json:"idleSeconds"`
+	Existing    *personalSandbox `json:"existing,omitempty"`
+}
+
+type personalSandbox struct {
+	ID    string `json:"id"`
+	Phase string `json:"phase"`
 }
 
 // This is a read, even for a workspace that has never enabled the product.
@@ -53,9 +59,23 @@ func (h *HTTPServer) personalSandboxOffer(ctx context.Context, workspace, accoun
 	if err != nil || !personal {
 		return offer, err
 	}
-	var existing bool
-	if err = store.pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM sandboxes WHERE workspace_id=$1 AND tier='free' AND phase<>'deleted')`, workspace).Scan(&existing); err != nil || existing {
+	// Suggest a single unambiguous target. Checking for saved work must never
+	// wake a computer, refresh its idle timer or expose its snapshot metadata.
+	var count int
+	var box personalSandbox
+	err = store.pool.QueryRow(ctx, `SELECT count(*), COALESCE(max(id), ''),
+		COALESCE(max(phase) FILTER (WHERE NOT delete_requested AND NOT sleep_requested
+			AND (phase='ready' OR (phase='asleep' AND current_snapshot_id IS NOT NULL))), '')
+		FROM sandboxes WHERE workspace_id=$1 AND tier='free' AND phase<>'deleted'`,
+		workspace).Scan(&count, &box.ID, &box.Phase)
+	if err != nil {
 		return offer, err
+	}
+	if count != 0 {
+		if count == 1 && box.Phase != "" {
+			offer.Existing = &box
+		}
+		return offer, nil
 	}
 	offer.Usage, err = cfg.freeUsage(ctx, store.pool, workspace, store.now())
 	offer.Available = err == nil && !offer.Usage.exhausted()

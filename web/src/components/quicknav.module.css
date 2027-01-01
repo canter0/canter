@@ -24,10 +24,10 @@
 
 .group { gap: 5px; }
 .link { border-radius: 13px; }
-.link[aria-current="location"] { position: relative; color: #fff; background: #242424; box-shadow: var(--glass-edge); }
+.link[aria-current="location"] { position: relative; color: var(--ink); background: light-dark(#e6e6eb, #242424); box-shadow: var(--glass-edge); }
 .card { background: var(--glass-popover); box-shadow: var(--glass-depth); border-radius: var(--radius-menu); padding: 6px; backdrop-filter: blur(24px); }
 .card :is(a) { border-radius: var(--radius-menu-item); }
-.workspace::before { content: ""; width: 22px; height: 1px; background: #ffffff24; margin: 10px auto 6px; }
+.workspace::before { content: ""; width: 22px; height: 1px; background: var(--rule); margin: 10px auto 6px; }
 @media (max-height: 540px) {
   .rail .group { gap: 1px; }
   .rail :is(.link,.profile) { height: clamp(24px, 8dvh, 36px); margin: 0; }
@@ -56,7 +56,7 @@
   position: relative;
   display: flex;
   align-items: center;
-  background: #131313;
+  background: light-dark(transparent, #131313);
   box-shadow: var(--glass-edge);
   --button-size: 32px;
   --reach: calc((var(--button-size) + 1px) * var(--canter-compose-open));
@@ -85,7 +85,7 @@
   background: transparent;
   border: none;
 }
-.create:hover { color: white; background: var(--glass-fill); }
+.create:hover { color: var(--ink); background: var(--glass-fill); }
 @media (max-width: 1023px) {
   .homeShoulder { display: none; }
   .home { --button-size: 38px; border-radius: 20px; }

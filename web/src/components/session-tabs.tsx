@@ -12,15 +12,17 @@ import styles from "./workspace.module.css";
 
 const visibleTabs = 4;
 const sectionIcons: Array<[RegExp, WorkspaceIconName]> = [
+  [/^\/app\/studio/, "overview"],
+  [/^\/app\/vps/, "serverStack"],
   [/^\/app\/system/, "apps"],
   [/^\/app\/changes/, "activity"],
   [/^\/app\/agents/, "agent"],
-  [/^\/app\/settings/, "settings"],
+  [/^\/app\/settings/, "gear"],
   [/^\/app\/account/, "profile"],
   [/^\/app\/billing/, "usage"],
   [/^\/app\/customize/, "customize"],
-  [/^\/app\/products/, "apps"],
-  [/^\/app\/sandboxes/, "terminal"],
+  [/^\/app\/products/, "stack"],
+  [/^\/app\/sandboxes/, "sandbox"],
   [/^\/app\/ci/, "changes"],
   [/^\/app\/tasks/, "message"],
 ];
@@ -36,7 +38,7 @@ function tabGlyph(path: string, running: boolean): ReactNode {
 
 // Browser-style workspace tab strip. All state and navigation semantics live in
 // the WorkspaceProvider session-tabs controller; this component only renders it.
-export function SessionTabs() {
+export function SessionTabs({ collapseSingle = false }: { collapseSingle?: boolean }) {
   const controller = useSessionTabs();
   const { data, navigationPositionRef } = useWorkspace();
   const conversations = data?.conversations;
@@ -85,12 +87,14 @@ export function SessionTabs() {
     return tabGlyph(path, running);
   }
 
-  return <div className={styles.sessionTabs} data-session-tabs role="navigation" aria-label="Workspace tabs">
+  const single = collapseSingle && state.tabs.length === 1;
+  return <div className={styles.sessionTabs} data-session-tabs data-single={single || undefined}
+    role={single ? undefined : "navigation"} aria-label={single ? undefined : "Workspace tabs"}>
     <div className={styles.sessionTabsScroll} ref={strip}
       style={{ "--canter-tab-count": count, "--canter-active-tab": selected } as CSSProperties}>
-      <span className={styles.sessionTabHighlight} data-glass-host aria-hidden="true">
-        <WorkspaceGlass surface="selection" />
-      </span>
+      {!single && <span className={styles.sessionTabHighlight} data-glass-host={!collapseSingle || undefined} aria-hidden="true">
+        {!collapseSingle && <WorkspaceGlass surface="selection" />}
+      </span>}
       {state.tabs.map(tab => {
         const entry = tab.entries[tab.index] ?? tab.entries[0];
         const active = tab.id === state.active;
@@ -106,8 +110,8 @@ export function SessionTabs() {
               event.preventDefault();
               controller.close(tab.id);
             }}
-          ><span className={styles.sessionTabMark} aria-hidden="true">{glyphFor(entry.href)}</span><span className={styles.sessionTabTitle}>{entry.title}</span></a>
-          <button type="button" className={styles.sessionTabClose} aria-label={`Close ${entry.title} tab`} onClick={() => controller.close(tab.id)}><WorkspaceIcon name="close" width="12" height="12" /></button>
+          >{!single && <span className={styles.sessionTabMark} aria-hidden="true">{glyphFor(entry.href)}</span>}<span className={styles.sessionTabTitle}>{entry.title}</span></a>
+          {!single && <button type="button" className={styles.sessionTabClose} aria-label={`Close ${entry.title} tab`} onClick={() => controller.close(tab.id)}><WorkspaceIcon name="close" width="14" height="14" /></button>}
         </span>;
       })}
     </div>

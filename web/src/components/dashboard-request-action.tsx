@@ -3,6 +3,8 @@
 import { useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { MotionPresence } from "./motion-presence";
+import { Sparkles } from "./ui-icons";
 import { useDialog } from "@/components/use-dialog";
 import { usePopover } from "@/components/use-popover";
 import { useWorkspace } from "@/components/workspace-context";
@@ -63,13 +65,16 @@ function RequestTakeover({ source, current, accountId, workspaceId, conversation
   const [selectorOpen, setSelectorOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [selectedKey, setSelectedKey] = useState(newCanterDestinationKey);
-  usePopover(selectorOpen, selectorRoot, () => setSelectorOpen(false));
-  const wrens = useWrenResource<{ wrens: Wren[] }>(`${workBase(workspaceId)}/wrens`);
-  const rooms = useWrenResource<{ rooms: WrenRoom[] }>(`${workBase(workspaceId)}/rooms`);
+  usePopover(selectorOpen, selectorRoot, () => setSelectorOpen(false), "navigate");
+  const { data } = useWorkspace();
+  const includeRooms = data?.workspace.id === workspaceId && data.products?.some(product => product.id === "wrens" && product.enabled);
+  const wrens = useWrenResource<{ wrens: Wren[] }>(includeRooms ? `${workBase(workspaceId)}/wrens` : "");
+  const rooms = useWrenResource<{ rooms: WrenRoom[] }>(includeRooms ? `${workBase(workspaceId)}/rooms` : "");
 
-  const groups = useMemo(() => dashboardRequestDestinations({ conversations, wrens: wrens.data?.wrens ?? [], rooms: rooms.data?.rooms ?? [] }, conversationHref), [conversations, wrens.data, rooms.data]);
+  const groups = useMemo(() => dashboardRequestDestinations({ conversations, wrens: includeRooms ? wrens.data?.wrens ?? [] : [], rooms: includeRooms ? rooms.data?.rooms ?? [] : [] }, conversationHref), [conversations, includeRooms, wrens.data, rooms.data]);
   const flat = useMemo(() => flattenDashboardRequestDestinations(groups), [groups]);
   const selected = flat.find(destination => destination.key === selectedKey) ?? null;
+  const context = surfaceLabel(surface);
   const needle = search.trim().toLowerCase();
   const matches = (destination: DashboardRequestDestination) => !needle || destination.label.toLowerCase().includes(needle) || destination.detail.toLowerCase().includes(needle);
 
@@ -77,7 +82,7 @@ function RequestTakeover({ source, current, accountId, workspaceId, conversation
   // changes while it is open the request must become inert, never re-bind.
   const staleScope = !current || current.accountId !== source.accountId || current.workspaceId !== source.workspaceId;
   const inert = pending || staleScope;
-  const listError = [wrens.error, rooms.error].filter(Boolean).join(" ");
+  const listError = wrens.error || rooms.error;
 
   function choose(destination: DashboardRequestDestination) {
     // Picking a destination never navigates — only Continue does.
@@ -109,7 +114,7 @@ function RequestTakeover({ source, current, accountId, workspaceId, conversation
   }
 
   const destinationButton = (destination: DashboardRequestDestination) => (
-    <button key={destination.key} type="button" className={styles.selectorItem} disabled={inert} onClick={() => choose(destination)}>
+    <button key={destination.key} type="button" aria-pressed={destination.key === selectedKey} className={styles.selectorItem} disabled={inert} onClick={() => choose(destination)}>
       {destination.group === "wren" && destination.wren ? <span className={styles.itemMark}><WrenAvatar shape={destination.wren.shape} palette={destination.wren.palette} size={18} /></span> : null}
       {destination.group === "room" ? <span className={styles.itemMark}><WorkspaceIcon name="message" width="14" height="14" /></span> : null}
       {destination.group === "canter" ? <span className={styles.itemMark}><WorkspaceIcon name={destination.key === newCanterDestinationKey ? "plus" : "reply"} width="14" height="14" /></span> : null}
@@ -132,20 +137,29 @@ function RequestTakeover({ source, current, accountId, workspaceId, conversation
   return <dialog ref={ref} className={styles.dialog} aria-labelledby="dashboard-request-title" onCancel={event => { event.preventDefault(); if (selectorOpen) { setSelectorOpen(false); setSearch(""); return; } dismiss(onClose); }}>
     <button type="button" className={styles.close} aria-label="Close" onClick={() => dismiss(onClose)}><WorkspaceIcon name="close" width="17" height="17" /></button>
     <div className={styles.stage}>
-      <span className={`wordmark ${styles.brand}`}>canter</span>
-      <h1 id="dashboard-request-title" className={styles.heading}>Ask Canter</h1>
-      <p className={styles.context}>Organisation: {source.workspaceName || "another organisation"}{surfaceLabel(surface) ? ` · ${surfaceLabel(surface)}` : ""}</p>
-
+      <div className={styles.heading}>
+        <span aria-hidden="true"><Sparkles size={20} /></span>
+        <div>
+          <h1 id="dashboard-request-title">Ask Canter</h1>
+          <p className={styles.context}>{source.workspaceName || "Another organization"}{context && ` · ${context}`}</p>
+        </div>
+      </div>
       <div className={styles.composer} ref={composerBox} data-dashboard-request-composer>
         <textarea className={styles.request} aria-label="Request" value={text} onChange={event => setText(event.target.value)} rows={4} maxLength={8000} disabled={inert} />
-        {surface ? <span className={styles.contextChip}><WorkspaceIcon name="terminal" width="12" height="12" />{surfaceLabel(surface)}</span> : null}
         <div className={styles.composerBar}>
           <div ref={selectorRoot} className={styles.selector}>
             <button type="button" ref={selectorTrigger} className={styles.selectorButton} aria-expanded={selectorOpen} aria-controls={selectorOpen ? selectorId : undefined} aria-label={`Conversation: ${selected?.label ?? "Choose a conversation"}`} disabled={inert} onClick={() => { setSelectorOpen(open => !open); setSearch(""); }}>
-              <span className={styles.selectedLabel}>{selected ? selected.label : "Choose a conversation"}</span>
+              <span className={styles.selectedLabel}>{selected?.label ?? "Choose a conversation"}</span>
               <WorkspaceIcon name="down" width="13" height="13" />
             </button>
-            {selectorOpen ? <div className={styles.selectorPop} id={selectorId}>
+            <MotionPresence open={selectorOpen} anchor={selectorTrigger}><div className={styles.selectorPop} id={selectorId} onKeyDown={event => {
+                if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+                const items = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("input, button:not(:disabled)"));
+                const index = items.indexOf(event.target as HTMLElement);
+                if (index < 0) return;
+                event.preventDefault();
+                items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+              }}>
               <input className={styles.selectorSearch} aria-label="Search conversations" placeholder="Search conversations" value={search} onChange={event => setSearch(event.target.value)} disabled={inert} autoFocus />
               <div className={styles.selectorList} role="group" aria-label="Destinations">
                 {destinationGroup("Canter", groups.canter)}
@@ -153,16 +167,16 @@ function RequestTakeover({ source, current, accountId, workspaceId, conversation
                 {destinationGroup("Rooms", groups.rooms)}
                 {selectorEmpty ? <p className={styles.selectorEmpty}>No matching conversations.</p> : null}
               </div>
-            </div> : null}
+            </div></MotionPresence>
           </div>
           <button type="button" className={styles.continue} disabled={inert || !text.trim() || !selected} onClick={continueRequest}>Continue <WorkspaceIcon name="right" width="14" height="14" /></button>
         </div>
       </div>
 
-      <p className={styles.footerNote}>You&rsquo;ll review and send this in the conversation.</p>
+      <p className={styles.footerNote}>Review the draft in Chat before sending.</p>
       {staleScope ? <p role="alert" className={styles.alert}>This request was drafted for {source.workspaceName || "another organisation"}. Close it and start again from the dashboard you want.</p> : null}
       {!selected && !staleScope ? <p role="alert" className={styles.alert}>That destination is no longer available — choose another conversation.</p> : null}
-      {listError ? <p role="status" className={styles.note}>Some conversations couldn&rsquo;t be loaded — Canter is still available. {listError}</p> : null}
+      {listError ? <p role="status" className={styles.note}>Some conversations couldn’t load. You can still start a new chat.</p> : null}
       {error ? <p className={styles.alert} role="alert">{error}</p> : null}
     </div>
   </dialog>;

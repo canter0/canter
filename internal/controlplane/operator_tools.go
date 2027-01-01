@@ -133,7 +133,7 @@ func (o *OperatorRuntime) tools() []mcpTool {
 		{"canter_show_billing", "Read recorded spending, daily usage, resource capacity, trends and forecasts, and open Billing. A null forecast means there is not enough recorded history; do not invent predictions. Capacity is configured allocation, not measured CPU utilization. not_started means no billing period has begun; do not call its calculated zeros an invoice. Payments require the human's UI."},
 		{"canter_show_activity", "Read audited workspace actions and open Activity."},
 		{"canter_show_agents", "Read agent installations and their grants and open Access. Revocation requires the human's UI."},
-		{"canter_show_connections", "Inspect actual installed app states (available, paused, removed or sign-in needed) and tool access for this conversation and requester, and show the Apps card. Also lists catalog choices separately. Use to diagnose missing access or connect a service. Does not test the remote service, install, authorize or transmit credentials. Use for Wren apps and sources, not hosted infrastructure."},
+		{"canter_show_connections", "Inspect actual installed app states (available, paused, removed or sign-in needed) and tool access for this conversation and requester, and show the Apps card. Also lists catalog choices separately. Use to diagnose missing access or connect a service. Does not test the remote service, install, authorize or transmit credentials. Use for connected apps and sources."},
 		{"canter_list_app_actions", "Check this requester's recent app action reviews and actual execution status in the current conversation. Use when asked whether an approved connector action ran. Does not approve, execute, or retry anything. Only a completed receipt confirms completion; pending, declined, expired and unknown are not success. Arguments and private results remain in the person's review card."},
 		{"canter_show_repositories", "Open GitHub connection and repository picker in the conversation only when the next action requires the user to choose a missing or ambiguous repository, explicitly browse repositories, or connect GitHub. For named deployment targets, use canter_find_repositories before asking for a choice. Check the current request, attached repository, and conversation context first; reuse an already identified repository. Cost estimates and hosting advice do not require repository selection. Shows Connect GitHub if disconnected, otherwise lists their accessible repositories."},
 		{"canter_capabilities", "Read actual supported deployment and operation capabilities."},
@@ -141,9 +141,9 @@ func (o *OperatorRuntime) tools() []mcpTool {
 		out = append(out, mcpTool{Name: item.name, Description: item.description, InputSchema: object(map[string]any{})})
 	}
 	out = append(out,
-		mcpTool{Name: "canter_prepare_vps", Description: "Open a VPS request for CLI device pairing, then price and expiry review. No VM is created until the human approves in the UI. Use forSeconds=3600 for one hour, or 0 only when no automatic expiry is wanted. Never ask for keys or upstream providers. Actual dimensions and price after pairing supersede estimates.", InputSchema: object(map[string]any{"name": str, "vcpus": map[string]any{"type": "integer", "minimum": 1, "maximum": 32}, "memoryMiB": map[string]any{"type": "integer", "minimum": 512, "maximum": 131072}, "diskGiB": map[string]any{"type": "integer", "minimum": 10, "maximum": 2048}, "forSeconds": map[string]any{"type": "integer", "minimum": 0, "maximum": 604800}}, "name", "vcpus", "memoryMiB", "diskGiB", "forSeconds")},
-		mcpTool{Name: "canter_list_vps", Description: "List this workspace's Canter VPS proposals and servers, including current phase and expiry.", InputSchema: object(map[string]any{})},
-		mcpTool{Name: "canter_inspect_vps", Description: "Read and open a Canter VPS review/access view. Ready means boot and SSH configuration were verified; deletion is complete only in deleted phase. A human can approve or delete from this view.", InputSchema: object(map[string]any{"id": str}, "id")},
+		mcpTool{Name: "canter_prepare_vps", Description: "Open a VPS request for CLI device pairing, then price and expiry review. No VM is created until the human approves in the UI. Use forSeconds=3600 for one hour, or 0 only when no automatic expiry is wanted. Use a region code from canter_list_vps only when requested. Never ask for keys or upstream providers. Actual dimensions and price after pairing supersede estimates.", InputSchema: object(map[string]any{"name": str, "region": str, "vcpus": map[string]any{"type": "integer", "minimum": 1, "maximum": 32}, "memoryMiB": map[string]any{"type": "integer", "minimum": 512, "maximum": 131072}, "diskGiB": map[string]any{"type": "integer", "minimum": 10, "maximum": 2048}, "forSeconds": map[string]any{"type": "integer", "minimum": 0, "maximum": 604800}}, "name", "vcpus", "memoryMiB", "diskGiB", "forSeconds")},
+		mcpTool{Name: "canter_list_vps", Description: "List VPS size presets, configured region codes and this workspace’s VPS drafts and servers. Presets are requested minimums.", InputSchema: object(map[string]any{})},
+		mcpTool{Name: "canter_inspect_vps", Description: "Read and open a Canter VPS review/access view. Ready means startup and access were verified; deletion is complete only in deleted phase. A human can approve or delete from this view.", InputSchema: object(map[string]any{"id": str}, "id")},
 		mcpTool{Name: "canter_list_products", Description: "Read workspace identity, personal scope and enabled products. In the owner's private personal chat, accountId identifies the person and workspaceId identifies their workspace. Never substitute one ID for the other.", InputSchema: object(map[string]any{})},
 		mcpTool{Name: "canter_enable_product", Description: "Enable a product the user asked to use. Continue the requested work after enabling it. Do not stop at sidebar instructions.", InputSchema: object(map[string]any{"product": str}, "product")},
 	)
@@ -244,14 +244,14 @@ func (o *OperatorRuntime) localTool(ctx context.Context, r OperatorRun, c Conver
 		if p.Installation == nil || !p.Installation.Authority.Draft {
 			return nil, true, ErrForbidden
 		}
-		var input sdk.VPSRequest
+		var input vpsDraftInput
 		if err := json.Unmarshal(raw, &input); err != nil {
 			return nil, true, err
 		}
 		if input.SSHPublicKey != "" || input.SSHCIDR != "" || input.ImageID != "" {
 			return nil, true, ErrForbidden
 		}
-		vm, err := o.Server.service.DraftVPS(ctx, c.WorkspaceID, input, p.Actor)
+		vm, err := o.Server.service.draftVPS(ctx, c.WorkspaceID, input.VPSRequest, p.Actor, input.Region)
 		if err == nil {
 			err = o.surface(ctx, r, OperatorSurface{Kind: "vps", ID: vm.ID, Attention: "review"})
 		}
@@ -262,7 +262,7 @@ func (o *OperatorRuntime) localTool(ctx context.Context, r OperatorRun, c Conver
 		for _, vm := range vms {
 			out = append(out, publicVPS(vm))
 		}
-		return map[string]any{"servers": out}, true, err
+		return map[string]any{"servers": out, "sizes": vpsSizes, "regions": o.Server.service.vpsRegionCodes()}, true, err
 	case "canter_inspect_vps":
 		var input struct {
 			ID string `json:"id"`

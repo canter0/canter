@@ -1,0 +1,42 @@
+.row {
+  display: grid;
+  grid-template-columns: 2.55em minmax(0,1fr) 8.6em 4em;
+  gap: 1em;
+  align-items: center;
+  min-height: 5.1em;
+  line-height: 1.5;
+  letter-spacing: -.012em;
+  color: var(--row-ink,#252628);
+  cursor: inherit;
+}
+.icon svg { width: 1.32em; height: 1.32em; stroke-width: 1.65; }
+.icon { display: grid; flex: none; place-items: center; width: 2.55em; aspect-ratio: 1; border-radius: .65em; color: var(--row-icon,#50535b); background: var(--row-fill,#f5f5f7); border: 1px solid var(--row-edge,#00000009); }
+.icon[data-product=VPS] { color: #355fce; background: #eef3ff; border-color: #2f62df16; }
+.icon[data-product=Sandboxes] { color: #157979; background: #eaf8f7; border-color: #1f928f19; }
+.icon[data-product=CI] { color: #7650bf; background: #f4f0fe; border-color: #7851cc16; }
+.next { color: #2853c7; font-weight: 540; font-size: .93em; white-space: nowrap; }
+.copy { display: grid; gap: .18em; min-width: 0; }
+.copy > * { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.copy strong { font-weight: 530; letter-spacing: -.018em; }
+.copy > span, .time { color: var(--row-muted,#75777e); font-size: .93em; }
+.time { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.status { display: inline-flex; gap: .48em; align-items: center; font-size: .93em; color: var(--row-secondary,#595b61); white-space: nowrap; }
+.status span::first-letter { text-transform: uppercase; }
+.status svg { flex: none; width: 1.14em; height: 1.14em; stroke-width: 2; color: #898b93; }
+.status[data-tone=good] svg { color: #26905e; }
+.status[data-tone=bad] svg { color: #d04848; }
+.status[data-tone=live] svg { color: #297be3; }
+.status[data-tone=waiting] svg { color: #b6822b; }
+@container entries (max-width: 540px) {
+  .row { grid-template-columns: 2.35em minmax(0,1fr) max-content; gap: .75em; }
+  .time { display: none; }
+  .status, .next { justify-self: end; }
+}
+@container entries (max-width: 355px) {
+  .row { grid-template-columns:minmax(0,1fr) auto; }
+  .icon { display:none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .status[data-tone=live] svg { animation: turn 1.8s linear infinite; }
+  @keyframes turn { to { transform: rotate(360deg); } }
+}

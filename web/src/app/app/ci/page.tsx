@@ -8,7 +8,8 @@ import { ProductTour } from "@/components/product-tour";
 import { AppShell } from "@/components/app-shell";
 import { useWorkspace } from "@/components/workspace-context";
 import { useRequestScope } from "@/components/use-request-scope";
-import { ArrowLeft, Check, GitBranch, Server, TriangleAlert } from "lucide-react";
+import { MachineScene } from "@/components/machine-art";
+import { ArrowLeft, TriangleAlert } from "@/components/ui-icons";
 import { ProviderIcon } from "@/components/provider-icon";
 import { CiJobList, CiNavigation } from "./ci-jobs";
 import { CiJobDetail } from "./ci-job-detail";
@@ -156,13 +157,13 @@ function CiDashboard({ workspace, memberships, productName }: { workspace: Works
           !connected ? <CiSetup connection={connection} freeSeconds={overview.pricing.freeSecondsPerRun} /> :
           selected ? <>
             <Link className={ci.back} href={href({ job: null, workspace: null, line: null, view: null })}><ArrowLeft size={15} />Recent jobs</Link>
-            <CiJobDetail base={base} workspaceId={workspace.id} jobId={selected} anchor={anchor} onAnchor={offset => setUrl({ line: String(offset) })}
+            <CiJobDetail summary={overview.jobs.find(job => job.id === selected)} base={base} workspaceId={workspace.id} jobId={selected} anchor={anchor} onAnchor={offset => setUrl({ line: String(offset) })}
               currency={overview.pricing.currency} sizes={overview.pricing.sizes} writer={writer} canAsk={ready("agent-inspect")}
               canCancel={ready("job-cancel")} onJobUpdate={applyJob} />
           </> : !overview.jobs.length ? <>
             <h1>Recent jobs</h1>
             {!loadError && overview.pool.ready && overview.starterWorkflow ? <CIStarter overview={overview} /> : <div className={ci.empty}>
-              <Server size={24} />
+              <MachineScene kind="ci" />
               <h2>No jobs yet</h2>
               {loadError ? <p>Refresh CI to check runner availability.</p> : overview.pool.ready ?
                 <p>Check that a personal repository is connected and the default runner is available.</p> :
@@ -178,9 +179,7 @@ function CiDashboard({ workspace, memberships, productName }: { workspace: Works
 
 function CiSetup({ connection, freeSeconds }: { connection: ReactNode; freeSeconds: number }) {
   return <div className={ci.empty}>
-    <div className={ci.pipeline} aria-hidden="true">
-      <span><GitBranch size={20} /></span><span><Server size={22} /></span><span><Check size={20} /></span>
-    </div>
+    <MachineScene kind="ci" />
     <h1>Run GitHub Actions on Canter</h1>
     <p>Connect a personal repository to run your workflows here.{freeSeconds > 0 && <> Each job includes {freePeriodText(freeSeconds)} free.</>}</p>
     {connection}

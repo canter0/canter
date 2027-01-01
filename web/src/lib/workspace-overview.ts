@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
 import { canterFetch, CanterAPIError, type Me, type AccountProfile } from "./canter-api";
+import { effectivePhase } from "./activity-timeline";
 import { expiredSessionDestination } from "./auth";
 import { openSelectedWorkspace } from "./workspace-selection";
 import { requiredWorkspaceResources, sameWorkspaceValue, workspaceResources, workspaceResourcePath, type WorkspaceBootstrap, type WorkspaceOverview as Overview, type WorkspaceResource } from "./workspace-data";
@@ -106,7 +107,7 @@ export type WorkspaceActivity = { id: string; summary: string; system: string; h
 export function workspaceActivities(data: Pick<Overview, "initialDeployments" | "changes">): WorkspaceActivity[] {
   return [
     ...data.initialDeployments.map(item => ({ ...item, kind: "Deployment" as const, href: `/app/changes/initial/${encodeURIComponent(item.id)}` })),
-    ...data.changes.map(item => ({ ...item, kind: "Change" as const, href: `/app/changes/${encodeURIComponent(item.id)}?system=${encodeURIComponent(item.system)}` })),
+    ...data.changes.map(item => ({ ...item, phase: effectivePhase(item), kind: "Change" as const, href: `/app/changes/${encodeURIComponent(item.id)}?system=${encodeURIComponent(item.system)}` })),
   ].sort((a, b) => (Date.parse(b.createdAt ?? "") || 0) - (Date.parse(a.createdAt ?? "") || 0));
 }
 

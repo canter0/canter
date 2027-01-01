@@ -37,10 +37,10 @@
 .keyPrefix { display: block; margin-top: 2px; font-family: ui-monospace, monospace; font-size: 11px; color: rgb(var(--ui-text-secondary)); }
 .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .statusDot { width: 4px; height: 4px; border-radius: 50%; flex: none; }
-.status[data-status="active"] { color: #7d9d7d; }
-.status[data-status="active"] .statusDot { background: #7d9d7d; }
-.status[data-status="expired"] { color: #b3937e; }
-.status[data-status="expired"] .statusDot { background: #b3937e; }
+.status[data-status="active"] { color: var(--tone-good); }
+.status[data-status="active"] .statusDot { background: var(--tone-good); }
+.status[data-status="expired"] { color: var(--tone-review); }
+.status[data-status="expired"] .statusDot { background: var(--tone-review); }
 .status[data-status="revoked"] { color: rgb(var(--ui-text-tertiary)); }
 .status[data-status="revoked"] .statusDot { background: rgb(var(--ui-text-tertiary)); }
 .revoke { padding: 0; border: 0; background: none; color: rgb(var(--ui-text-secondary)); font: inherit; font-size: 12px; cursor: pointer; }
@@ -60,8 +60,8 @@
 .field input:focus-visible { outline: none; border-color: var(--focus); box-shadow: 0 0 0 1px var(--focus); }
 .fieldNote { margin: 0; font-size: 12px; line-height: 18px; color: rgb(var(--ui-text-secondary)); }
 .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
-.danger { color: #e3aba4; }
-.danger:hover:not(:disabled) { color: #f0c0b9; }
+.danger { color: var(--tone-bad); }
+.danger:hover:not(:disabled) { color: var(--tone-bad); }
 .reveal { display: grid; gap: 14px; margin-top: 16px; }
 .reveal > p { margin: 0; font-size: 13px; color: rgb(var(--ui-text-primary)); }
 .secretValue { display: block; padding: 8px 10px; border: 1px solid rgb(var(--ui-border-primary)); border-radius: 6px; background: rgb(var(--ui-tint-tertiary)); font-family: ui-monospace, monospace; font-size: 12px; line-height: 18px; overflow-wrap: anywhere; user-select: all; }

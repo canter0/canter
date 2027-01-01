@@ -70,5 +70,9 @@ export function runtimeAllocation(run: Pick<SuperSandbox, "reservedWorkerSeconds
 export function superSandboxRequestPrompt(workspaceId: string, workspaceName: string, id?: string): string {
   const scope = `organisation ${JSON.stringify(workspaceName)} (ID ${workspaceId})`;
   if (id) return `I want to request cancellation of Super Sandbox ${id} in ${scope}. Inspect its current state, including in-flight or unknown tasks, and explain the consequences before proceeding. This is a request for review, not automatic execution. Do not delete, sleep or replace its workers.`;
-  return `Help me plan a Super Sandbox in ${scope}. Select existing ready workers and partition the work into explicit tasks with commands, directories and timeouts. Agree on concurrency and a runtime budget: reserve the worst-case sum of task timeouts upfront within maxWorkerSeconds. Explain that worker VM billing continues separately, files stay local to each worker, and RAM is not pooled. Do not create, delete or sleep workers. Confirm the plan before executing.`;
+  return `Plan a Super Sandbox in ${scope} using existing ready workers. Ask what I want to run.
+
+List each task’s command, directory and timeout. Agree on concurrency and a runtime budget. Reserve the worst-case sum of timeouts up front within maxWorkerSeconds.
+
+Explain separate VM charges, local files and unshared RAM. Don’t create, delete or sleep workers. Get my approval before running anything.`;
 }

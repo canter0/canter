@@ -13,20 +13,23 @@ import { useShellMotion } from "./use-shell-motion";
 import { useWorkspace } from "./workspace-context";
 import { AccountAvatar } from "./account-avatar";
 import { profileName } from "@/lib/account-profile";
-import { quicknavFooterItems, quicknavItems, quicknavWorkspaceItems, type QuicknavItem } from "../lib/quicknav-items";
+import { quicknavFooterItems, quicknavItems, quicknavWorkspaceItems, studioNavItems, type QuicknavItem } from "../lib/quicknav-items";
 import styles from "./quicknav.module.css";
 
 const hoverDelay = 150;
-const homeExcluded = ["/app/wrens", "/app/settings", "/app/account", ...quicknavWorkspaceItems.map(item => item.href), "/app/sandboxes", "/app/products", "/app/customize", "/app/ci"];
+const homeExcluded = ["/app/wrens", "/app/settings", "/app/account", ...quicknavWorkspaceItems.map(item => item.href), "/app/sandboxes", "/app/customize", "/app/ci", "/app/studio", "/app/vps"];
 
 export function Quicknav({ className = "", inert, onNavigate, onTabClick, account, onCompose }: { className?: string; inert?: boolean; onNavigate?: () => void; onTabClick?: React.MouseEventHandler; onCompose?: () => void; account?: ReactNode }) {
   const pathname = usePathname();
-  const { data } = useWorkspace();
+  const { data, locations } = useWorkspace();
   const rail = useRef<HTMLElement>(null);
   const hasCompose = !!onCompose;
   const showCompose = hasCompose && (pathname === "/app" || pathname.startsWith("/app/conversations/"));
   useShellMotion(rail, "compose", showCompose);
-  const [home, ...products] = quicknavItems(data?.products);
+  const studio = locations.mode === "studio";
+  const [home, ...products] = studio ? studioNavItems(data?.products)
+    : quicknavItems(data?.products).filter(item => item.href === "/app" || item.wren);
+  const tools = quicknavWorkspaceItems.filter(item => !studio || item.href !== "/app/agents");
   const accountName = data?.account ? profileName(data.account) : "Account";
   return <nav onPointerDownCapture={pullControl} ref={rail} data-compose={showCompose || undefined} className={`${styles.rail} ${className}`} aria-label="Quicknav" inert={inert} onClick={onTabClick} onAuxClick={onTabClick}>
     {onCompose && <svg className={styles.homeShoulder} viewBox="0 0 54 80" width="54" height="80" aria-hidden="true" focusable="false">
@@ -42,8 +45,8 @@ export function Quicknav({ className = "", inert, onNavigate, onTabClick, accoun
       </div>
       {products.map(item => <RailItem key={item.href} item={item} pathname={pathname} onNavigate={onNavigate} />)}
     </div>
-    <div className={`${styles.group} ${styles.workspace}`}>{quicknavWorkspaceItems.map(item => <RailItem key={item.href} item={item} pathname={pathname} onNavigate={onNavigate} />)}</div>
-    <div className={`${styles.group} ${styles.footer}`}>{quicknavFooterItems.map(item => <RailItem key={item.href} item={item} pathname={pathname} onNavigate={onNavigate} />)}
+    <div className={`${styles.group} ${styles.workspace}`}>{tools.map(item => <RailItem key={item.href} item={item} pathname={pathname} onNavigate={onNavigate} />)}</div>
+    <div className={`${styles.group} ${styles.footer}`}>{!studio && quicknavFooterItems.map(item => <RailItem key={item.href} item={item} pathname={pathname} onNavigate={onNavigate} />)}
       {account ?? <Link href="/app/account" data-pull draggable={false} className={styles.profile} aria-label={`Profile for ${accountName}`} title="Profile" aria-current={pathname.startsWith("/app/account") ? "location" : undefined} onNavigate={onNavigate}><ProfileAvatar name={accountName} /></Link>}
     </div>
   </nav>;

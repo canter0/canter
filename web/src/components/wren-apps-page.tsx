@@ -9,6 +9,7 @@ import {useWrenResource,workBase} from "@/lib/wren-work";
 import type {Wren,WrenRoom} from "@/lib/wrens";
 import {AppShell} from "./app-shell";
 import {useWorkspace} from "./workspace-context";
+import { CodeXml, FileText, Puzzle, Zap } from "./ui-icons";
 import {WorkspaceIcon} from "./workspace-icon";
 import {WrenExtensionsPanel} from "./wren-extensions-panel";
 import {GlobalPluginMarketplace} from "./global-plugin-marketplace";
@@ -16,14 +17,10 @@ import styles from "./wren-apps.module.css";
 import shell from "./workspace.module.css";
 import {CustomizationEditor} from "./customization-editor";
 const sections=[["plugins","Plugins"],["skills","Skills"],["hooks","Hooks"],["rules","Rules"]] as const;
-function CustomizationIcon({kind}:{kind:string}) {
- const paths:Record<string,React.ReactNode>={
-  plugins:<path d="M8 3h3a2 2 0 1 1 4 0h3v6a2 2 0 1 1 0 4v6H8v-4a2 2 0 1 1-4 0v-4H2V3h6Z" transform="translate(1 1) scale(.9)"/>,
-  skills:<path d="m13 2-8 11h6l-1 9 9-12h-6l1-8Z"/>,
-  hooks:<><path d="m7 6-5 6 5 6m10-12 5 6-5 6M14 4l-4 16"/></>,
-  rules:<><path d="M6 3h8l4 4v14H6ZM14 3v5h4M9 12h6m-6 4h6"/></>,
- };
- return <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[kind]}</svg>;
+const sectionIcons = { plugins: Puzzle, skills: Zap, hooks: CodeXml, rules: FileText };
+function CustomizationIcon({ kind }: { kind: keyof typeof sectionIcons }) {
+  const Icon = sectionIcons[kind];
+  return <Icon size={18} />;
 }
 
 export function WrenAppsPage({conversationId,installationId,catalogSlug,app,githubResult}:{conversationId?:string;installationId?:string;catalogSlug?:string;app?:string;githubResult?:string}){

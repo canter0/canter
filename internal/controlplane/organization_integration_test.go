@@ -103,6 +103,15 @@ func TestWorkspaceMemoryCRUDCapsAndBootstrap(t *testing.T) {
 	}
 	base := "/v1/workspaces/" + workspace.ID + "/memory"
 
+	empty := requestJSON(t, h, http.MethodGet, base, nil, cookie)
+	requireStatus(t, empty, http.StatusOK)
+	var initial struct {
+		Memory []WorkspaceMemoryEntry `json:"memory"`
+	}
+	if err := json.Unmarshal(empty.Body.Bytes(), &initial); err != nil || initial.Memory == nil || len(initial.Memory) != 0 {
+		t.Fatalf("expected an empty memory array, got %s", empty.Body.String())
+	}
+
 	created := requestJSON(t, h, http.MethodPost, base, map[string]string{"title": "Deploy process", "content": "Ship with canter deploy."}, cookie)
 	requireStatus(t, created, http.StatusCreated)
 	var entry WorkspaceMemoryEntry

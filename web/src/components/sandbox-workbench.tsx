@@ -1,6 +1,6 @@
 "use client";
+import { UnavailableResource } from "@/components/unavailable-resource";
 
-import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Input } from "@ui-sdk/react/input";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
@@ -11,6 +11,8 @@ import { SandboxDesktop } from "@/components/sandbox-desktop";
 import { SandboxSavedEnvironments } from "@/components/sandbox-saved-environments";
 import { useRequestScope } from "@/components/use-request-scope";
 import { useWorkspace } from "@/components/workspace-context";
+import { ResourceIcon, StateLabel } from "@/components/work-rows";
+import { ChevronDown, Sparkles } from "@/components/ui-icons";
 import { WorkspaceIcon } from "@/components/workspace-icon";
 import { canterFetch, relativeTime } from "@/lib/canter-api";
 import { sandboxRequestPrompt, type SandboxRequestAction } from "@/lib/dashboard-request-prompts";
@@ -74,6 +76,22 @@ function SandboxWorkbenchInner({ accountId, role, workspaceName, workspaceId, id
   const [metrics, setMetrics] = useState<SandboxMetrics | null>(null);
   const [metricsError, setMetricsError] = useState("");
   const [previews, setPreviews] = useState<Preview[] | null>(null);
+  const [copyResult, setCopyResult] = useState({ url: "", message: "" });
+  const lastCopy = useRef(0);
+  async function copyPreview(url: string) {
+    const operation = ++lastCopy.current;
+    try {
+      await navigator.clipboard.writeText(url);
+      if (operation === lastCopy.current) setCopyResult({ url, message: "Copied" });
+    } catch {
+      if (operation === lastCopy.current) setCopyResult({ url, message: "Copy failed" });
+    }
+  }
+  useEffect(() => {
+    if (!copyResult.url) return;
+    const timer = setTimeout(() => setCopyResult({ url: "", message: "" }), 2200);
+    return () => clearTimeout(timer);
+  }, [copyResult]);
   const [previewsAvailable, setPreviewsAvailable] = useState(false);
   const [jobId, setJobId] = useState("");
   const [job, setJob] = useState<JobState | null>(null);
@@ -225,28 +243,29 @@ function SandboxWorkbenchInner({ accountId, role, workspaceName, workspaceId, id
     }
   }
 
+  if (resource.status === 404) return <UnavailableResource kind="Sandbox" />;
+
   return <>
     {resource.error && !sandbox ? <div role="alert" className={styles.error}>{resource.error} <button onClick={resource.refresh}>Try again</button></div>
       : !sandbox ? <p role="status" className={styles.loading}>Loading…</p> : <>
       {resource.error ? <div role="alert" className={styles.error}>Couldn’t refresh this sandbox. Showing the last loaded state. {resource.error} <button onClick={resource.refresh}>Try again</button></div> : null}
       <div className={consoleStyles.workHeader} data-motion="reveal">
-        <div className={consoleStyles.workTitle}>
-          <h1>{sandbox.name}</h1>
-          <p className={consoleStyles.workMeta}>
-            <span className={styles.status} data-phase={ready ? "succeeded" : saveFailed ? "failed" : sandbox.phase}>{sandboxPhaseText(sandbox.phase)}</span>
-            <span>{sandbox.size}</span>
-            <span>{sandbox.tier !== "paid" ? "free tier" : asleep && sandbox.hasCheckpoint
-              ? "Compute stopped · retained storage billed separately"
-              : sandboxHourlyCents(sandbox.monthlyCents)}</span>
-            {sandbox.tier === "paid" ? <span>${(sandbox.monthlyCents / 100).toFixed(2)} for 720 awake hours</span> : null}
-            <span>{sandbox.idleTimeoutSeconds === undefined || sandbox.idleTimeoutSeconds === -1 ? "Organisation default idle sleep" : sandbox.idleTimeoutSeconds === 0 ? "No idle sleep" : `Sleeps after ${Math.round(sandbox.idleTimeoutSeconds / 60)} min idle`}</span>
-            {sandbox.hasCheckpoint || sandbox.snapshotId ? <span>save available</span> : null}
-            {sandbox.lastUsedAt ? <span>active {relativeTime(sandbox.lastUsedAt)}</span> : null}
-            <code className={consoleStyles.workId}>{sandbox.id}</code>
-          </p>
+        <div className={consoleStyles.identity}>
+          <ResourceIcon type="Sandboxes" />
+          <div className={consoleStyles.workTitle}>
+            <h1>{sandbox.name}</h1>
+            <p className={consoleStyles.workMeta}>
+              <StateLabel state={sandboxPhaseText(sandbox.phase)} />
+              <span>{sandbox.size}</span>
+              <span>{sandbox.tier !== "paid" ? "Free" : asleep && sandbox.hasCheckpoint
+                ? "Compute stopped · retained storage billed separately"
+                : sandboxHourlyCents(sandbox.monthlyCents)}</span>
+              {sandbox.hasCheckpoint || sandbox.snapshotId ? <span>Save available</span> : null}
+            </p>
+          </div>
         </div>
         {writable ? <div className={consoleStyles.workActions}>
-          <Link href="/app" className={styles.primaryButton}>Ask Canter</Link>
+          <button type="button" className={styles.primaryButton} onClick={() => ask("inspect")}><Sparkles size={15} /> Ask Canter</button>
           {menuItems.length ? <Menu open={menuOpen} onOpenChange={setMenuOpen} onOpenChangeComplete={open => {
             // The request dialog must not race the menu's focus recovery: run
             // the chosen action only after the popup has fully closed.
@@ -262,12 +281,27 @@ function SandboxWorkbenchInner({ accountId, role, workspaceName, workspaceId, id
           </Menu> : null}
         </div> : null}
       </div>
+      <details className={consoleStyles.config}>
+        <summary>Sandbox details <ChevronDown size={14} /></summary>
+        <dl>
+          <div><dt>Sandbox ID</dt><dd><code>{sandbox.id}</code></dd></div>
+          <div><dt>Idle sleep</dt><dd>{sandbox.idleTimeoutSeconds === undefined || sandbox.idleTimeoutSeconds === -1 ? "Organization default" : sandbox.idleTimeoutSeconds === 0 ? "Off" : `After ${Math.round(sandbox.idleTimeoutSeconds / 60)} min`}</dd></div>
+          {sandbox.tier === "paid" ? <div><dt>Compute</dt><dd>${(sandbox.monthlyCents / 100).toFixed(2)} for 720 awake hours</dd></div> : null}
+          {sandbox.lastUsedAt ? <div><dt>Last active</dt><dd>{relativeTime(sandbox.lastUsedAt)}</dd></div> : null}
+        </dl>
+      </details>
       {sandbox.failure ? <p role="alert" className={styles.error}>{sandbox.failure}</p> : null}
       {sandbox.labels && Object.keys(sandbox.labels).length ? <p className={styles.status}>{Object.entries(sandbox.labels).map(([key, value]) => `${key}=${value}`).join(" · ")}</p> : null}
       {saveFailed && !sandbox.failure ? <div role="alert" className={styles.error}>Saving files failed. Your VM and its files have been kept.</div> : null}
       {saveFailed && sandbox.tier === "paid" ? <p className={styles.loading}>Compute usage continues while this VM is running.</p> : null}
 
-      {readable || asleep ? <Tabs value={activeSection} onValueChange={value => { if (value !== null) setSection(value); }}>
+      {readable || asleep ? <Tabs value={activeSection} onValueChange={value => { if (value === null || value === section) return;
+        if (section === "files") {
+          browseSequence.current++;
+          setFileContent(null);
+          setFilesError("");
+        }
+        setSection(value); }}>
         <TabsList className={consoleStyles.sections} aria-label="Sandbox sections">
           <TabsTab value="overview">Overview</TabsTab>
           {readable ? <TabsTab value="files">Files</TabsTab> : null}
@@ -280,24 +314,32 @@ function SandboxWorkbenchInner({ accountId, role, workspaceName, workspaceId, id
         {ready && (metrics || metricsError) ? <>
           {metricsError && metrics ? <p className={styles.status} role="status">Metrics are stale — last successful read shown.</p> : null}
           {metrics ? <dl className={consoleStyles.facts}>
-            <div><dt>CPU load (1 min)</dt><dd>{metrics.cpu.load1.toFixed(2)} <small>· {metrics.cpu.count} vCPUs</small></dd></div>
-            <div><dt>Memory</dt><dd>{formatBytes(metrics.memory.usedBytes)} <small>/ {formatBytes(metrics.memory.totalBytes)}</small></dd></div>
-            <div><dt>Disk</dt><dd>{formatBytes(metrics.disk.usedBytes)} <small>/ {formatBytes(metrics.disk.totalBytes)}</small></dd></div>
+            <div><dt>CPU load (1 min)</dt><dd>{metrics.cpu.load1.toFixed(2)} <small>· {metrics.cpu.count} {metrics.cpu.count === 1 ? "vCPU" : "vCPUs"}</small></dd></div>
+            <div><dt>Memory</dt><dd>{formatBytes(metrics.memory.usedBytes)} <small>/ {formatBytes(metrics.memory.totalBytes)}</small></dd>
+              {metrics.memory.totalBytes > 0 && <meter aria-label="Memory used" value={metrics.memory.usedBytes} max={metrics.memory.totalBytes} />}</div>
+            <div><dt>Disk</dt><dd>{formatBytes(metrics.disk.usedBytes)} <small>/ {formatBytes(metrics.disk.totalBytes)}</small></dd>
+              {metrics.disk.totalBytes > 0 && <meter aria-label="Disk used" value={metrics.disk.usedBytes} max={metrics.disk.totalBytes} />}</div>
             <div><dt>Uptime</dt><dd>{Math.round(metrics.uptimeSeconds / 60)} min</dd></div>
           </dl> : <p className={styles.status}>{metricsError || "Metrics unavailable."}</p>}
         </> : null}
         {asleep ? <p className={styles.status}>Saved environments and retained job history remain available while asleep.</p> : null}
-        {ready && previewsAvailable ? <section><h2>Previews</h2>
-          <p className={styles.status}>Anyone with the link can open this port.</p>
-          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>{(previews ?? []).map(item => <li key={item.id} style={{ display: "flex", gap: 8, alignItems: "center", padding: "6px 0" }}>
+        {ready && previewsAvailable ? <section className={consoleStyles.previews}>
+          <div>
+            <h2>Previews</h2>
+            {menuItems.some(item => item.action === "preview") ? <button className={styles.secondaryButton} onClick={() => ask("preview")}>Request a preview</button> : null}
+          </div>
+          {previews?.length ? <p className={styles.status}>Anyone with the link can open this port.</p> : null}
+          <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>{(previews ?? []).map(item => <li key={item.id} className={consoleStyles.preview}>
             <code style={{ fontSize: 12 }}>:{item.port}</code>
             <a href={item.url} target="_blank" rel="noreferrer" className={styles.secondaryButton}>Open</a>
-            <button className={styles.secondaryButton} onClick={() => void navigator.clipboard?.writeText(item.url)}>Copy link</button>
+            <button className={styles.secondaryButton} onClick={() => void copyPreview(item.url)}>
+              <span className={consoleStyles.copyResult} aria-live="polite">{copyResult.url === item.url ? copyResult.message : "Copy link"}</span>
+            </button>
           </li>)}{previews?.length === 0 ? <li className={styles.status}>No active previews.</li> : null}</ul>
         </section> : null}
       </TabsPanel>
 
-      {readable ? <TabsPanel value="files"><section><h2>Files <span className={styles.status}>{fileContent?.path ?? path}</span></h2>
+      {readable ? <TabsPanel value="files"><section className={consoleStyles.files}><h2>Files <span className={styles.status}>{fileContent?.path ?? path}</span></h2>
         {filesError ? <p role="alert" className={styles.error}>{filesError}</p> : null}
         {!fileContent && path !== "/workspace" ? <button className={styles.secondaryButton} onClick={() => void browse(path.slice(0, path.lastIndexOf("/")) || "/workspace")}>Up</button> : null}
         {fileContent ? <div style={{ display: "flex", gap: 8, marginBottom: 8 }}>
@@ -306,7 +348,19 @@ function SandboxWorkbenchInner({ accountId, role, workspaceName, workspaceId, id
         </div> : null}
         {fileContent?.truncated ? <p className={styles.status}>Showing the beginning of this file. Download for the full contents.</p> : null}
         {fileContent ? <pre className={consoleStyles.pre}>{fileContent.content}</pre>
-          : <ul style={{ listStyle: "none", padding: 0, margin: 0 }}>{(entries ?? []).map(entry => <li key={entry.name} style={{ padding: "6px 0", display: "flex", gap: 8, alignItems: "center" }}><button className={styles.secondaryButton} onClick={() => void browse(path === "/" ? `/${entry.name}` : `${path}/${entry.name}`)}><WorkspaceIcon name={entry.directory ? "folder" : "file"} width="14" height="14" />{entry.name}</button>{!entry.directory ? <a className={styles.secondaryButton} href={sandboxDownloadURL(base, (path === "/" ? "/" : path + "/") + entry.name)} download style={{ fontSize: 12 }}>Download</a> : null}</li>)}{entries === null ? <li className={styles.status}>Loading…</li> : entries.length === 0 ? <li className={styles.status}>Empty directory</li> : null}</ul>}
+          : <ul className={consoleStyles.fileList}>
+            {(entries ?? []).map(entry => {
+              const target = `${path === "/" ? "" : path}/${entry.name}`;
+              return <li key={entry.name}>
+                <button type="button" onClick={() => void browse(target)}>
+                  <WorkspaceIcon name={entry.directory ? "folder" : "file"} width="16" height="16" />
+                  <span>{entry.name}</span>
+                </button>
+                {!entry.directory && <a className={styles.secondaryButton} aria-label={`Download ${entry.name}`} href={sandboxDownloadURL(base, target)} download>Download</a>}
+              </li>;
+            })}
+            {entries === null ? <li className={styles.status}>Loading…</li> : entries.length === 0 ? <li className={styles.status}>Empty directory</li> : null}
+          </ul>}
       </section></TabsPanel> : null}
 
       {historyAvailable ? <TabsPanel value="jobs">

@@ -1,13 +1,29 @@
 .section { display: flex; flex-direction: column; align-items: stretch; gap: 16px; min-width: 0; }
 .explanation { display: grid; gap: 8px; }
 .explanation p, .muted { margin: 0; color: rgb(var(--ui-text-secondary)); font-size: 13px; line-height: 20px; }
-.entry { min-width: 0; }
+.catalog { display: grid; gap: 14px; }
+.entry { min-width: 0; border-radius: 17px; border: 1px solid var(--rule); box-shadow: 0 2px 5px #17213a06; }
+.product { display: flex; gap: 6px; padding: 14px; align-items: center; min-width: 0; }
+.product > :last-child { flex: 1; }
+.product h3 { font-size: 16px; font-weight: 550; letter-spacing: -.025em; }
+.product .art { width: 80px; flex: none; padding: 6px; }
+.product[data-on=false] .art { filter: grayscale(.85); opacity: .78; }
+@media (prefers-reduced-motion: no-preference) {
+  .art { transition: filter .32s, opacity .32s, transform .4s cubic-bezier(.2,1.5,.3,1); }
+  .product[data-on=true] .art { transform: translateY(-2px); }
+}
+@media (max-width: 640px) {
+  .product { gap: 2px; padding: 8px; }
+  .product .art { width: 56px; padding: 0; }
+  .product h3 { font-size: 14px; }
+}
+@media (max-width: 365px) { .product .art { display: none; } }
 .readOnly { color: rgb(var(--ui-text-secondary)); font-size: 12px; white-space: nowrap; }
 .toggle { display: inline-flex; align-items: center; gap: 10px; min-height: 36px; padding: 4px 0 4px 6px; color: rgb(var(--ui-text-secondary)); font-size: 12px; white-space: nowrap; cursor: pointer; }
-.track { display: inline-flex; align-items: center; flex: none; width: 38px; height: 23px; padding: 3px; border-radius: 20px; background: #333; box-shadow: var(--glass-edge); transition: background var(--motion-fast); }
-.track > span { width: 17px; height: 17px; border-radius: 50%; background: #c5c5c5; box-shadow: 0 1px 3px #0007; transition: transform var(--motion-fast), background var(--motion-fast); }
-.toggle[aria-checked="true"] .track { background: white; }
-.toggle[aria-checked="true"] .track > span { transform: translateX(15px); background: #141414; }
+.track { display: inline-flex; align-items: center; flex: none; width: 38px; height: 23px; padding: 3px; border-radius: 20px; background: #bfc1c9; box-shadow: var(--glass-edge); transition: background var(--motion-fast); }
+.track > span { width: 17px; height: 17px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px #0007; transition: transform var(--motion-fast), background var(--motion-fast); }
+.toggle[aria-checked="true"] .track { background: var(--studio-accent); }
+.toggle[aria-checked="true"] .track > span { transform: translateX(15px); }
 .toggle:disabled, .button:disabled { opacity: .5; cursor: default; }
 .confirmation { margin: 0 12px 12px; padding: 12px; border: 1px solid rgb(var(--ui-border-primary)); border-radius: 8px; background: rgb(var(--ui-tint-tertiary)); }
 .confirmation p { margin: 0; color: rgb(var(--ui-text-secondary)); font-size: 12px; line-height: 18px; }
@@ -16,9 +32,7 @@
 .button:hover:not(:disabled) { background: rgb(var(--ui-tint-primary)); }
 .notice { margin: 0; padding: 12px; border: 1px solid rgb(var(--ui-border-primary)); border-radius: 8px; color: rgb(var(--ui-text-primary)); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
 .notice button { text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.link { align-self: flex-start; color: rgb(var(--ui-text-secondary)); font-size: 12px; line-height: 20px; text-decoration: underline; text-underline-offset: 3px; }
-.link:hover { color: rgb(var(--ui-text-primary)); }
-.toggle:focus-visible, .button:focus-visible, .notice button:focus-visible, .link:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+.toggle:focus-visible, .button:focus-visible, .notice button:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
 .empty { margin: 0; padding: 12px; color: rgb(var(--ui-text-secondary)); }
 
 @media (max-width: 600px) {
@@ -27,6 +41,5 @@
 }
 
 @media (pointer: coarse) {
-  .toggle, .button, .notice button, .link { min-height: 44px; }
-  .link { display: inline-flex; align-items: center; }
+  .toggle, .button, .notice button { min-height: 44px; }
 }

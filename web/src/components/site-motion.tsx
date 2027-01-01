@@ -13,7 +13,9 @@ export function ContentTransition({ name, children }: { name: string; children: 
 export function SiteTransition({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   if (pathname.startsWith("/app")) return children;
-  return <ViewTransition key={pathname} name="canter-public-page" default="none" share="canter-page" enter="canter-page" exit="canter-page">
+  // The header can move as a shared element. Each page needs its own snapshot
+  // so the browser never interpolates between two documents' scroll offsets.
+  return <ViewTransition key={pathname} default="none" enter="canter-page" exit="canter-page">
     <div data-motion-page>{children}</div>
   </ViewTransition>;
 }

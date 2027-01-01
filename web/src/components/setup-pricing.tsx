@@ -1,6 +1,6 @@
 "use client";
 
-import { Minus, Plus } from "lucide-react";
+import { Minus, Plus } from "@/components/ui-icons";
 import { ciComparison, ciEstimate, entrySandboxSize, runnerSizes, sandboxComparison, type ComparisonRow } from "@/lib/infrastructure-pricing";
 import styles from "./workspace-setup.module.css";
 
@@ -62,12 +62,12 @@ export function PricingControls({ example, update }: { example: Example; update:
   );
 }
 
-export function PricingPreview({ example }: { example: Example }) {
+export function PricingPreview({ example, compact }: { example: Example; compact?: boolean }) {
   const { amount, rows } = estimate(example);
   // A fixed scale per workload lets the bars respond to the selected runtime.
   const ceiling = Math.max(...rows.map(row => row.high)) * 50 / example.units;
-  return <div className={styles.chart}>
-    <p>{example.type === "ci" ? "CI reference" : "Sandbox"} · {amount}<small>Estimated USD before credits</small></p>
+  return <div className={styles.chart} data-compact={compact || undefined}>
+    <p>{example.type === "ci" ? "CI" : "Sandbox"} · {amount}<small>Estimated USD before credits</small></p>
     {rows.map(row => <div key={row.name}>
       <span>{row.name}</span><strong>{row.value}</strong>
       <i style={{ transform: `scaleX(${row.high / ceiling})` }} />

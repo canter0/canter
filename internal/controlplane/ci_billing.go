@@ -40,9 +40,18 @@ func (s *Store) SetCIRateV2Enabled(enabled bool) {
 	s.ciRateV2Enabled.Store(enabled)
 }
 
+// SetCIRateV3Enabled switches new admissions to the current public rates.
+// Disable it during a rollback to resume the previous v1/v2 rollout.
+func (s *Store) SetCIRateV3Enabled(enabled bool) {
+	s.ciRateV3Disabled.Store(!enabled)
+}
+
 func (s *Store) ciAdmissionRateVersion(workspace string) string {
-	if s.canaryFeatureEnabled(workspace, s.ciRateV2Enabled.Load()) {
+	if s.canaryFeatureEnabled(workspace, !s.ciRateV3Disabled.Load()) {
 		return pricing.CIRateVersion
+	}
+	if s.canaryFeatureEnabled(workspace, s.ciRateV2Enabled.Load()) {
+		return pricing.CIRateVersionV2
 	}
 	return pricing.CIRateVersionV1
 }

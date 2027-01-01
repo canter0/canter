@@ -2,7 +2,7 @@
 @import "fumadocs-ui/css/neutral.css";
 @import "fumadocs-ui/css/preset.css";
 
-/* Docs render dark inside a scoped .dark wrapper; marketing pages stay light. */
+/* Docs use a scoped .dark wrapper and the rest of the site uses local themes. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 @font-face {
@@ -30,18 +30,40 @@
 }
 
 :root {
+  /* Claude Monet, Water Lilies (1906). Art Institute of Chicago, 1933.1157. Public domain. */
+  --preview-art: #6d8999 url("/landing/monet-water-lilies.webp") left 9% / cover;
   --font-app: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-interface: "Canter Interface", Inter, var(--font-app);
   --paper: #f7f7f2;
   --ink: #11130f;
   --muted: #6b7065;
   --rule: #d8dcd2;
   --rule-strong: var(--ink);
   --signal: #65ff00;
+  --studio-accent: #205eda;
+  --studio-wash: #edf4ff;
+  /* Two pools of light keep the bright rim off the label, even on wide actions. */
+  --action-fill:
+    radial-gradient(ellipse 87% 137% at 9% 28%, #0d73cf 0%, #1368e000 94%),
+    radial-gradient(ellipse 94% 112% at 63% 88%, #2a65ef 4%, #2447d6 89%);
+  --action-edge:
+    inset -2px -2px 4px #b9deff75, inset 2px 2px 4px #153eca2e,
+    inset 0 0 0 1px #ffffff21, 0 1px 2px #142a7a1a, 4px 6px 13px -5px #3064d85c;
+  --action-hover:
+    inset -2px -2px 5px #c4e7ff96, inset 1px 2px 6px #4075ff33,
+    inset 0 0 0 1px #ffffff29, 0 1px 2px #142a7a1a, 4px 7px 16px -5px #3064d86b;
+  --action-pressed:
+    inset 0 1px 4px #10269365, inset 0 -1px 2px #d5eaff6b, 0 1px 2px #1638811c;
   --motion-fast: 120ms;
   --motion-enter: 280ms;
   --motion-layout: 320ms;
   --ease-out: cubic-bezier(.22,1,.36,1);
 }
+
+@media (hover: hover) {
+  :where(button:enabled, a[href]):hover { --action-edge: var(--action-hover); }
+}
+:where(button:enabled, a[href]):active { --action-edge: var(--action-pressed); }
 
 @font-face {
   font-family: "Canter Interface";
@@ -52,7 +74,10 @@
 }
 
 .dashboard-theme {
-  --font-interface: "Canter Interface", Inter, var(--font-app);
+  --tone-good: #9ad6bc;
+  --tone-bad: #f69b96;
+  --tone-live: #a8caff;
+  --tone-review: #efc27e;
   /* Visual roles are independent of Canter's preserved motion vocabulary. */
   --ui-layout-ground: 0 0 0;
   --ui-bg-page: 0 0 0;
@@ -90,10 +115,41 @@
   --menu-inset: 5px;
   --radius-menu-item: calc(var(--radius-menu) - var(--menu-inset) - 1px);
   color-scheme: dark;
-  font-family: var(--font-app);
+  font-family: var(--font-interface);
   background: var(--paper);
   color: var(--ink);
 }
+
+/* The same semantic roles carry from the sidebar to inline tools and dialogs. */
+.dashboard-theme[data-desk=day], .dashboard-theme[data-light] {
+  --ui-layout-ground: 247 247 249;
+  --ui-bg-page: 255 255 255;
+  --ui-bg-wash: 247 247 249;
+  --ui-bg-elevated: 255 255 255;
+  --ui-text-primary: 32 33 37;
+  --ui-text-secondary: 88 90 98;
+  --ui-text-tertiary: 105 108 117;
+  --ui-border-primary: 224 225 231;
+  --ui-border-secondary: 233 234 238;
+  --ui-tint-primary: 25 27 42 / .095;
+  --ui-tint-secondary: 25 27 42 / .06;
+  --ui-tint-tertiary: 25 27 42 / .035;
+  --rule-strong: #c7c9d0;
+  --glass-fill: #f1f1f4;
+  --glass-edge: inset 0 0 0 1px #191b2a12, 0 1px 2px #191b2a05;
+  --glass-depth: 0 2px 5px #191b2a08, 0 12px 35px #191b2a14;
+  --glass-popover: #fff;
+  --motion-nav-surface: #eaeaec;
+  --tone-good: #167653;
+  --tone-bad: #b33d37;
+  --tone-live: #2269ba;
+  --tone-review: #8b5911;
+  --focus: #3476cd;
+  color-scheme: light;
+}
+.dashboard-theme[data-desk=day] ::selection { background: #d8e9ff; color: #171e32; }
+.dashboard-theme[data-desk=day] .motion-nav-indicator { background: #ececf0; box-shadow: none; border-radius: 7px; }
+.dashboard-theme[data-desk=day] .motion-nav-indicator > * { display: none; }
 
 .dashboard-theme [data-glass-host] { isolation: isolate; }
 @media (prefers-reduced-transparency: reduce) {
@@ -181,6 +237,20 @@ button:disabled { cursor: default; }
 ::view-transition-group(.canter-anchor) { animation: none; z-index: 10; }
 ::view-transition-old(.canter-anchor) { display: none; }
 ::view-transition-new(.canter-anchor) { animation: none; }
+/* The native creation dialog lives above the page transition. Hold its
+   snapshot until the old list behind it has faded out. */
+@media (prefers-reduced-motion: no-preference) {
+  ::view-transition-group(canter-draft) { z-index: 9; }
+  ::view-transition-old(canter-draft) {
+    animation: canter-draft-out 310ms ease-in-out both;
+    border-radius: 22px;
+    box-shadow: 0 0 0 100vmax #151d342b;
+  }
+  @keyframes canter-draft-out {
+    0%, 28% { opacity: 1; }
+    100% { opacity: 0; transform: translateY(-3px); }
+  }
+}
 @keyframes canter-page-in { from { opacity: 0; filter: blur(5px); transform: translateY(7px); } to { opacity: 1; filter: none; transform: none; } }
 @keyframes canter-page-out { to { opacity: 0; filter: blur(3px); transform: translateY(-3px); } }
 
